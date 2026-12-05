@@ -1,0 +1,346 @@
+using System.Collections.Concurrent;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using BepInEx;
+using Microsoft.Web.WebView2.Core;
+
+namespace DoW4Painter.InGame;
+
+/// <summary>
+/// The browser panel: a WebView2 (the Edge engine built into Windows) in a window owned by the game window, placed
+/// over the Painter's left side. WebView2 needs a single-threaded apartment with a message loop, so it lives on its
+/// own thread; Unity's thread talks to it through <see cref="Post"/>, and it hands game work back through
+/// <see cref="Driver.RunOnMain"/>. Logins and cookies persist in BepInEx/config/DoW4Painter/WebView2.
+///
+/// Messages from the page (window.chrome.webview.postMessage):
+///   {type:"apply", code} puts the code into the game's Redeem box and closes the panel;
+///   {type:"close"} closes the panel; {type:"show"} opens it again where it was;
+///   {type:"overlay", url} opens a dow4painter.com page in the Steam overlay (Steam login) and hides the panel meanwhile;
+///   {type:"screenshot"} answers with {type:"shot", data:"data:image/png;base64,…"} of the game view next to the panel.
+/// The panel stays on the site: Steam's login pages go through the overlay, which is already signed in, and other
+/// sites open in the normal browser.
+/// </summary>
+internal static class BrowserPanel
+{
+  static Thread? _thread;
+  static IntPtr _hwnd;
+  static CoreWebView2Controller? _controller;
+  static UiContext? _ctx;
+  static string? _pendingUrl;
+  static Rectangle _rect;
+  static volatile bool _visible;
+
+  internal static bool Visible => _visible;
+  internal static bool HasFocus => _hwnd != IntPtr.Zero && Native.GameOrPanelInFront(_hwnd) && !Native.GameFocused();
+
+  internal static void Toggle(string url)
+  {
+    if (_visible)
+    {
+      Hide();
+    }
+    else
+    {
+      Show(url);
+    }
+  }
+
+  /// <summary>Opens the panel at <paramref name="url"/> (null: where it was). Unity thread.</summary>
+  internal static void Show(string? url)
+  {
+    EnsureThread();
+    _rect = Native.PanelRect();
+    if (_rect.IsEmpty)
+    {
+      return;
+    }
+    _visible = true;
+    _hiddenForOtherApp = false;
+    // Keep the game drawing while the panel has the focus.
+    UnityEngine.Application.runInBackground = true;
+    var rect = _rect;
+    Post(() =>
+    {
+      Native.Place(_hwnd, rect, true);
+      if (_controller == null)
+      {
+        _pendingUrl = url;
+        return;
+      }
+      Fit();
+      _controller.IsVisible = true;
+      if (url != null)
+      {
+        _controller.CoreWebView2.Navigate(url);
+      }
+      _controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+    });
+  }
+
+  /// <summary>Unity thread.</summary>
+  internal static void Hide()
+  {
+    if (!_visible)
+    {
+      return;
+    }
+    _visible = false;
+    Post(() =>
+    {
+      if (_controller != null)
+      {
+        _controller.IsVisible = false;
+      }
+      Native.HideWindow(_hwnd);
+    });
+    Native.FocusGame();
+  }
+
+  /// <summary>Follows the game window if it moved or changed size. Unity thread.</summary>
+  internal static void Reposition()
+  {
+    var r = Native.PanelRect();
+    if (r.IsEmpty || r == _rect)
+    {
+      return;
+    }
+    _rect = r;
+    Post(() =>
+    {
+      Native.Place(_hwnd, r, false);
+      Fit();
+    });
+  }
+
+  static bool _hiddenForOtherApp;
+
+  /// <summary>
+  /// The panel is always on top, so it steps aside while another program is in front and comes back with the game.
+  /// Unity thread, every frame while the panel is open.
+  /// </summary>
+  internal static void FollowForeground()
+  {
+    var inFront = Native.GameOrPanelInFront(_hwnd);
+    if (inFront == !_hiddenForOtherApp)
+    {
+      return;
+    }
+    _hiddenForOtherApp = !inFront;
+    Post(() =>
+    {
+      if (_hiddenForOtherApp)
+      {
+        Native.HideWindow(_hwnd);
+      }
+      else if (_visible)
+      {
+        Native.ShowWindowQuietly(_hwnd);
+      }
+    });
+  }
+
+  static void Post(Action a) => _ctx?.Post(_ => a(), null);
+
+  static void EnsureThread()
+  {
+    if (_thread != null)
+    {
+      return;
+    }
+    _ctx = new UiContext();
+    _thread = new Thread(ThreadMain) { IsBackground = true, Name = "DoW4Painter browser" };
+    _thread.SetApartmentState(ApartmentState.STA);
+    _thread.Start();
+  }
+
+  static void ThreadMain()
+  {
+    try
+    {
+      SynchronizationContext.SetSynchronizationContext(_ctx);
+      // The WebView2 managed API calls the native loader by name; load it from the plugin folder first.
+      NativeLibrary.Load(Path.Combine(Plugin.Folder, "WebView2Loader.dll"));
+      _hwnd = Native.CreatePanelWindow(WndProc);
+      _ctx!.Attach(_hwnd);
+      _ = InitAsync();
+      Native.MessageLoop();
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogError("Browser thread failed: " + e);
+    }
+  }
+
+  static async Task InitAsync()
+  {
+    try
+    {
+      var data = Path.Combine(Paths.ConfigPath, "DoW4Painter", "WebView2");
+      Directory.CreateDirectory(data);
+      var env = await CoreWebView2Environment.CreateAsync(null, data);
+      _controller = await env.CreateCoreWebView2ControllerAsync(_hwnd);
+      var wv = _controller.CoreWebView2;
+      wv.Settings.UserAgent += " DoW4PainterInGame/" + Plugin.Version;
+      wv.Settings.IsStatusBarEnabled = false;
+      wv.Settings.AreDefaultContextMenusEnabled = true;
+      wv.WebMessageReceived += OnMessage;
+      // Links that would open a new window (Discord, Reddit…) go to the normal browser instead.
+      wv.NewWindowRequested += (_, e) =>
+      {
+        e.Handled = true;
+        Native.OpenInBrowser(e.Uri);
+      };
+      // The panel only shows the site. No Steam password typed into it: Steam's login goes through the overlay
+      // instead. Any other site opens in the normal browser.
+      var site = new Uri(Plugin.Cfg.Site.Value).Host;
+      wv.NavigationStarting += (_, e) =>
+      {
+        if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var u) || (u.Scheme != "https" && u.Scheme != "http") || u.Host == site || u.Host.EndsWith("." + site))
+        {
+          return;
+        }
+        e.Cancel = true;
+        if (u.Host.EndsWith("steamcommunity.com") || u.Host.EndsWith("steampowered.com"))
+        {
+          wv.Navigate(Plugin.Cfg.SteamLoginUrl);
+        }
+        else
+        {
+          Native.OpenInBrowser(e.Uri);
+        }
+      };
+      Fit();
+      _controller.IsVisible = _visible;
+      wv.Navigate(_pendingUrl ?? Plugin.Cfg.HomeUrl);
+      Plugin.Logger.LogInfo("Browser panel ready (WebView2 " + env.BrowserVersionString + ")");
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogError("WebView2 couldn't start: " + e);
+    }
+  }
+
+  static void Fit()
+  {
+    if (_controller == null)
+    {
+      return;
+    }
+    var size = Native.ClientSize(_hwnd);
+    _controller.Bounds = new Rectangle(0, 0, size.Width, size.Height);
+  }
+
+  static void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+  {
+    try
+    {
+      using var doc = JsonDocument.Parse(e.WebMessageAsJson);
+      var root = doc.RootElement;
+      var type = root.TryGetProperty("type", out var t) ? t.GetString() : null;
+      if (type == "apply" && root.TryGetProperty("code", out var c) && c.GetString() is { Length: >= 4 and <= 64 } code)
+      {
+        Driver.RunOnMain(() =>
+        {
+          SharingHooks.ApplyCode(code);
+          Hide();
+        });
+      }
+      else if (type == "close")
+      {
+        Driver.RunOnMain(Hide);
+      }
+      else if (type == "show")
+      {
+        Driver.RunOnMain(() => Show(null));
+      }
+      else if (type == "overlay" && root.TryGetProperty("url", out var o) && o.GetString() is { } url && url.StartsWith(Plugin.Cfg.Base + "/"))
+      {
+        Driver.RunOnMain(() =>
+        {
+          if (SteamOverlay.Open(url))
+          {
+            // The overlay draws inside the game window, under the panel.
+            Hide();
+          }
+          else
+          {
+            Post(() => _controller?.CoreWebView2.PostWebMessageAsJson("{\"type\":\"overlay-off\"}"));
+          }
+        });
+      }
+      else if (type == "screenshot")
+      {
+        var r = Native.ShotRect();
+        if (!r.IsEmpty)
+        {
+          var png = GameShot.Capture(r);
+          var json = JsonSerializer.Serialize(new { type = "shot", data = "data:image/png;base64," + Convert.ToBase64String(png) });
+          _controller?.CoreWebView2.PostWebMessageAsJson(json);
+          Plugin.Logger.LogInfo($"Screenshot {r.Width}x{r.Height} sent to the page ({png.Length / 1024} KB)");
+        }
+      }
+    }
+    catch (Exception ex)
+    {
+      Plugin.Logger.LogWarning("Bad message from the page: " + ex.Message);
+    }
+  }
+
+  static IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+  {
+    switch (msg)
+    {
+      case Native.WM_APP_RUN:
+        _ctx?.Drain();
+        return IntPtr.Zero;
+      case Native.WM_SIZE:
+        Fit();
+        break;
+      case Native.WM_CLOSE:
+        // Alt+F4 on the panel only closes the panel.
+        Driver.RunOnMain(Hide);
+        return IntPtr.Zero;
+    }
+    return Native.DefWindowProc(hwnd, msg, wParam, lParam);
+  }
+
+  /// <summary>Runs posted work (including await continuations) on the browser thread, woken by a window message.</summary>
+  sealed class UiContext : SynchronizationContext
+  {
+    readonly ConcurrentQueue<(SendOrPostCallback, object?)> _queue = new();
+    IntPtr _hwnd;
+
+    internal void Attach(IntPtr hwnd)
+    {
+      _hwnd = hwnd;
+      Native.PostMessage(_hwnd, Native.WM_APP_RUN, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    public override void Post(SendOrPostCallback d, object? state)
+    {
+      _queue.Enqueue((d, state));
+      if (_hwnd != IntPtr.Zero)
+      {
+        Native.PostMessage(_hwnd, Native.WM_APP_RUN, IntPtr.Zero, IntPtr.Zero);
+      }
+    }
+
+    public override void Send(SendOrPostCallback d, object? state) => Post(d, state);
+
+    internal void Drain()
+    {
+      while (_queue.TryDequeue(out var work))
+      {
+        try
+        {
+          work.Item1(work.Item2);
+        }
+        catch (Exception e)
+        {
+          Plugin.Logger.LogError(e);
+        }
+      }
+    }
+  }
+}

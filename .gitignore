@@ -1,0 +1,7 @@
+bin/
+obj/
+*.user
+.vs/
+# Local notes, not part of the public repo
+nexus-page.txt
+bepinex-installed-files.txt
