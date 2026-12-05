@@ -7,7 +7,7 @@ A BepInEx plugin for **Warhammer 40,000: Dawn of War IV** that adds a **DoW4Pain
 - **Log in with Steam:** uses the Steam overlay, which is already signed in. No Steam page ever loads in the panel, so you never type a Steam password into it.
 - **F9** opens and closes the panel. ✕, Esc and a click on Basic or Advanced close it too.
 
-Download: [Nexus Mods](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/37) or [Releases](../../releases). Overview with screenshots: [dow4painter.com/in-game](https://dow4painter.com/in-game/).
+Download: [Nexus Mods](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/37), [ModDB](https://www.moddb.com/mods/dow4paintercom-integration) or [Releases](../../releases). Overview with screenshots: [dow4painter.com/in-game](https://dow4painter.com/in-game/).
 
 This repository holds the plugin's full source, so you can see what the DLL does and build it yourself. Each release lists the SHA-256 of the zip and the DLL, and they match the Nexus Mods download.
 
