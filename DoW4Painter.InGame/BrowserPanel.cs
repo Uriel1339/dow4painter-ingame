@@ -142,6 +142,13 @@ internal static class BrowserPanel
 
   static void Post(Action a) => _ctx?.Post(_ => a(), null);
 
+  /// <summary>Sends a message to the page (any thread); dropped when the panel hasn't started.</summary>
+  internal static void Send(object message)
+  {
+    var json = JsonSerializer.Serialize(message);
+    Post(() => _controller?.CoreWebView2.PostWebMessageAsJson(json));
+  }
+
   static void EnsureThread()
   {
     if (_thread != null)
@@ -246,6 +253,32 @@ internal static class BrowserPanel
           Hide();
         });
       }
+      else if (type != null && type.StartsWith("palette"))
+      {
+        var id = root.TryGetProperty("id", out var i) ? i.GetString() ?? "" : "";
+        var name = root.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+        var by = root.TryGetProperty("by", out var b) && b.TryGetInt32(out var v) ? v : 0;
+        Driver.RunOnMain(() =>
+        {
+          switch (type)
+          {
+            case "palette-list": Palette.SendList(); break;
+            case "palette-save": Palette.SaveSelected(name); break;
+            case "palette-add": Palette.Add(id); break;
+            case "palette-rename": Palette.Rename(id, name); break;
+            case "palette-delete": Palette.Delete(id); break;
+            case "palette-move": Palette.Move(id, by); break;
+          }
+        });
+      }
+      else if (type == "panel-side")
+      {
+        Driver.RunOnMain(() =>
+        {
+          Plugin.Cfg.PanelSide.Value = Plugin.Cfg.OnRight ? "Left" : "Right";
+          Reposition();
+        });
+      }
       else if (type == "close")
       {
         Driver.RunOnMain(Hide);
@@ -274,7 +307,25 @@ internal static class BrowserPanel
         var r = Native.ShotRect();
         if (!r.IsEmpty)
         {
-          var png = GameShot.Capture(r);
+          // On the right, the panel covers the model: it steps aside for the capture.
+          var aside = Plugin.Cfg.OnRight;
+          if (aside)
+          {
+            Native.HideWindow(_hwnd);
+            Thread.Sleep(250);
+          }
+          byte[] png;
+          try
+          {
+            png = GameShot.Capture(r);
+          }
+          finally
+          {
+            if (aside)
+            {
+              Native.ShowWindowQuietly(_hwnd);
+            }
+          }
           var json = JsonSerializer.Serialize(new { type = "shot", data = "data:image/png;base64," + Convert.ToBase64String(png) });
           _controller?.CoreWebView2.PostWebMessageAsJson(json);
           Plugin.Logger.LogInfo($"Screenshot {r.Width}x{r.Height} sent to the page ({png.Length / 1024} KB)");

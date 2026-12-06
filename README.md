@@ -1,19 +1,37 @@
 # DoW4Painter.com Integration (DoW4 Painter In-Game)
 
-A BepInEx plugin for **Warhammer 40,000: Dawn of War IV** that adds a **DoW4Painter.com** tab to the Army Painter, next to Basic and Advanced. The tab opens [dow4painter.com](https://dow4painter.com), the community site for Army Painter scheme codes, in a panel over the Painter's left side.
+A BepInEx plugin for **Warhammer 40,000: Dawn of War IV** that adds a **DoW4Painter.com** tab to the Army Painter, next to Basic and Advanced. The tab opens [dow4painter.com](https://dow4painter.com), the community site for Army Painter scheme codes, in a panel over the Painter's left side; its swap button moves it to the right side.
 
 - **Browse:** press **Copy** on any scheme and its code goes straight into the Painter's Redeem box. Press Redeem.
 - **Share:** after **Create Scheme Code**, the panel opens the share form with your new code filled in. "Take screenshot from the game" attaches a picture of your model.
 - **Log in with Steam:** uses the Steam overlay, which is already signed in. No Steam page ever loads in the panel, so you never type a Steam password into it.
+- **My Palette:** a section above **Custom Styles** in the Advanced painter's Styles tab that keeps styles across armies.
+  - Drag any style onto it to save it, or select a style and press its **+** (Ctrl+Shift+S). **+** on an edited style with the same name updates the saved one.
+  - Select parts and click a saved style to paint them with it (it joins that army's Custom Styles), or drag it onto Custom Styles.
+  - Right-click a saved style to rename it; an empty name removes it. Saved in `BepInEx\config\DoW4Painter\palette.json`.
 - **F9** opens and closes the panel. ✕, Esc and a click on Basic or Advanced close it too.
 
 Download: [Nexus Mods](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/37), [ModDB](https://www.moddb.com/mods/dow4paintercom-integration) or [Releases](../../releases). Overview with screenshots: [dow4painter.com/in-game](https://dow4painter.com/in-game/).
 
 This repository holds the plugin's full source, so you can see what the DLL does and build it yourself. Each release lists the SHA-256 of the zip and the DLL, and they match the Nexus Mods download.
 
+## My Palette
+
+![My Palette above Custom Styles in the Advanced painter](docs/images/my-palette.jpg)
+
+Drag a style onto My Palette to save it ("Drop to save"), and it stays there in every army:
+
+![Dragging a style onto My Palette](docs/images/my-palette-drop-to-save.jpg) ![Saved](docs/images/my-palette-saved.jpg)
+
+![The same palette in another army](docs/images/my-palette-other-army.jpg)
+
+Drop a saved style on a part of the model, or select parts and click it, to paint them; it joins that army's Custom Styles:
+
+![A part painted from My Palette](docs/images/my-palette-painted.jpg)
+
 ## What it does and doesn't do
 
-- It runs only while the Army Painter is open. It changes nothing in battles, multiplayer, units or save files.
+- It runs only while the Army Painter is open. It changes nothing in battles, multiplayer, units or save files. My Palette only adds styles to the scheme open in the Painter, which you save (or discard) like any other change.
 - It doesn't contact the game's servers. In the game it calls only the Painter's own sharing screen (Redeem box, Create Scheme Code) and the Steam overlay.
 - The panel shows dow4painter.com and nothing else. Links to other sites open in your normal browser.
 - Screenshots are taken only when you press the button. They leave your PC only when you submit the share form.
@@ -29,13 +47,14 @@ Like every BepInEx mod, it isn't allowed by the game's EULA, so use it at your o
 
 The panel uses Microsoft's WebView2 runtime, which Windows 11 already has. On Windows 10, if the panel stays empty, install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 
-To uninstall, delete `BepInEx\plugins\DoW4Painter`. To also remove the saved login, delete `BepInEx\config\DoW4Painter`.
+To uninstall, delete `BepInEx\plugins\DoW4Painter`. To also remove the saved login and your palette, delete `BepInEx\config\DoW4Painter` (copy `palette.json` first to keep the palette).
 
 ## Settings
 
 `BepInEx\config\com.dow4painter.ingame.cfg`, created on first start:
 
 - **Hotkey:** a Windows virtual-key code; 120 is F9.
+- **Panel side:** Left (over the Painter's menus) or Right. The panel's swap button sets it.
 - **Panel position and size:** fractions of the game window.
 - **Screenshot area:** right, top and bottom edges as fractions of the game window; the left edge is the panel.
 - **OpenUploadOnNewCode:** open the share form after Create Scheme Code. On by default.
@@ -48,9 +67,10 @@ To uninstall, delete `BepInEx\plugins\DoW4Painter`. To also remove the saved log
 - **The panel** (`BrowserPanel.cs`, `Native.cs`): WebView2, the Edge engine built into Windows, on its own thread, in a borderless always-on-top tool window. It is deliberately not owned by the game window, because a window owned across threads shares the game's input state. The panel hides while another program is in front. The site sees the user-agent token `DoW4PainterInGame` and switches to its compact in-game layout.
 - **Messages from the page** (`window.chrome.webview.postMessage`):
   - `{type:'apply', code}` calls the Painter's `ArmyPainterSchemeSharingModuleViewModel`: `SwitchToRedeemCode()` and `CodeToRedeem`, plus `TryRedeemCode()` if AutoRedeem is on (`SharingHooks.cs`).
-  - `{type:'close'}` and `{type:'show'}`.
+  - `{type:'close'}`, `{type:'show'}` and `{type:'panel-side'}` (moves the panel to the other side).
   - `{type:'overlay', url}` opens a dow4painter.com page in the Steam overlay (`SteamFriends.ActivateGameOverlayToWebPage`). The site hands the login back to the panel with a one-time token plus a secret cookie, so the panel's login can't be taken over by someone else.
   - `{type:'screenshot'}` answers with a PNG of the game view next to the panel (`GameShot.cs`).
+- **My Palette** (`Palette.cs`, `PaletteSection.cs`): postfixes on `ArmyPainterAdvancedSlotModule` event methods give the style module; the open scheme comes from its `_workingScheme`. Save serializes the selected slot's `ArmyPainterMaterial` with the game's own format (`Serialize` into a `BinarySavegameWriter`, with `ArmyPainterSchemeData.CURRENT_VERSION`). Add deserializes it into a new material with a new `style_` identifier in the scheme's `AdvancedStyles`, then `PopulateSlots`, `RefreshBaseValues`, `ApplySelectedMaterial` and the preview refresh. The section is a copy of the game's `MenuModule_AdvancedSlots` with its bindings removed; swatch colors come from the game's own `AdvancedStyleSlotSlotViewModel`. Dragging uses the game's `OnHovered` calls to know which style is under the cursor; the rename box is a `TMP_InputField` built over the swatch label.
 - **New codes** (`Driver.cs`): a Harmony postfix on `OnGenerateCodeClicked`, plus a watch on `GeneratedCode`, opens the share form.
 - **Steam overlay** (`SteamOverlay.cs`): a postfix on the game's `SteamImplementation.OnOverlayChanged` brings the panel back if you close the overlay without signing in.
 
@@ -66,7 +86,15 @@ dotnet build -c Release
 The build copies `DoW4Painter.InGame.dll`, `Microsoft.Web.WebView2.Core.dll` and `WebView2Loader.dll` into `<game>\BepInEx\plugins\DoW4Painter\`. Close the game first, because the DLL is locked while it runs.
 
 - **Another install folder:** add `-p:GameDir="…\DawnOfWar4\DawnOfWar4"`.
-- **Another output folder:** add `-p:PluginDir="…"`. Release zips are built this way.
+- **Without copying into the game:** add `-p:SkipCopyToGame=true`.
+
+## Releases
+
+The build needs the interop assemblies of an installed game, so release zips are built on a PC with `package.ps1`. It builds, puts the plugin, the WebView2 files, `package\README.txt` and the WebView2 license into `dist\DoW4Painter-InGame-<version>.zip`, and writes `dist\release-notes.md` with the SHA-256 of the zip and the DLL.
+
+1. Set the version in `DoW4Painter.InGame.csproj` and `Plugin.cs`, run `.\package.ps1 -Notes changes.md`.
+2. Commit, tag `v<version>`, push, and publish a GitHub release with the zip and the notes (`gh release create v<version> dist\DoW4Painter-InGame-<version>.zip -F dist\release-notes.md`).
+3. `.github/workflows/distribute.yml` then uploads the zip to Nexus Mods as a new version of the main file (official `Nexus-Mods/upload-action`; setup in the workflow's header) and opens an issue with the zip link and changelog for ModDB, which has no upload API and is updated by hand.
 
 ## Permissions
 

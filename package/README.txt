@@ -1,0 +1,93 @@
+DoW4 Painter In-Game {{VERSION}}
+https://dow4painter.com
+
+Adds a DoW4Painter.com tab to the Army Painter in Dawn of War IV, next to Basic and Advanced.
+The tab opens dow4painter.com in a panel over the left side of the Painter (the swap button in
+its top bar moves it to the right side).
+
+- Browse: press Copy on any scheme. The code goes straight into the Painter's Redeem box. Press Redeem.
+- Upload: after Create Scheme Code, the panel opens the upload form with your new code filled in.
+  "Take screenshot from the game" grabs the model view next to the panel and attaches it.
+- Sign in: "Log in with Steam" opens the Steam overlay, which is already signed in to Steam.
+  You never type a Steam password into the panel. Close the overlay afterwards (Shift+Tab).
+- Close the panel with its X, Esc, F9, or by clicking Basic or Advanced. F9 also opens it.
+
+
+MY PALETTE
+
+A section above Custom Styles in the Advanced painter's Styles tab. It keeps styles across all armies.
+- Save: drag any style (Custom Styles, Current Model Styles, All Army Styles) onto My Palette.
+  Or select a style and press My Palette's + (shortcut Ctrl+Shift+S); under a name that's already
+  in your palette, + updates that style, so edit a style and press + again to change it.
+- Use: select parts of the model and click a My Palette style. The parts get it and the style joins
+  that army's Custom Styles. Or drag it onto Custom Styles to add it without painting anything.
+- Rename: right-click a My Palette style and type. Enter keeps it, Esc cancels.
+  An empty name removes the style from your palette.
+Changes to the army are saved like any other Painter change (or undone with Discard Changes).
+Your palette is stored in BepInEx\config\DoW4Painter\palette.json.
+
+
+REQUIREMENTS
+
+- Dawn of War IV on Steam (Windows).
+- BepInEx pack for Dawn of War IV:
+  https://www.nexusmods.com/warhammer40000dawnofwariv/mods/2
+  Start the game once after installing it.
+- Display mode: Borderless Window. The panel can't show over exclusive fullscreen.
+- Microsoft Edge WebView2 Runtime. Windows 11 already has it. On Windows 10, if the panel stays empty:
+  https://developer.microsoft.com/microsoft-edge/webview2/
+
+
+INSTALL
+
+Extract the archive into the folder that contains DawnOfWar4.exe, usually:
+  C:\Program Files (x86)\Steam\steamapps\common\DawnOfWar4\DawnOfWar4\
+You should end up with:
+  ...\DawnOfWar4\BepInEx\plugins\DoW4Painter\DoW4Painter.InGame.dll
+
+
+UNINSTALL
+
+Delete BepInEx\plugins\DoW4Painter.
+To also remove the panel's saved login and cookies and your palette, delete BepInEx\config\DoW4Painter
+(copy palette.json first to keep your palette).
+To remove the settings, delete BepInEx\config\com.dow4painter.ingame.cfg.
+
+
+SETTINGS
+
+BepInEx\config\com.dow4painter.ingame.cfg (created on first start; edit with the game closed).
+
+[Panel] HotkeyVirtualKey   Windows key code for the open/close key. 120 = F9.
+[Panel] Side   Left or Right: which side the panel opens on (the panel's swap button sets it).
+[Panel] Left/Top/Width/Height   Panel position and size as fractions of the game window.
+[Screenshot] Right/Top/Bottom   Area captured by "Take screenshot from the game".
+[Sharing] OpenUploadOnNewCode   Open the upload form after Create Scheme Code (default true).
+[Sharing] AutoRedeem   Press Redeem automatically after Copy (default false).
+[Tab] AnchorLabels/SiblingLabels   Painter tab names in your game language, if the tab doesn't appear.
+[Site] Url   Site address.
+
+
+PRIVACY
+
+The panel is a browser window that shows dow4painter.com and nothing else.
+Links to other sites open in your normal browser.
+Your site login is stored on your PC in BepInEx\config\DoW4Painter\WebView2.
+Screenshots are taken only when you press the button, and leave your PC only when you submit the form.
+Steam sign-in shares your Steam ID with dow4painter.com, as Steam's sign-in page explains.
+
+
+WHAT IT DOESN'T TOUCH
+
+The mod runs only while the Army Painter is open. It changes nothing in battles, multiplayer,
+units or save files, and doesn't talk to the game's servers. My Palette only adds styles to the
+scheme open in the Painter.
+Modding is not allowed by the game's EULA. That applies to every BepInEx mod. Use at your own risk.
+A game update can break the mod until a new version is out.
+
+
+CREDITS
+
+By dow4painter.com, built with help from Claude (AI).
+Uses the Microsoft WebView2 SDK (BSD license, see LICENSE-WebView2.txt and NOTICE-WebView2.txt) and BepInEx.
+Questions and bugs: admin@dow4painter.com

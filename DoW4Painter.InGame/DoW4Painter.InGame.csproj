@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>DoW4Painter.InGame</AssemblyName>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Product>DoW4 Painter In-Game</Product>
     <Company>dow4painter.com</Company>
     <RootNamespace>DoW4Painter.InGame</RootNamespace>
@@ -26,6 +26,7 @@
     <Reference Include="BepInEx.Unity.IL2CPP"><HintPath>$(GameDir)\BepInEx\core\BepInEx.Unity.IL2CPP.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Il2CppInterop.Runtime"><HintPath>$(GameDir)\BepInEx\core\Il2CppInterop.Runtime.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="0Harmony"><HintPath>$(GameDir)\BepInEx\core\0Harmony.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppSystem"><HintPath>$(GameDir)\BepInEx\interop\Il2CppSystem.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Il2Cppmscorlib"><HintPath>$(GameDir)\BepInEx\interop\Il2Cppmscorlib.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.UIModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.UIModule.dll</HintPath><Private>false</Private></Reference>
@@ -36,11 +37,14 @@
     <Reference Include="com.rlabrecque.steamworks.net"><HintPath>$(GameDir)\BepInEx\interop\com.rlabrecque.steamworks.net.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.PlatformToolkit.Steam"><HintPath>$(GameDir)\BepInEx\interop\KingArt.PlatformToolkit.Steam.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.PlatformToolkit.Internal"><HintPath>$(GameDir)\BepInEx\interop\KingArt.PlatformToolkit.Internal.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.GameCore.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.GameCore.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.BattleLib.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.BattleLib.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Serialization.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Serialization.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Dow4.ArmyPainter.Standalone"><HintPath>$(GameDir)\BepInEx\interop\Dow4.ArmyPainter.Standalone.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
-  <!-- Into the game: the plugin, the WebView2 managed API and its native loader. -->
-  <Target Name="CopyToGame" AfterTargets="Build">
+  <!-- Into the game: the plugin, the WebView2 managed API and its native loader (off with -p:SkipCopyToGame=true). -->
+  <Target Name="CopyToGame" AfterTargets="Build" Condition="'$(SkipCopyToGame)' != 'true'">
     <MakeDir Directories="$(PluginDir)" />
     <Copy SourceFiles="$(OutDir)$(AssemblyName).dll;$(OutDir)Microsoft.Web.WebView2.Core.dll;$(OutDir)runtimes\win-x64\native\WebView2Loader.dll" DestinationFolder="$(PluginDir)" />
   </Target>

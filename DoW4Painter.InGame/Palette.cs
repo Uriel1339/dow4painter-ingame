@@ -1,0 +1,511 @@
+using System.Text.Json;
+using Assets.Code.ArmyPainter;
+using Assets.Code.ArmyPainter.Serialization;
+using Assets.Code.UI.com.kingart.dow.ui.DataBindingItems.ArmyPainter;
+using Assets.Code.UI.com.kingart.dow.ui.DataBindingItems.ArmyPainter.Messages;
+using Assets.Code.UI.com.kingart.dow.ui.ViewModels;
+using BepInEx;
+using HarmonyLib;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using KingArt.Serialization;
+using UnityEngine;
+
+namespace DoW4Painter.InGame;
+
+/// <summary>
+/// A style palette that works across armies (shown as My Palette by PaletteSection). Save: a style's full material
+/// (colors, materials, gradient, pattern, effect layers) is stored with the game's own serialization. Add: a saved style
+/// goes straight into the open scheme's Custom Styles with a new identifier, and onto the selected parts.
+/// File: BepInEx/config/DoW4Painter/palette.json
+/// </summary>
+[HarmonyPatch]
+internal static class Palette
+{
+  internal sealed class Entry
+  {
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Saved { get; set; } = "";
+    /// <summary>ArmyPainterSchemeData.CURRENT_VERSION when it was saved; the game reads older versions itself.</summary>
+    public int Version { get; set; }
+    public int Flags { get; set; }
+    /// <summary>Base64 of ArmyPainterMaterial.Serialize (the game's binary format).</summary>
+    public string Data { get; set; } = "";
+    public Dictionary<string, object?> Style { get; set; } = new();
+  }
+
+  static readonly string FilePath = Path.Combine(Paths.ConfigPath, "DoW4Painter", "palette.json");
+  static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+
+  static ArmyPainterAdvancedSlotModule? _module;
+  static ArmyPainterSchemeData? _scheme;
+  static ArmyPainterMaterial? _clicked;
+  static ArmyPainterMaterial? _copied;
+  static bool _pickedByCopy;
+  /// <summary>Null until the Painter reports a selection.</summary>
+  static bool? _partsSelected;
+  static List<Entry>? _items;
+  static readonly HashSet<string> Seen = new();
+
+  internal static List<Entry> Items
+  {
+    get
+    {
+      if (_items == null)
+      {
+        try
+        {
+          var read = File.Exists(FilePath) ? JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(FilePath)) ?? new() : new();
+          // Exact repeats (same name and values) collapse into the first.
+          _items = read.Where((x, i) => read.FindIndex(y => y.Name == x.Name && y.Data == x.Data) == i).ToList();
+        }
+        catch (Exception e)
+        {
+          Plugin.Logger.LogError("Palette file unreadable, starting empty (the file is kept): " + e.Message);
+          File.Copy(FilePath, FilePath + ".bad", true);
+          _items = new();
+        }
+      }
+      return _items;
+    }
+  }
+
+  static void Store()
+  {
+    Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+    var tmp = FilePath + ".tmp";
+    File.WriteAllText(tmp, JsonSerializer.Serialize(Items, Json));
+    File.Move(tmp, FilePath, true);
+    PaletteSection.MarkDirty();
+  }
+
+  // --- The Advanced painter's style slots: whichever of its methods runs first hands us the module. ---
+
+  static void Capture(ArmyPainterAdvancedSlotModule module, string hook)
+  {
+    _module = module;
+    if (Seen.Add(hook))
+    {
+      Plugin.Logger.LogInfo("Palette: style slots seen via " + hook);
+    }
+  }
+
+  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedSlotModule), nameof(ArmyPainterAdvancedSlotModule.Prepare))]
+  static void Prepared(ArmyPainterAdvancedSlotModule __instance) => Capture(__instance, "Prepare");
+
+  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedSlotModule), nameof(ArmyPainterAdvancedSlotModule.PopulateSlots))]
+  static void Populated(ArmyPainterAdvancedSlotModule __instance) => Capture(__instance, "PopulateSlots");
+
+  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedSlotModule), nameof(ArmyPainterAdvancedSlotModule.RefreshSlotTargets))]
+  static void Refreshed(ArmyPainterAdvancedSlotModule __instance) => Capture(__instance, "RefreshSlotTargets");
+
+  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedSlotModule), nameof(ArmyPainterAdvancedSlotModule.LoadScheme))]
+  static void Loaded(ArmyPainterAdvancedSlotModule __instance, ArmyPainterSchemeData foundScheme)
+  {
+    Capture(__instance, "LoadScheme");
+    _scheme = foundScheme;
+    Plugin.Logger.LogInfo($"Palette: scheme loaded: \"{foundScheme?.Title}\" ({foundScheme?.Faction}), {foundScheme?.AdvancedStyles?.Count ?? 0} custom styles");
+  }
+
+  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedSlotModule), nameof(ArmyPainterAdvancedSlotModule.OnSlotClicked))]
+  static void Clicked(ArmyPainterAdvancedSlotModule __instance, AbstractStyleSlotViewModel slot)
+  {
+    Capture(__instance, "OnSlotClicked");
+    _clicked = slot?.ArmyPainterMaterial;
+    _pickedByCopy = false;
+  }
+
+  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedModule), nameof(ArmyPainterAdvancedModule.OnPartsSelected))]
+  static void PartsSelected(BodyPartsSelectedMessage obj)
+  {
+    var n = obj?.SelectedParts?.Count ?? 0;
+    _partsSelected = n > 0 || (obj?.AddToSelection ?? false) && _partsSelected == true;
+  }
+
+  static AbstractStyleSlotViewModel? _hovered;
+  static Vector2Int _part;
+  static float _partAt = -10f;
+
+  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedSlotModule), nameof(ArmyPainterAdvancedSlotModule.HandleBodyPartHovered))]
+  static void PartHovered(BodyPartHoveredMessage obj)
+  {
+    if (obj != null)
+    {
+      _part = obj.BodyPart;
+      _partAt = Time.unscaledTime;
+    }
+  }
+
+  /**
+   * A saved style dropped on the model: the part under the cursor is selected the way a click on it selects it, then
+   * painted. Without a part under the cursor, the selected parts are painted (if any).
+   */
+  internal static void PaintPartUnderCursor(string id)
+  {
+    var module = Module;
+    if (module != null && Time.unscaledTime - _partAt < 0.5f && _part.x >= 0 && _part.y >= 0 && module._parent != null)
+    {
+      var parts = new Il2CppSystem.Collections.Generic.List<Vector2Int>();
+      parts.Add(_part);
+      module._parent.OnPartsSelected(new BodyPartsSelectedMessage(module, parts, false));
+      _partsSelected = true;
+      Plugin.Logger.LogInfo($"Palette: dropped on part {_part.x},{_part.y}");
+    }
+    Add(id);
+  }
+  static bool _gradientLogged;
+
+  [HarmonyPostfix, HarmonyPatch(typeof(AbstractStyleSlotViewModel), nameof(AbstractStyleSlotViewModel.OnHovered))]
+  static void HoverChanged(AbstractStyleSlotViewModel __instance, bool value)
+  {
+    if (value)
+    {
+      _hovered = __instance;
+      var m = __instance.ArmyPainterMaterial;
+      if (!_gradientLogged && m != null && m.MaterialType.ToString().Contains("Gradient"))
+      {
+        _gradientLogged = true;
+        var g = m.GradientData;
+        Plugin.Logger.LogInfo($"Palette: game swatch for {m.MaterialType}: Color {Hex(__instance.Color)}, GradientColor {Hex(__instance.GradientColor)} ({__instance.HasGradientDefault}), "
+          + $"GradientSecondColor {Hex(__instance.GradientSecondColor)} ({__instance.HasGradientSecond}); style: color {Hex(m.Color)}, gradient {(g == null ? "-" : Hex(g.GradientColor) + " / " + Hex(g.GradientSecondColor))}");
+      }
+    }
+    else if (_hovered != null && _hovered.Pointer == __instance.Pointer)
+    {
+      _hovered = null;
+    }
+  }
+
+  /// <summary>The style whose swatch the cursor is on (any style section of the Painter), for dragging.</summary>
+  internal static AbstractStyleSlotViewModel? UnderCursor() => _hovered != null && !_hovered.WasCollected && _hovered.ArmyPainterMaterial != null ? _hovered : null;
+
+  /// <summary>The colors a game swatch shows (main, and the gradient bars when it has them).</summary>
+  internal static (Color main, Color? first, Color? second) SwatchColors(AbstractStyleSlotViewModel vm) =>
+    (vm.Color, vm.HasGradientDefault ? vm.GradientColor : null, vm.HasGradientSecond ? vm.GradientSecondColor : null);
+
+
+  internal static ArmyPainterMaterial? Material(Entry e)
+  {
+    try
+    {
+      return Restore(e);
+    }
+    catch (Exception ex)
+    {
+      Plugin.Logger.LogWarning($"Palette: \"{e.Name}\" can't be read: {ex.Message}");
+      return null;
+    }
+  }
+
+  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedSlotModule), nameof(ArmyPainterAdvancedSlotModule.CreateNewStyle))]
+  static void Created(ArmyPainterAdvancedSlotModule __instance) => Capture(__instance, "CreateNewStyle");
+
+  // The Painter's own Copy (button or Ctrl+C) also picks the style to save.
+  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterCopyPasteSection), nameof(ArmyPainterCopyPasteSection.TryCopy))]
+  static void Copied(ArmyPainterCopyPasteSection __instance, bool __result)
+  {
+    var payload = __result ? __instance.CopyClipBoard?.CopiedPayload : null;
+    var m = payload != null && payload.PayloadType == ArmyPainterCopyPayloadType.Material ? payload.TryCast<ArmyPainterMaterialCopyPayload>()?.CopiedMaterial : null;
+    if (m == null)
+    {
+      return;
+    }
+    _copied = m;
+    _pickedByCopy = true;
+    Plugin.Logger.LogInfo($"Palette: style copied in the Painter: {m.MaterialType} {Hex(m.Color)}");
+  }
+
+  static ArmyPainterAdvancedSlotModule? Module => _module != null && !_module.WasCollected ? _module : null;
+
+  /// <summary>The style the player last copied, or has selected (or last clicked), in the Advanced painter.</summary>
+  static ArmyPainterMaterial? Selected()
+  {
+    if (_pickedByCopy && _copied != null && !_copied.WasCollected)
+    {
+      return _copied;
+    }
+    var module = Module;
+    if (module != null && module.TryGetSelectedSlot(out var slot) && slot?.ArmyPainterMaterial != null)
+    {
+      return slot.ArmyPainterMaterial;
+    }
+    return _clicked != null && !_clicked.WasCollected ? _clicked : null;
+  }
+
+  // --- Serialization: the game's own binary format, plus a summary for people. ---
+
+  static string Serialize(ArmyPainterMaterial m)
+  {
+    var ms = new Il2CppSystem.IO.MemoryStream();
+    var w = new BinarySavegameWriter(ms);
+    m.Serialize(w.Cast<ISavegameWriter>());
+    w.Dispose();
+    return Convert.ToBase64String(ms.ToArray().ToArray());
+  }
+
+  static ArmyPainterMaterial Restore(Entry e)
+  {
+    var ms = new Il2CppSystem.IO.MemoryStream((Il2CppStructArray<byte>)Convert.FromBase64String(e.Data));
+    var r = new BinarySavegameReader(ms);
+    var m = new ArmyPainterMaterial();
+    m.Deserialize(r.Cast<ISavegameReader>(), e.Version);
+    return m;
+  }
+
+  static string Hex(Color c)
+  {
+    static int B(float v) => (int)Math.Round(Math.Clamp(v, 0f, 1f) * 255f);
+    return $"#{B(c.r):X2}{B(c.g):X2}{B(c.b):X2}";
+  }
+
+  static float R(float v) => (float)Math.Round(v, 3);
+
+  static Dictionary<string, object?> Describe(ArmyPainterMaterial m)
+  {
+    var d = new Dictionary<string, object?>
+    {
+      ["type"] = m.MaterialType.ToString(),
+      ["color"] = Hex(m.Color),
+      ["smoothness"] = R(m.SmoothnessValue),
+      ["metallic"] = R(m.MetallicValue),
+      ["emission"] = R(m.EmissionValue),
+      ["hue"] = R(m.HueValue),
+      ["saturation"] = R(m.SaturationValue),
+      ["lightness"] = R(m.LightnessValue),
+      ["detail"] = m.DetailTexture ?? "",
+    };
+    // Unused gradient and pattern settings aren't saved by the game, so they're left out here too.
+    var g = m.GradientData;
+    if (g != null && g.GradientType.ToString() != "None")
+    {
+      d["gradient"] = new Dictionary<string, object?>
+      {
+        ["type"] = g.GradientType.ToString(), ["rotationX"] = R(g.RotationX), ["rotationY"] = R(g.RotationY), ["width"] = R(g.Width),
+        ["center"] = R(g.GradientCenterOffset), ["radius"] = R(g.RadiusSize), ["reflect"] = R(g.ReflectWideness),
+        ["color"] = Hex(g.GradientColor), ["metallic"] = R(g.Metallic), ["smoothness"] = R(g.Smoothness), ["emission"] = R(g.Emission),
+        ["color2"] = Hex(g.GradientSecondColor), ["metallic2"] = R(g.MetallicSecond), ["smoothness2"] = R(g.SmoothnessSecond), ["emission2"] = R(g.EmissionSecond),
+      };
+    }
+    var p = m.PatternData;
+    if (p != null && !string.IsNullOrEmpty(p.Pattern))
+    {
+      d["pattern"] = new Dictionary<string, object?>
+      {
+        ["name"] = p.Pattern ?? "", ["color"] = Hex(p.Color), ["strength"] = R(p.Strength), ["metallic"] = R(p.Metallic), ["smoothness"] = R(p.Smoothness), ["emission"] = R(p.Emission),
+      };
+    }
+    var effects = new List<object?>();
+    foreach (var ev in new[] { m.EffectVariant1, m.EffectVariant2, m.EffectVariant3, m.EffectVariant4 })
+    {
+      effects.Add(ev == null ? null : new Dictionary<string, object?>
+      {
+        ["color"] = Hex(ev.Color), ["opacity"] = R(ev.Opacity), ["contrast"] = R(ev.Contrast), ["amount"] = R(ev.Amount),
+        ["metallic"] = R(ev.Metallic), ["smoothness"] = R(ev.Smoothness), ["emission"] = R(ev.Emission),
+      });
+    }
+    d["effects"] = effects;
+    return d;
+  }
+
+  static object View(Entry e) => new { id = e.Id, name = e.Name, saved = e.Saved, style = e.Style };
+
+  static void Status(string message, bool error = false, string? flash = null)
+  {
+    Plugin.Logger.Log(error ? BepInEx.Logging.LogLevel.Warning : BepInEx.Logging.LogLevel.Info, "Palette: " + message);
+    if (flash != null)
+    {
+      PaletteSection.Flash(flash);
+    }
+    BrowserPanel.Send(new { type = error ? "palette-error" : "palette-status", message });
+  }
+
+  // --- Commands (main thread): from the Palette page and the hotkeys. ---
+
+  internal static void SendList()
+  {
+    var sel = Selected();
+    BrowserPanel.Send(new { type = "palette", items = Items.Select(View).ToList(), selected = sel == null ? null : new { name = sel.DisplayName ?? "", style = Describe(sel) } });
+  }
+
+  /// <summary>Saves the selected style. Ctrl+Shift+S in the Painter, or the page's Save button.</summary>
+  internal static void SaveSelected(string? name)
+  {
+    var m = Selected();
+    if (m == null)
+    {
+      Status("Select a style in the Advanced painter first (click its swatch).", true, "Select a style first");
+      return;
+    }
+    SaveMaterial(m, name, true);
+  }
+
+  /// <summary>
+  /// Saves a style to the palette. <paramref name="update"/> ("+", Ctrl+Shift+S): a style already saved under that name
+  /// is updated. Otherwise (dropped on My Palette) nothing is overwritten: the same style again is ignored, a different
+  /// one under a taken name gets a number.
+  /// </summary>
+  internal static void SaveMaterial(ArmyPainterMaterial m, string? name, bool update)
+  {
+    var e = new Entry
+    {
+      Id = Guid.NewGuid().ToString("N")[..10],
+      Version = ArmyPainterSchemeData.CURRENT_VERSION,
+      Flags = (int)ArmyPainterMaterialCopyFlags.All,
+      Data = Serialize(m),
+      Style = Describe(m),
+      Saved = DateTime.UtcNow.ToString("o"),
+    };
+    var given = (name ?? "").Trim();
+    e.Name = given != "" ? given[..Math.Min(60, given.Length)] : !string.IsNullOrWhiteSpace(m.DisplayName) ? m.DisplayName : "Style " + (Items.Count + 1);
+    // Does it read back the same? Logged, so a game update that changes the format shows up.
+    try
+    {
+      var again = JsonSerializer.Serialize(Describe(Restore(e)));
+      var first = JsonSerializer.Serialize(e.Style);
+      Plugin.Logger.LogInfo(again == first ? "Palette: read-back check OK" : "Palette: read-back differs\n  saved: " + first + "\n  read:  " + again);
+    }
+    catch (Exception ex)
+    {
+      Plugin.Logger.LogError("Palette: read-back failed: " + ex);
+    }
+    static bool Taken(Entry x, string n) => string.Equals(x.Name.Trim(), n.Trim(), StringComparison.OrdinalIgnoreCase);
+    if (!update)
+    {
+      var want = JsonSerializer.Serialize(e.Style);
+      if (Items.Any(x => Taken(x, e.Name) && JsonSerializer.Serialize(x.Style) == want))
+      {
+        Status($"\"{e.Name}\" is already in your palette.", flash: "Already saved: " + e.Name);
+        return;
+      }
+      var baseName = e.Name;
+      for (var n = 2; Items.Any(x => Taken(x, e.Name)); n++)
+      {
+        e.Name = $"{baseName} {n}";
+      }
+    }
+    var same = Items.FindIndex(x => Taken(x, e.Name));
+    if (same >= 0)
+    {
+      e.Id = Items[same].Id;
+      Items[same] = e;
+    }
+    else
+    {
+      Items.Insert(0, e);
+    }
+    Store();
+    Status($"{(same >= 0 ? "Updated" : "Saved")} \"{e.Name}\" ({e.Style["type"]} {e.Style["color"]}). {Items.Count} styles in your palette.", flash: (same >= 0 ? "Updated: " : "Saved: ") + e.Name);
+    SendList();
+  }
+
+  /// <summary>Adds a saved style to the open army's Custom Styles; <paramref name="paint"/>: also on the selected parts.</summary>
+  internal static void Add(string id, bool paint = true)
+  {
+    var e = Items.Find(x => x.Id == id);
+    var module = Module;
+    if (e == null)
+    {
+      return;
+    }
+    // The scheme open in the Advanced painter: from LoadScheme when that was seen, else the module's own field.
+    var scheme = _scheme != null && !_scheme.WasCollected ? _scheme : module?._workingScheme;
+    if (module == null || scheme == null)
+    {
+      Status("Open the Advanced painter first, then add the style again.", true, "Open a scheme first");
+      return;
+    }
+    var styles = scheme.AdvancedStyles;
+    var saved = Restore(e);
+    var want = JsonSerializer.Serialize(Describe(saved));
+    // Already in this army's Custom Styles (same name and values): use that one instead of making a copy.
+    ArmyPainterMaterial? target = null;
+    for (var i = 0; i < styles.Count && target == null; i++)
+    {
+      if (styles[i].DisplayName == e.Name && JsonSerializer.Serialize(Describe(styles[i])) == want)
+      {
+        target = styles[i];
+      }
+    }
+    var made = target == null;
+    if (target == null)
+    {
+      var before = styles.Count;
+      if (before >= ArmyPainterAdvancedSlotModule.MAX_ADVANCED_SLOTS)
+      {
+        Status($"Custom Styles is full ({before}). Delete one in the Painter first.", true, "Custom Styles is full");
+        return;
+      }
+      // Straight into Custom Styles with a new identifier. Not through the Painter's "+": that opens the style editor
+      // on a default style, and the editor writes its own values back over the saved ones.
+      target = saved;
+      target.Identifier = "style_" + new string(Convert.ToBase64String(Guid.NewGuid().ToByteArray()).Where(char.IsLetterOrDigit).ToArray());
+      target.IsBuiltIn = false;
+      target.DisplayName = e.Name;
+      styles.Add(target);
+      module.PopulateSlots();
+      // Rebuilding the lists leaves the Current Model / All Army swatches without colors until they are refilled.
+      module.RefreshBaseValues();
+      module.RefreshBaseTargets();
+      Plugin.Logger.LogInfo($"Palette: added \"{e.Name}\" as {target.Identifier}");
+    }
+    // Like clicking the style in Custom Styles: the selected parts get it. Then the swatches and the model redraw.
+    if (paint)
+    {
+      module.ApplySelectedMaterial(target.Identifier, ArmyPainterAdvancedStyleTarget.StyleSource.AdvancedStyle);
+    }
+    module.RefreshSlotTargets();
+    RefreshSwatch(module, target.Identifier);
+    module._setPreviewDirtyAction?.Invoke();
+    var check = JsonSerializer.Serialize(Describe(target)) == want;
+    Status((made ? $"Added \"{e.Name}\" to Custom Styles" : $"\"{e.Name}\" is already in Custom Styles") + (_partsSelected switch { true => " and painted the selected parts with it.", false => ". Select parts first to paint them with it.", null => "; selected parts are painted with it." }),
+      flash: paint && _partsSelected == true ? "Painted with " + e.Name : made ? "Added to Custom Styles" : "Select model parts first, then click"
+      + (check ? "" : " (some values differ from the saved style: see the log)"));
+    if (!check)
+    {
+      Plugin.Logger.LogInfo("Palette: added style values\n  saved: " + want + "\n  added: " + JsonSerializer.Serialize(Describe(target)));
+    }
+  }
+
+  static void RefreshSwatch(ArmyPainterAdvancedSlotModule module, string identifier)
+  {
+    var slots = module.AdvancedSlots?.Slots;
+    for (var i = 0; slots != null && i < slots.Count; i++)
+    {
+      var slot = slots[i]?.TryCast<AbstractStyleSlotViewModel>();
+      if (slot != null && slot.Identifier == identifier)
+      {
+        slot.RefreshMaterialColors();
+      }
+    }
+  }
+
+  internal static void Rename(string id, string name)
+  {
+    var e = Items.Find(x => x.Id == id);
+    if (e != null && !string.IsNullOrWhiteSpace(name))
+    {
+      e.Name = name.Trim()[..Math.Min(60, name.Trim().Length)];
+      Store();
+    }
+    SendList();
+  }
+
+  internal static void Delete(string id)
+  {
+    Items.RemoveAll(x => x.Id == id);
+    Store();
+    SendList();
+  }
+
+  internal static void Move(string id, int by)
+  {
+    var i = Items.FindIndex(x => x.Id == id);
+    var j = i + by;
+    if (i >= 0 && j >= 0 && j < Items.Count)
+    {
+      (Items[i], Items[j]) = (Items[j], Items[i]);
+      Store();
+    }
+    SendList();
+  }
+}

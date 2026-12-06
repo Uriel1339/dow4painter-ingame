@@ -146,7 +146,8 @@ internal static class Native
     ClientToScreen(g, ref origin);
     int w = r.Right - r.Left, h = r.Bottom - r.Top;
     var c = Plugin.Cfg;
-    return new Rectangle(origin.X + (int)(w * c.PanelLeft.Value), origin.Y + (int)(h * c.PanelTop.Value), (int)(w * c.PanelWidth.Value), (int)(h * c.PanelHeight.Value));
+    var left = c.OnRight ? 1f - c.PanelLeft.Value - c.PanelWidth.Value : c.PanelLeft.Value;
+    return new Rectangle(origin.X + (int)(w * left), origin.Y + (int)(h * c.PanelTop.Value), (int)(w * c.PanelWidth.Value), (int)(h * c.PanelHeight.Value));
   }
 
   /// <summary>

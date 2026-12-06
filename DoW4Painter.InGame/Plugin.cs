@@ -17,7 +17,7 @@ namespace DoW4Painter.InGame;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.2.0";
+  public const string Version = "0.3.0";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -32,6 +32,15 @@ public class Plugin : BasePlugin
     ClassInjector.RegisterTypeInIl2Cpp<Driver>();
     var harmony = new Harmony(Guid);
     harmony.PatchAll(typeof(SharingHooks));
+    try
+    {
+      harmony.PatchAll(typeof(Palette));
+    }
+    catch (Exception e)
+    {
+      // Optional: without it there is no My Palette; the rest of the mod works.
+      Logger.LogWarning("Palette hooks unavailable: " + e.Message);
+    }
     try
     {
       harmony.PatchAll(typeof(SteamOverlay));
@@ -54,6 +63,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<string> TabAnchor;
   internal readonly ConfigEntry<string> TabSibling;
   internal readonly ConfigEntry<string> TabLabel;
+  internal readonly ConfigEntry<string> PanelSide;
   internal readonly ConfigEntry<float> PanelLeft;
   internal readonly ConfigEntry<float> PanelTop;
   internal readonly ConfigEntry<float> PanelWidth;
@@ -73,7 +83,8 @@ internal sealed class Settings
     TabSibling = c.Bind("Tab", "SiblingLabels", "basic|einfach|basique|básico|base|podstawowy|базовый",
       "Text of the Painter tab that sits in the same tab bar (used to find the bar).");
     TabLabel = c.Bind("Tab", "Label", "DoW4Painter.com", "Label of the tab.");
-    PanelLeft = c.Bind("Panel", "Left", 0.004f, "Panel position and size as fractions of the game window.");
+    PanelSide = c.Bind("Panel", "Side", "Left", "Left: the panel opens over the Painter's menus. Right: it opens on the right, so the Styles stay in view. The panel's swap button switches it.");
+    PanelLeft = c.Bind("Panel", "Left", 0.004f, "Panel position and size as fractions of the game window (Left is the gap to the window edge, on either side).");
     PanelTop = c.Bind("Panel", "Top", 0.148f, "");
     PanelWidth = c.Bind("Panel", "Width", 0.34f, "");
     PanelHeight = c.Bind("Panel", "Height", 0.832f, "");
@@ -85,6 +96,7 @@ internal sealed class Settings
   }
 
   internal string Base => Site.Value.TrimEnd('/');
+  internal bool OnRight => PanelSide.Value.Trim().Equals("Right", StringComparison.OrdinalIgnoreCase);
   internal string HomeUrl => Base + "/?ingame=1";
   internal string SteamLoginUrl => Base + "/account/?ingame=1&steam_login=1";
   internal string ShareUrl(string code) => Base + "/share/?ingame=1&code=" + Uri.EscapeDataString(code);

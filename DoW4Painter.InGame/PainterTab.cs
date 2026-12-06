@@ -133,7 +133,7 @@ internal static class PainterTab
   }
 
   /// <summary>Removes the copied tab's game behaviour (KING Art bindings and buttons) so clicking it does nothing of the game's.</summary>
-  static void StripGameLogic(GameObject go)
+  internal static void StripGameLogic(GameObject go)
   {
     var comps = go.GetComponentsInChildren(Il2CppType.Of<Component>(), true);
     for (var i = comps.Length - 1; i >= 0; i--)

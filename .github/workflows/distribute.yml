@@ -1,0 +1,93 @@
+# Sends a published GitHub release on: the zip goes to Nexus Mods as a new version of the main file, and an issue
+# with the zip link and changelog is opened for the ModDB upload, which has no upload API and has to be done by hand.
+#
+# Setup (once), in the repo's Settings > Secrets and variables > Actions:
+#   secret   NEXUSMODS_API_KEY  personal API key from https://www.nexusmods.com/settings/api-keys
+#   variable NEXUSMODS_MOD_ID   46961172414501 (the API id of mods/37, not 37)
+#   variable NEXUSMODS_FILE_ID  8526918, the main file's id (mod page > Files > "Advanced"; not the short unique id)
+# Without NEXUSMODS_FILE_ID the Nexus step is skipped and only the ModDB issue is opened.
+#
+# Releases are built locally with package.ps1 and published with `gh release create`, which starts this workflow.
+# "Run workflow" (with a tag) sends an existing release again; that uploads another version on Nexus.
+name: Distribute release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to send, e.g. v0.3.0
+        required: true
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: distribute-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  distribute:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Get the release zip and notes
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*.zip'
+          asset=$(ls *.zip | head -n1)
+          test -n "$asset"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json body -q .body > notes.md
+          # Changelog for Nexus: the notes above the requirements/checksums block, without Markdown bold.
+          sed '/^\*\*Requirements:\*\*/,$d' notes.md | sed 's/\*\*//g' | sed '/^[[:space:]]*$/d' > changelog.txt
+          {
+            echo "ASSET=$asset"
+            echo "VERSION=${TAG#v}"
+            echo "CHANGELOG<<CHANGELOG_EOF"
+            cat changelog.txt
+            echo "CHANGELOG_EOF"
+          } >> "$GITHUB_ENV"
+
+      - name: Upload to Nexus Mods
+        if: ${{ vars.NEXUSMODS_FILE_ID != '' }}
+        uses: Nexus-Mods/upload-action@98532f7670c27cbecc78fae03fa3e278147827e2 # v1.0.0-beta.11
+        with:
+          api_key: ${{ secrets.NEXUSMODS_API_KEY }}
+          mod_id: ${{ vars.NEXUSMODS_MOD_ID }}
+          file_id: ${{ vars.NEXUSMODS_FILE_ID }}
+          filename: ${{ env.ASSET }}
+          # Nexus adds the version to the download name itself.
+          display_name: DoW4Painter.com Integration
+          version: ${{ env.VERSION }}
+          description: The DoW4Painter.com tab and My Palette for the Army Painter. Extract into the folder with DawnOfWar4.exe. Requires the BepInEx Pack for Dawn of War IV.
+          category: main
+          archive_existing_version: true
+          update_mod_version: true
+          changelog: ${{ env.CHANGELOG }}
+
+      - name: Open the ModDB upload issue
+        env:
+          ASSET_URL: https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}
+        run: |
+          title="ModDB: upload $TAG"
+          if gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number -q '.[0].number' | grep -q .; then
+            echo "An open issue for $TAG already exists."
+            exit 0
+          fi
+          {
+            echo "ModDB has no upload API, so this one is by hand:"
+            echo
+            echo "1. Download \`$ASSET\`: $ASSET_URL/$ASSET"
+            echo "2. Add it at https://www.moddb.com/mods/dow4paintercom-integration/downloads/add"
+            echo "   Category Full Version, version $VERSION, name \"DoW4Painter.com Integration $VERSION\"."
+            echo "3. Close this issue once ModDB's staff have approved it."
+            echo
+            echo "## Description"
+            echo
+            cat changelog.txt
+          } > issue.md
+          gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body-file issue.md

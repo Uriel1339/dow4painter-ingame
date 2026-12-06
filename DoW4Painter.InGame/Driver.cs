@@ -19,6 +19,8 @@ internal class Driver : MonoBehaviour
   bool _painterOpen;
   string _lastCode = "";
   bool _hotkeyHeld;
+  bool _saveHeld;
+  bool _rightHeld;
   bool _mouseHeld;
   string _lastError = "";
 
@@ -27,7 +29,8 @@ internal class Driver : MonoBehaviour
     while (MainQueue.TryDequeue(out var work))
     {
       Guard(work);
-    }    if (Time.unscaledTime >= _nextScan)
+    }
+    if (Time.unscaledTime >= _nextScan)
     {
       _nextScan = Time.unscaledTime + 0.5f;
       // The Painter is open while its Basic / Advanced tab bar is on screen.
@@ -44,6 +47,7 @@ internal class Driver : MonoBehaviour
         return;
       }
       Guard(WatchNewCode);
+      Guard(PaletteSection.Tick);
       if (BrowserPanel.Visible)
       {
         BrowserPanel.Reposition();
@@ -53,6 +57,7 @@ internal class Driver : MonoBehaviour
     {
       return;
     }
+    Guard(PaletteSection.EveryFrame);
     if (BrowserPanel.Visible)
     {
       BrowserPanel.FollowForeground();
@@ -77,6 +82,24 @@ internal class Driver : MonoBehaviour
       BrowserPanel.Toggle(Plugin.Cfg.HomeUrl);
     }
     _hotkeyHeld = held;
+    // My Palette: Ctrl+Shift+S saves the selected style; the mouse drags styles in and out and renames them.
+    if (Native.GameFocused())
+    {
+      var save = Native.KeyHeld(0x11) && Native.KeyHeld(0x10) && Native.KeyHeld(0x53);
+      if (save && !_saveHeld)
+      {
+        Guard(() => Palette.SaveSelected(null));
+      }
+      _saveHeld = save;
+      var left = Native.KeyHeld(0x01);
+      Guard(() => PaletteSection.Pointer(left, Native.CursorInGame()));
+      var right = Native.KeyHeld(0x02);
+      if (right && !_rightHeld)
+      {
+        Guard(() => PaletteSection.RightClick(Native.CursorInGame()));
+      }
+      _rightHeld = right;
+    }
   }
 
   /// <summary>After Create Scheme Code: open Upload with the new code filled in.</summary>
