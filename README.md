@@ -49,6 +49,13 @@ The panel uses Microsoft's WebView2 runtime, which Windows 11 already has. On Wi
 
 To uninstall, delete `BepInEx\plugins\DoW4Painter`. To also remove the saved login and your palette, delete `BepInEx\config\DoW4Painter` (copy `palette.json` first to keep the palette).
 
+## Troubleshooting
+
+- **"Part of this app has been blocked" from Windows Security, and the BepInEx console shows "Failed to preload … interop\Dow4….dll":** Windows 11's **Smart App Control** blocks files that aren't digitally signed, and no BepInEx file is. BepInEx itself then fails to load, so no BepInEx mod works on that PC. Check Windows Security → App & browser control → Smart App Control. If it's **On**, BepInEx mods only run with it turned off, and Windows only lets you turn it back on by resetting Windows; that's your call. If it's already off, look in Windows Security → Protection history for files from the game folder in quarantine and restore them. Then delete `BepInEx\interop` and start the game: the first start takes a few minutes while BepInEx rebuilds it.
+- **The panel doesn't show:** use Borderless Window; exclusive fullscreen hides it.
+- **The panel stays empty (Windows 10):** install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+- **No DoW4Painter.com tab:** add your game language's words for "Advanced" and "Basic" under Tab labels in the settings.
+
 ## Settings
 
 `BepInEx\config\com.dow4painter.ingame.cfg`, created on first start:

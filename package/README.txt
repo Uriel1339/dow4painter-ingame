@@ -46,6 +46,16 @@ You should end up with:
   ...\DawnOfWar4\BepInEx\plugins\DoW4Painter\DoW4Painter.InGame.dll
 
 
+TROUBLESHOOTING
+
+"Part of this app has been blocked" (Windows Security) and "Failed to preload ... interop" in the
+BepInEx console: Windows 11's Smart App Control blocks unsigned files, and no BepInEx file is signed,
+so no BepInEx mod can load. Check Windows Security > App & browser control > Smart App Control.
+If it's On, mods only run with it turned off (Windows only lets you turn it back on by resetting Windows).
+If it's off, restore any game files from Windows Security > Protection history, delete BepInEx\interop
+and start the game again (the first start takes a few minutes).
+
+
 UNINSTALL
 
 Delete BepInEx\plugins\DoW4Painter.
