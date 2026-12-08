@@ -18,6 +18,12 @@ if ($plugin.Matches[0].Groups[1].Value -ne $version) {
 dotnet build $proj -c Release -p:SkipCopyToGame=true | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 $out = Join-Path $root "DoW4Painter.InGame\bin\Release\net6.0"
+# The auto-updater (BepInEx preloader patcher) ships with the same version.
+$updProj = Join-Path $root "DoW4Painter.Updater\DoW4Painter.Updater.csproj"
+$updVersion = ([xml](Get-Content $updProj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+if ($updVersion -ne $version) { throw "the updater csproj says $updVersion, the plugin $version" }
+dotnet build $updProj -c Release -p:SkipCopyToGame=true | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "updater build failed" }
 
 $dist = Join-Path $root "dist"
 $stage = Join-Path $dist "stage"
@@ -27,6 +33,9 @@ New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item (Join-Path $out "DoW4Painter.InGame.dll"), (Join-Path $out "Microsoft.Web.WebView2.Core.dll"), (Join-Path $out "runtimes\win-x64\native\WebView2Loader.dll") $target
 Copy-Item (Join-Path $root "package\LICENSE-WebView2.txt"), (Join-Path $root "package\NOTICE-WebView2.txt") $target
 (Get-Content (Join-Path $root "package\README.txt") -Raw).Replace("{{VERSION}}", $version) | Set-Content (Join-Path $target "README.txt") -NoNewline
+$patchers = Join-Path $stage "BepInEx\patchers\DoW4Painter"
+New-Item -ItemType Directory -Force $patchers | Out-Null
+Copy-Item (Join-Path $root "DoW4Painter.Updater\bin\Release\net6.0\DoW4Painter.Updater.dll") $patchers
 
 $zip = Join-Path $dist "DoW4Painter-InGame-$version.zip"
 Remove-Item $zip -Force -ErrorAction SilentlyContinue
@@ -41,6 +50,8 @@ $body += @"
 **Requirements:** the [BepInEx Pack for Dawn of War IV](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/2), Borderless Window display mode, and the WebView2 runtime (built into Windows 11).
 
 **Install:** extract the zip into the folder that contains ``DawnOfWar4.exe``. Updating: extract over the old version (your palette and settings stay).
+
+**Auto-update (0.4.0 and later):** before the game starts, the mod checks this page at most every 6 hours and installs a newer release, checked against the SHA-256 below. It only replaces its own files in ``BepInEx\plugins\DoW4Painter`` and ``BepInEx\patchers\DoW4Painter``. To turn it off, set ``AutoUpdate = false`` in ``BepInEx\config\com.dow4painter.updater.cfg``.
 
 **SHA-256**
 - ``DoW4Painter-InGame-$version.zip``: ``$zipHash``

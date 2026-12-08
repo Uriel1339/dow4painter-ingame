@@ -252,7 +252,7 @@ internal static class Palette
     return m;
   }
 
-  static string Hex(Color c)
+  internal static string Hex(Color c)
   {
     static int B(float v) => (int)Math.Round(Math.Clamp(v, 0f, 1f) * 255f);
     return $"#{B(c.r):X2}{B(c.g):X2}{B(c.b):X2}";

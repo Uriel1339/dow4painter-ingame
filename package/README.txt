@@ -44,6 +44,15 @@ Extract the archive into the folder that contains DawnOfWar4.exe, usually:
   C:\Program Files (x86)\Steam\steamapps\common\DawnOfWar4\DawnOfWar4\
 You should end up with:
   ...\DawnOfWar4\BepInEx\plugins\DoW4Painter\DoW4Painter.InGame.dll
+  ...\DawnOfWar4\BepInEx\patchers\DoW4Painter\DoW4Painter.Updater.dll
+
+
+UPDATES
+
+Before the game starts, the mod checks GitHub (github.com/Uriel1339/dow4painter-ingame) at most every
+6 hours and installs a newer version, after checking it against the SHA-256 in the release notes.
+It only replaces its own files in BepInEx\plugins\DoW4Painter and BepInEx\patchers\DoW4Painter.
+To turn it off: AutoUpdate = false in BepInEx\config\com.dow4painter.updater.cfg.
 
 
 TROUBLESHOOTING
@@ -58,7 +67,7 @@ and start the game again (the first start takes a few minutes).
 
 UNINSTALL
 
-Delete BepInEx\plugins\DoW4Painter.
+Delete BepInEx\plugins\DoW4Painter and BepInEx\patchers\DoW4Painter.
 To also remove the panel's saved login and cookies and your palette, delete BepInEx\config\DoW4Painter
 (copy palette.json first to keep your palette).
 To remove the settings, delete BepInEx\config\com.dow4painter.ingame.cfg.

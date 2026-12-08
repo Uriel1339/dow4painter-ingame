@@ -17,7 +17,8 @@ namespace DoW4Painter.InGame;
 ///   {type:"apply", code} puts the code into the game's Redeem box and closes the panel;
 ///   {type:"close"} closes the panel; {type:"show"} opens it again where it was;
 ///   {type:"overlay", url} opens a dow4painter.com page in the Steam overlay (Steam login) and hides the panel meanwhile;
-///   {type:"screenshot"} answers with {type:"shot", data:"data:image/png;base64,…"} of the game view next to the panel.
+///   {type:"screenshot"} answers with {type:"shot", data:"data:image/png;base64,…", name, army, paints:[{hex, metal}]}:
+///   the game view next to the panel, and the name, army and main colours of the scheme the Painter shows.
 /// The panel stays on the site: Steam's login pages go through the overlay, which is already signed in, and other
 /// sites open in the normal browser.
 /// </summary>
@@ -304,38 +305,50 @@ internal static class BrowserPanel
       }
       else if (type == "screenshot")
       {
-        var r = Native.ShotRect();
-        if (!r.IsEmpty)
+        // The scheme's name, army and colours are read on the game's thread, the picture here.
+        Driver.RunOnMain(() =>
         {
-          // On the right, the panel covers the model: it steps aside for the capture.
-          var aside = Plugin.Cfg.OnRight;
-          if (aside)
-          {
-            Native.HideWindow(_hwnd);
-            Thread.Sleep(250);
-          }
-          byte[] png;
-          try
-          {
-            png = GameShot.Capture(r);
-          }
-          finally
-          {
-            if (aside)
-            {
-              Native.ShowWindowQuietly(_hwnd);
-            }
-          }
-          var json = JsonSerializer.Serialize(new { type = "shot", data = "data:image/png;base64," + Convert.ToBase64String(png) });
-          _controller?.CoreWebView2.PostWebMessageAsJson(json);
-          Plugin.Logger.LogInfo($"Screenshot {r.Width}x{r.Height} sent to the page ({png.Length / 1024} KB)");
-        }
+          var (name, army, paints) = SharingHooks.Shown();
+          Post(() => SendShot(name, army, paints));
+        });
       }
     }
     catch (Exception ex)
     {
       Plugin.Logger.LogWarning("Bad message from the page: " + ex.Message);
     }
+  }
+
+  static void SendShot(string name, string army, SharingHooks.Paint[] paints)
+  {
+    var r = Native.ShotRect();
+    if (r.IsEmpty)
+    {
+      return;
+    }
+    // On the right, the panel covers the model: it steps aside for the capture.
+    var aside = Plugin.Cfg.OnRight;
+    if (aside)
+    {
+      Native.HideWindow(_hwnd);
+      Thread.Sleep(250);
+    }
+    byte[] png;
+    try
+    {
+      png = GameShot.Capture(r);
+    }
+    finally
+    {
+      if (aside)
+      {
+        Native.ShowWindowQuietly(_hwnd);
+      }
+    }
+    var json = JsonSerializer.Serialize(new { type = "shot", data = "data:image/png;base64," + Convert.ToBase64String(png), name, army,
+      paints = paints.Select(p => new { hex = p.Hex, metal = Math.Round(p.Metal, 2) }) });
+    _controller?.CoreWebView2.PostWebMessageAsJson(json);
+    Plugin.Logger.LogInfo($"Screenshot {r.Width}x{r.Height} of \"{name}\" ({army}) sent to the page ({png.Length / 1024} KB)");
   }
 
   static IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)

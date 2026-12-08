@@ -47,7 +47,9 @@ Like every BepInEx mod, it isn't allowed by the game's EULA, so use it at your o
 
 The panel uses Microsoft's WebView2 runtime, which Windows 11 already has. On Windows 10, if the panel stays empty, install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 
-To uninstall, delete `BepInEx\plugins\DoW4Painter`. To also remove the saved login and your palette, delete `BepInEx\config\DoW4Painter` (copy `palette.json` first to keep the palette).
+**Updates (0.4.0 and later):** before the game starts, the mod checks this repository's latest release at most every 6 hours and installs a newer version, after checking the download against the SHA-256 in the release notes. It only replaces its own files in `BepInEx\plugins\DoW4Painter` and `BepInEx\patchers\DoW4Painter`; your palette and settings stay. If GitHub doesn't answer within 3 seconds, the game starts with the installed version. To turn it off, set `AutoUpdate = false` in `BepInEx\config\com.dow4painter.updater.cfg`.
+
+To uninstall, delete `BepInEx\plugins\DoW4Painter` and `BepInEx\patchers\DoW4Painter`. To also remove the saved login and your palette, delete `BepInEx\config\DoW4Painter` (copy `palette.json` first to keep the palette).
 
 ## Troubleshooting
 
@@ -68,6 +70,8 @@ To uninstall, delete `BepInEx\plugins\DoW4Painter`. To also remove the saved log
 - **AutoRedeem:** press Redeem automatically after Copy. Off by default.
 - **Tab labels:** the Painter tab names in your game language, if the tab doesn't appear.
 
+`BepInEx\config\com.dow4painter.updater.cfg`: **AutoUpdate** (on by default) and **CheckHours** (6).
+
 ## How it works
 
 - **The tab** (`PainterTab.cs`): a copy of the game's own Advanced tab. The copy's original bindings are removed and a click handler is added.
@@ -79,6 +83,7 @@ To uninstall, delete `BepInEx\plugins\DoW4Painter`. To also remove the saved log
   - `{type:'screenshot'}` answers with a PNG of the game view next to the panel (`GameShot.cs`).
 - **My Palette** (`Palette.cs`, `PaletteSection.cs`): postfixes on `ArmyPainterAdvancedSlotModule` event methods give the style module; the open scheme comes from its `_workingScheme`. Save serializes the selected slot's `ArmyPainterMaterial` with the game's own format (`Serialize` into a `BinarySavegameWriter`, with `ArmyPainterSchemeData.CURRENT_VERSION`). Add deserializes it into a new material with a new `style_` identifier in the scheme's `AdvancedStyles`, then `PopulateSlots`, `RefreshBaseValues`, `ApplySelectedMaterial` and the preview refresh. The section is a copy of the game's `MenuModule_AdvancedSlots` with its bindings removed; swatch colors come from the game's own `AdvancedStyleSlotSlotViewModel`. Dragging uses the game's `OnHovered` calls to know which style is under the cursor; the rename box is a `TMP_InputField` built over the swatch label.
 - **New codes** (`Driver.cs`): a Harmony postfix on `OnGenerateCodeClicked`, plus a watch on `GeneratedCode`, opens the share form.
+- **Auto-update** (`DoW4Painter.Updater`): a BepInEx preloader patcher, so it runs before plugins load and can replace the plugin DLL. It reads `api.github.com/repos/Uriel1339/dow4painter-ingame/releases/latest`, downloads `DoW4Painter-InGame-<version>.zip` only from this repository's release downloads, checks its SHA-256, and writes only files under `BepInEx/plugins/DoW4Painter/` and `BepInEx/patchers/DoW4Painter/`. A file in use (the updater itself) is renamed to `.old` and deleted on the next start.
 - **Steam overlay** (`SteamOverlay.cs`): a postfix on the game's `SteamImplementation.OnOverlayChanged` brings the panel back if you close the overlay without signing in.
 
 ## Build
@@ -97,9 +102,9 @@ The build copies `DoW4Painter.InGame.dll`, `Microsoft.Web.WebView2.Core.dll` and
 
 ## Releases
 
-The build needs the interop assemblies of an installed game, so release zips are built on a PC with `package.ps1`. It builds, puts the plugin, the WebView2 files, `package\README.txt` and the WebView2 license into `dist\DoW4Painter-InGame-<version>.zip`, and writes `dist\release-notes.md` with the SHA-256 of the zip and the DLL.
+The build needs the interop assemblies of an installed game, so release zips are built on a PC with `package.ps1`. It builds, puts the plugin, the updater (`BepInEx\patchers\DoW4Painter`), the WebView2 files, `package\README.txt` and the WebView2 license into `dist\DoW4Painter-InGame-<version>.zip`, and writes `dist\release-notes.md` with the SHA-256 of the zip and the DLL.
 
-1. Set the version in `DoW4Painter.InGame.csproj` and `Plugin.cs`, run `.\package.ps1 -Notes changes.md`.
+1. Set the version in `DoW4Painter.InGame.csproj`, `Plugin.cs`, `DoW4Painter.Updater.csproj` and the updater's `PatcherPluginInfo`, run `.\package.ps1 -Notes changes.md`.
 2. Commit, tag `v<version>`, push, and publish a GitHub release with the zip and the notes (`gh release create v<version> dist\DoW4Painter-InGame-<version>.zip -F dist\release-notes.md`).
 3. `.github/workflows/distribute.yml` then uploads the zip to Nexus Mods as a new version of the main file (official `Nexus-Mods/upload-action`; setup in the workflow's header) and opens an issue with the zip link and changelog for ModDB, which has no upload API and is updated by hand.
 
