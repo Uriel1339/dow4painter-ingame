@@ -1,0 +1,126 @@
+{
+  "Version": 1,
+  "Name": "Spearhead",
+  "Light": "Painter",
+  "ModelHidden": true,
+  "Camera": [
+    0,
+    10,
+    -17
+  ],
+  "LookAt": [
+    0,
+    0.5,
+    3.5
+  ],
+  "Pieces": [
+    {
+      "Kind": "unit",
+      "Role": "hero",
+      "Place": [
+        0,
+        0,
+        0
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        -1.9,
+        0,
+        1.7
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        1.9,
+        0,
+        1.7
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        -3.8,
+        0,
+        3.4
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        3.8,
+        0,
+        3.4
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        -5.7,
+        0,
+        5.1
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        5.7,
+        0,
+        5.1
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "vehicle",
+      "Place": [
+        -4.5,
+        0,
+        9
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "vehicle",
+      "Place": [
+        4.5,
+        0,
+        9
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    }
+  ]
+}

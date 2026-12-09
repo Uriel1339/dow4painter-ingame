@@ -11,9 +11,18 @@ internal class Driver : MonoBehaviour
 {
   public Driver(IntPtr ptr) : base(ptr) { }
 
+  /// <summary>For coroutines (the native screenshot).</summary>
+  internal static Driver? Instance;
+
+  void Awake() => Instance = this;
+
   static readonly ConcurrentQueue<Action> MainQueue = new();
   /// <summary>Game objects may only be touched on Unity's main thread.</summary>
   internal static void RunOnMain(Action a) => MainQueue.Enqueue(a);
+
+  static readonly List<(float At, Action Work)> Later = new();
+  /// <summary>Main thread, after a pause (unscaled seconds).</summary>
+  internal static void RunLater(float seconds, Action a) => RunOnMain(() => Later.Add((Time.unscaledTime + seconds, a)));
 
   float _nextScan;
   bool _painterOpen;
@@ -22,13 +31,57 @@ internal class Driver : MonoBehaviour
   bool _saveHeld;
   bool _rightHeld;
   bool _mouseHeld;
+  bool _nativeHeld;
+  float _nextWaitingTry;
+  bool _wasRun;
+  bool _studioOpen;
+  bool _freeKeyHeld;
+  bool _hideKeyHeld;
+  bool _uiKeyHeld;
+  float _nextOwnTry;
   string _lastError = "";
 
   void Update()
   {
+    Guard(DevBridge.Tick);
     while (MainQueue.TryDequeue(out var work))
     {
       Guard(work);
+    }
+    for (var i = Later.Count - 1; i >= 0; i--)
+    {
+      if (Time.unscaledTime >= Later[i].At)
+      {
+        var due = Later[i].Work;
+        Later.RemoveAt(i);
+        Guard(due);
+      }
+    }
+    // A screenshot run answers the game's pop-ups itself (it would otherwise keep redeeming behind one).
+    // A screenshot run starting: the schemes the player has now are never cleaned up.
+    var run = BrowserPanel.RunActive;
+    if (run && (!_wasRun || SharingHooks.OwnSchemesMissing && Time.unscaledTime >= _nextOwnTry))
+    {
+      _nextOwnTry = Time.unscaledTime + 1f;
+      Guard(SharingHooks.RememberOwnSchemes);
+    }
+    _wasRun = run;
+    if (run)
+    {
+      Guard(() =>
+      {
+        if (PopUps.Open)
+        {
+          PopUps.Answer();
+        }
+        else if (SharingHooks.Waiting is { } code && !PopUps.Busy && Time.unscaledTime >= _nextWaitingTry)
+        {
+          // A short pause after the Painter settles before the next redeem.
+          _nextWaitingTry = Time.unscaledTime + 1f;
+          SharingHooks.Waiting = null;
+          SharingHooks.ApplyCode(code);
+        }
+      });
     }
     if (Time.unscaledTime >= _nextScan)
     {
@@ -37,17 +90,35 @@ internal class Driver : MonoBehaviour
       var open = false;
       Guard(() => open = PainterTab.Ensure());
       _painterOpen = open;
+      Guard(AiSchemes.LobbyTick);
       if (!open)
       {
+        // The Painter closed: the Studio puts the camera, lights and UI back.
+        if (_studioOpen)
+        {
+          _studioOpen = false;
+          Guard(Studio.PainterClosed);
+          Guard(StudioPanel.Hide);
+        }
         if (BrowserPanel.Visible)
         {
           BrowserPanel.Hide();
+        }
+        if (NativePanel.Visible)
+        {
+          NativePanel.Hide();
         }
         _lastCode = "";
         return;
       }
       Guard(WatchNewCode);
       Guard(PaletteSection.Tick);
+      Guard(ColorLibrary.Tick);
+      Guard(StudioPanel.Tick);
+      Guard(AiSchemes.Tick);
+      Guard(PatternTiles.Tick);
+      _studioOpen = true;
+      Guard(NativePanel.Tick);
       if (BrowserPanel.Visible)
       {
         BrowserPanel.Reposition();
@@ -58,6 +129,23 @@ internal class Driver : MonoBehaviour
       return;
     }
     Guard(PaletteSection.EveryFrame);
+    Guard(NativePanel.EveryFrame);
+    if (NativePanel.Visible)
+    {
+      // Clicking Basic or Advanced switches the Painter back: the panel makes way.
+      var press = Native.KeyHeld(0x01);
+      if (press && !_nativeHeld && Native.GameFocused())
+      {
+        Guard(() =>
+        {
+          if (PainterTab.HitsGameTab(Native.CursorInGame()))
+          {
+            NativePanel.Hide();
+          }
+        });
+      }
+      _nativeHeld = press;
+    }
     if (BrowserPanel.Visible)
     {
       BrowserPanel.FollowForeground();
@@ -79,12 +167,45 @@ internal class Driver : MonoBehaviour
     var held = Native.KeyHeld(Plugin.Cfg.HotkeyVk.Value) && (Native.GameFocused() || BrowserPanel.HasFocus);
     if (held && !_hotkeyHeld)
     {
-      BrowserPanel.Toggle(Plugin.Cfg.HomeUrl);
+      if (BrowserPanel.Visible)
+      {
+        BrowserPanel.Hide();
+      }
+      else
+      {
+        Plugin.Cfg.TogglePanel();
+      }
     }
     _hotkeyHeld = held;
     // My Palette: Ctrl+Shift+S saves the selected style; the mouse drags styles in and out and renames them.
     if (Native.GameFocused())
     {
+      // The Studio's keys: free camera, a picture without the UI.
+      var free = Native.KeyHeld(Plugin.Cfg.FreeCamVk.Value);
+      if (free && !_freeKeyHeld)
+      {
+        Guard(Studio.FreeCam.Toggle);
+      }
+      _freeKeyHeld = free;
+      var hide = Native.KeyHeld(Plugin.Cfg.HideUiVk.Value);
+      if (hide && !_hideKeyHeld)
+      {
+        Guard(Studio.Photo.Save);
+      }
+      _hideKeyHeld = hide;
+      var uiOff = Native.KeyHeld(Plugin.Cfg.UiOffVk.Value);
+      if (uiOff && !_uiKeyHeld)
+      {
+        Guard(Studio.HideUi.Toggle);
+      }
+      _uiKeyHeld = uiOff;
+      // Arrange mode: the mouse moves and turns parade copies.
+      if (Studio.Parade.Arranging)
+      {
+        var press = Native.KeyHeld(0x01);
+        var ctrl = Native.KeyHeld(0x11);
+        Guard(() => Studio.Parade.Pointer(press, ctrl, Native.CursorInGame()));
+      }
       var save = Native.KeyHeld(0x11) && Native.KeyHeld(0x10) && Native.KeyHeld(0x53);
       if (save && !_saveHeld)
       {
@@ -99,6 +220,22 @@ internal class Driver : MonoBehaviour
         Guard(() => PaletteSection.RightClick(Native.CursorInGame()));
       }
       _rightHeld = right;
+    }
+  }
+
+  /// <summary>After the game's update: the Studio's free camera has the last word on the camera.</summary>
+  void LateUpdate()
+  {
+    if (_painterOpen)
+    {
+      Guard(Studio.FollowStage);
+      Guard(Studio.Pose.Tick);
+      Guard(Studio.Parade.Tick);
+      Guard(Studio.FreeCam.LateUpdate);
+      if (Studio.HideUi.On)
+      {
+        Guard(Studio.HideUi.Hold);
+      }
     }
   }
 
@@ -120,7 +257,14 @@ internal class Driver : MonoBehaviour
     {
       SharingHooks.GenerateClicked = false;
       Plugin.Logger.LogInfo($"New scheme code {code}: opening Upload");
-      BrowserPanel.Show(Plugin.Cfg.ShareUrl(code));
+      if (Plugin.Cfg.NativePanel.Value)
+      {
+        NativePanel.ShowShare();
+      }
+      else
+      {
+        BrowserPanel.Show(Plugin.Cfg.ShareUrl(code));
+      }
     }
   }
 

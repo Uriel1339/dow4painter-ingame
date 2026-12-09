@@ -15,11 +15,55 @@ namespace DoW4Painter.InGame;
 /// paints the selected parts with it (it joins Custom Styles), dragging a style from any style section onto it saves
 /// that style, dragging one of its swatches onto Custom Styles adds it there, "+" saves the selected style, and
 /// right-clicking one renames it (an empty name removes it).
+/// Above it, the Community Palette (Andreas, Dec 8): a copy of My Palette's section with the ready-made styles from
+/// dow4painter.com (Community); clicking one adds it to Custom Styles and paints the selected parts. Between the two,
+/// the Citadel Palette (Andreas, Dec 8, "a tab with Citadel palettes"): one style per Citadel paint, folded until opened.
 /// </summary>
 internal static class PaletteSection
 {
   const string SectionName = "DoW4Painter_MyPalette";
   const string SwatchPrefix = "DoW4Palette_";
+
+  /// <summary>A section of ready-made styles above My Palette (a copy of its section without the "+").</summary>
+  sealed class Extra
+  {
+    public string Name = "";
+    public string Title = "";
+    public string Prefix = "";
+    public bool Open;
+    public Func<bool> Enabled = () => true;
+    public Func<List<(string Id, string Name, JsonElement Style)>> Items = () => new();
+    public Action<string> Click = _ => { };
+    public GameObject? Go;
+    public Transform? Grid;
+    public GameObject? Template;
+    public int Count = -1;
+  }
+
+  static readonly Extra CommunitySection = new()
+  {
+    Name = "DoW4Painter_Community",
+    Title = "Community Palette",
+    Prefix = "DoW4Community_",
+    Open = true,
+    Enabled = () => Plugin.Cfg.CommunityPalette.Value,
+    Items = () => Community.Items.Select(e => (e.Id, e.Name, e.Style)).ToList(),
+    Click = Palette.AddCommunity,
+  };
+
+  static readonly Extra CitadelSection = new()
+  {
+    Name = "DoW4Painter_Citadel",
+    Title = "Citadel Palette",
+    Prefix = "DoW4Citadel_",
+    Open = false,
+    Enabled = () => Plugin.Cfg.CitadelColors.Value,
+    Items = () => ColorLibrary.Styles,
+    Click = id => ColorLibrary.Add(id),
+  };
+
+  // Top to bottom, above My Palette.
+  static readonly Extra[] Extras = { CommunitySection, CitadelSection };
   static GameObject? _section;
   static GameObject? _template;
   static Transform? _grid;
@@ -33,7 +77,14 @@ internal static class PaletteSection
   static int _renameFrames;
   static bool _loggedColors;
 
-  internal static void MarkDirty() => _dirty = true;
+  internal static void MarkDirty()
+  {
+    _dirty = true;
+    foreach (var x in Extras)
+    {
+      x.Count = -1;
+    }
+  }
 
   /// <summary>Unity thread, twice a second while the Painter is open: builds the section when the Styles tab shows.</summary>
   internal static void Tick()
@@ -69,6 +120,33 @@ internal static class PaletteSection
     if (_dirty)
     {
       Fill();
+    }
+    // From the one next to My Palette upwards, each right above the one below it.
+    var below = _section;
+    foreach (var x in Extras.Reverse())
+    {
+      if (!x.Enabled())
+      {
+        continue;
+      }
+      if (x.Go == null || x.Go.WasCollected || x.Go.transform.parent.Pointer != _section.transform.parent.Pointer)
+      {
+        BuildExtra(x);
+      }
+      if (x.Go == null)
+      {
+        continue;
+      }
+      if (x.Go.transform.GetSiblingIndex() != below.transform.GetSiblingIndex() - 1)
+      {
+        x.Go.transform.SetSiblingIndex(below.transform.GetSiblingIndex());
+      }
+      // A folded section fills when it's opened.
+      if (x.Open && x.Count != x.Items().Count)
+      {
+        FillExtra(x);
+      }
+      below = x.Go;
     }
     if (_flash != null && Time.unscaledTime >= _flashUntil)
     {
@@ -269,6 +347,111 @@ internal static class PaletteSection
     ShowOpen();
     Fill();
     Plugin.Logger.LogInfo("Palette: My Palette added to the Styles tab");
+  }
+
+  /// <summary>A copy of My Palette's section (no game logic left in it), without the "+" and the saved styles.</summary>
+  static void BuildExtra(Extra x)
+  {
+    if (_section == null)
+    {
+      return;
+    }
+    var copy = Object.Instantiate(_section, _section.transform.parent).Cast<GameObject>();
+    copy.name = x.Name;
+    var grid = copy.transform.Find("ContentGrid");
+    if (grid == null)
+    {
+      Object.Destroy(copy);
+      return;
+    }
+    for (var i = grid.childCount - 1; i >= 0; i--)
+    {
+      var c = grid.GetChild(i);
+      if (c.name == "DoW4Template")
+      {
+        x.Template = c.gameObject;
+      }
+      else
+      {
+        Object.DestroyImmediate(c.gameObject);
+      }
+    }
+    var header = copy.transform.Find("SettingsLabel");
+    if (header != null)
+    {
+      foreach (var t in header.GetComponentsInChildren(Il2CppType.Of<TMP_Text>(), true))
+      {
+        var text = t.Cast<TMP_Text>();
+        if (!string.IsNullOrWhiteSpace(text.text))
+        {
+          text.text = x.Title;
+        }
+      }
+      OnClick(header.gameObject, () =>
+      {
+        x.Open = !x.Open;
+        if (x.Open && x.Count != x.Items().Count)
+        {
+          FillExtra(x);
+        }
+        ShowExtraOpen(x);
+      });
+    }
+    copy.transform.SetSiblingIndex(_section.transform.GetSiblingIndex());
+    x.Go = copy;
+    x.Grid = grid;
+    x.Count = -1;
+    ShowExtraOpen(x);
+    Plugin.Logger.LogInfo($"Palette: {x.Title} added to the Styles tab");
+  }
+
+  static void ShowExtraOpen(Extra x)
+  {
+    if (x.Go == null || x.Grid == null)
+    {
+      return;
+    }
+    x.Grid.gameObject.SetActive(x.Open);
+    Deep(x.Go.transform, "UpArrowIcon")?.gameObject.SetActive(x.Open);
+    Deep(x.Go.transform, "DownArrowIcon")?.gameObject.SetActive(!x.Open);
+    LayoutRebuilder.MarkLayoutForRebuild(x.Go.transform.parent.Cast<RectTransform>());
+  }
+
+  /// <summary>One swatch per style of the section.</summary>
+  static void FillExtra(Extra x)
+  {
+    if (x.Grid == null || x.Template == null)
+    {
+      return;
+    }
+    for (var i = x.Grid.childCount - 1; i >= 0; i--)
+    {
+      var c = x.Grid.GetChild(i);
+      if (c.name.StartsWith(x.Prefix))
+      {
+        Object.DestroyImmediate(c.gameObject);
+      }
+    }
+    var items = x.Items();
+    foreach (var (itemId, itemName, style) in items)
+    {
+      var go = Object.Instantiate(x.Template, x.Grid).Cast<GameObject>();
+      go.name = x.Prefix + itemId;
+      foreach (var t in go.GetComponentsInChildren(Il2CppType.Of<TMP_Text>(), true))
+      {
+        t.Cast<TMP_Text>().text = itemName;
+      }
+      PaintJson(go.transform, style);
+      foreach (var off in new[] { "SelectionFrame", "FocusBrackets", "AdditionalIconFrame" })
+      {
+        Deep(go.transform, off)?.gameObject.SetActive(false);
+      }
+      var id = itemId;
+      OnClick(go, () => x.Click(id));
+      go.SetActive(true);
+    }
+    x.Count = items.Count;
+    ShowExtraOpen(x);
   }
 
   static void ShowOpen()
@@ -633,9 +816,10 @@ internal static class PaletteSection
   }
 
   /// <summary>Fallback when the game's swatch colors aren't available: worked out from the saved summary.</summary>
-  static void Paint(Transform swatch, Dictionary<string, object?> style)
+  static void Paint(Transform swatch, Dictionary<string, object?> style) => PaintJson(swatch, JsonSerializer.SerializeToElement(style));
+
+  static void PaintJson(Transform swatch, JsonElement s)
   {
-    var s = JsonSerializer.SerializeToElement(style);
     var main = Deep(swatch, "ImageIconMain");
     var gradients = swatch.GetComponentsInChildren(Il2CppType.Of<Transform>(), true).Select(c => c.Cast<Transform>()).Where(t => t.name == "ImageIconGradient").ToList();
     var type = Str(s, "type") ?? "";

@@ -1,0 +1,90 @@
+{
+  "Version": 1,
+  "Name": "Hero and squad",
+  "Light": "Painter",
+  "ModelHidden": true,
+  "Camera": [
+    0,
+    2.6,
+    -12
+  ],
+  "LookAt": [
+    0,
+    1.4,
+    2.5
+  ],
+  "Pieces": [
+    {
+      "Kind": "unit",
+      "Role": "hero",
+      "Place": [
+        0,
+        0,
+        0
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        -2.2,
+        0,
+        1.8
+      ],
+      "Turn": 10,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        2.2,
+        0,
+        1.8
+      ],
+      "Turn": -10,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        -4.4,
+        0,
+        3.4
+      ],
+      "Turn": 15,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        4.4,
+        0,
+        3.4
+      ],
+      "Turn": -15,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "vehicle",
+      "Place": [
+        0,
+        0,
+        8
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    }
+  ]
+}

@@ -4,6 +4,7 @@ using Assets.Code.ArmyPainter.Serialization;
 using Assets.Code.UI.com.kingart.dow.ui.DataBindingItems.ArmyPainter;
 using Assets.Code.UI.com.kingart.dow.ui.DataBindingItems.ArmyPainter.Messages;
 using Assets.Code.UI.com.kingart.dow.ui.ViewModels;
+using Assets.Code.UI.Ingame.Config;
 using BepInEx;
 using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
@@ -252,6 +253,102 @@ internal static class Palette
     return m;
   }
 
+  /// <summary>
+  /// A style from its description (Describe's format): the game's default style with the described values on top.
+  /// Reflective gradients: gradient.color is the first side, the style colour the stripe, gradient.color2 the other side.
+  /// </summary>
+  internal static ArmyPainterMaterial Build(JsonElement s)
+  {
+    var m = new ArmyPainterMaterial();
+    var defaults = SharingHooks.Painter?.ArmyPainterSchemeService?.MaterialDefaultsConfig;
+    if (defaults != null)
+    {
+      m.InitDefaultValues(defaults);
+    }
+    if (Text(s, "type") is { } type && Enum.TryParse<ArmyPainterMaterialType>(type, out var mt))
+    {
+      m.MaterialType = mt;
+    }
+    if (ColorOf(s, "color") is { } color)
+    {
+      m.Color = color;
+    }
+    m.SmoothnessValue = Num(s, "smoothness") ?? m.SmoothnessValue;
+    m.MetallicValue = Num(s, "metallic") ?? m.MetallicValue;
+    m.EmissionValue = Num(s, "emission") ?? m.EmissionValue;
+    m.HueValue = Num(s, "hue") ?? m.HueValue;
+    m.SaturationValue = Num(s, "saturation") ?? m.SaturationValue;
+    m.LightnessValue = Num(s, "lightness") ?? m.LightnessValue;
+    if (Text(s, "detail") is { Length: > 0 } detail)
+    {
+      m.DetailTexture = detail;
+    }
+    // The default style comes with its gradient, pattern and effect layers: their values are set in place.
+    if (s.TryGetProperty("gradient", out var g) && g.ValueKind == JsonValueKind.Object && m.GradientData is { } gd)
+    {
+      if (Text(g, "type") is { } gt && Enum.TryParse<GradientType>(gt, out var gtype))
+      {
+        gd.GradientType = gtype;
+      }
+      gd.RotationX = Num(g, "rotationX") ?? gd.RotationX;
+      gd.RotationY = Num(g, "rotationY") ?? gd.RotationY;
+      gd.Width = Num(g, "width") ?? gd.Width;
+      gd.GradientCenterOffset = Num(g, "center") ?? gd.GradientCenterOffset;
+      gd.RadiusSize = Num(g, "radius") ?? gd.RadiusSize;
+      gd.ReflectWideness = Num(g, "reflect") ?? gd.ReflectWideness;
+      gd.GradientColor = ColorOf(g, "color") ?? gd.GradientColor;
+      gd.Metallic = Num(g, "metallic") ?? gd.Metallic;
+      gd.Smoothness = Num(g, "smoothness") ?? gd.Smoothness;
+      gd.Emission = Num(g, "emission") ?? gd.Emission;
+      gd.GradientSecondColor = ColorOf(g, "color2") ?? gd.GradientSecondColor;
+      gd.MetallicSecond = Num(g, "metallic2") ?? gd.MetallicSecond;
+      gd.SmoothnessSecond = Num(g, "smoothness2") ?? gd.SmoothnessSecond;
+      gd.EmissionSecond = Num(g, "emission2") ?? gd.EmissionSecond;
+    }
+    if (s.TryGetProperty("pattern", out var p) && p.ValueKind == JsonValueKind.Object && m.PatternData is { } pd)
+    {
+      pd.Pattern = Text(p, "name") ?? pd.Pattern;
+      pd.Color = ColorOf(p, "color") ?? pd.Color;
+      pd.Strength = Num(p, "strength") ?? pd.Strength;
+      pd.Metallic = Num(p, "metallic") ?? pd.Metallic;
+      pd.Smoothness = Num(p, "smoothness") ?? pd.Smoothness;
+      pd.Emission = Num(p, "emission") ?? pd.Emission;
+    }
+    if (s.TryGetProperty("effects", out var fx) && fx.ValueKind == JsonValueKind.Array)
+    {
+      var layers = new[] { m.EffectVariant1, m.EffectVariant2, m.EffectVariant3, m.EffectVariant4 };
+      var i = 0;
+      foreach (var f in fx.EnumerateArray())
+      {
+        var ev = i < layers.Length ? layers[i] : null;
+        i++;
+        if (ev == null || f.ValueKind != JsonValueKind.Object)
+        {
+          continue;
+        }
+        ev.Color = ColorOf(f, "color") ?? ev.Color;
+        ev.Opacity = Num(f, "opacity") ?? ev.Opacity;
+        ev.Contrast = Num(f, "contrast") ?? ev.Contrast;
+        ev.Amount = Num(f, "amount") ?? ev.Amount;
+        ev.Metallic = Num(f, "metallic") ?? ev.Metallic;
+        ev.Smoothness = Num(f, "smoothness") ?? ev.Smoothness;
+        ev.Emission = Num(f, "emission") ?? ev.Emission;
+      }
+    }
+    return m;
+  }
+
+  static string? Text(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+  static float? Num(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetSingle() : null;
+
+  static Color? ColorOf(JsonElement e, string key)
+  {
+    var hex = Text(e, key);
+    return hex is { Length: 7 } && int.TryParse(hex[1..], System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var v)
+      ? new Color(((v >> 16) & 255) / 255f, ((v >> 8) & 255) / 255f, (v & 255) / 255f, 1f) : null;
+  }
+
   internal static string Hex(Color c)
   {
     static int B(float v) => (int)Math.Round(Math.Clamp(v, 0f, 1f) * 255f);
@@ -402,11 +499,29 @@ internal static class Palette
   internal static void Add(string id, bool paint = true)
   {
     var e = Items.Find(x => x.Id == id);
-    var module = Module;
-    if (e == null)
+    if (e != null)
     {
-      return;
+      AddMaterial(e.Name, () => Restore(e), paint);
     }
+  }
+
+  /// <summary>Adds a Community Palette style (built from its description) like a saved one.</summary>
+  internal static void AddCommunity(string id)
+  {
+    var e = Community.Items.Find(x => x.Id == id);
+    if (e != null)
+    {
+      AddBuilt(e.Name, e.Style);
+    }
+  }
+
+  /// <summary>Adds a style built from its description (Community or Citadel Palette) and paints the selected parts.</summary>
+  internal static void AddBuilt(string name, JsonElement style) => AddMaterial(name, () => Build(style), true);
+
+  static void AddMaterial(string name, Func<ArmyPainterMaterial> make, bool paint)
+  {
+    var e = new { Name = name };
+    var module = Module;
     // The scheme open in the Advanced painter: from LoadScheme when that was seen, else the module's own field.
     var scheme = _scheme != null && !_scheme.WasCollected ? _scheme : module?._workingScheme;
     if (module == null || scheme == null)
@@ -415,7 +530,7 @@ internal static class Palette
       return;
     }
     var styles = scheme.AdvancedStyles;
-    var saved = Restore(e);
+    var saved = make();
     var want = JsonSerializer.Serialize(Describe(saved));
     // Already in this army's Custom Styles (same name and values): use that one instead of making a copy.
     ArmyPainterMaterial? target = null;

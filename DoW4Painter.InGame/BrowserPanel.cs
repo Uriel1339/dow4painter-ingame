@@ -239,6 +239,10 @@ internal static class BrowserPanel
     _controller.Bounds = new Rectangle(0, 0, size.Width, size.Height);
   }
 
+  static long _runUntil;
+  /// <summary>A screenshot run (/screenshot-run/) is sending codes: the game's pop-ups get answered for it.</summary>
+  internal static bool RunActive => DateTime.UtcNow.Ticks < Interlocked.Read(ref _runUntil);
+
   static void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
   {
     try
@@ -246,6 +250,10 @@ internal static class BrowserPanel
       using var doc = JsonDocument.Parse(e.WebMessageAsJson);
       var root = doc.RootElement;
       var type = root.TryGetProperty("type", out var t) ? t.GetString() : null;
+      if ((type == "apply" || type == "screenshot") && (e.Source ?? "").Contains("/screenshot-run/"))
+      {
+        Interlocked.Exchange(ref _runUntil, DateTime.UtcNow.AddMinutes(2).Ticks);
+      }
       if (type == "apply" && root.TryGetProperty("code", out var c) && c.GetString() is { Length: >= 4 and <= 64 } code)
       {
         Driver.RunOnMain(() =>
@@ -303,20 +311,51 @@ internal static class BrowserPanel
           }
         });
       }
-      else if (type == "screenshot")
+      else if (type == "tidy")
       {
-        // The scheme's name, army and colours are read on the game's thread, the picture here.
+        // The run page between batches: clean up and free memory.
         Driver.RunOnMain(() =>
         {
-          var (name, army, paints) = SharingHooks.Shown();
-          Post(() => SendShot(name, army, paints));
+          SharingHooks.CleanUpRun();
+          Memory.Tidy("between batches");
         });
+      }
+      else if (type == "screenshot")
+      {
+        // The scheme's name, army and colours are read on the game's thread, the picture here; a pop-up in the way
+        // is answered first (screenshot run) and the picture waits for the Painter to settle.
+        Driver.RunOnMain(() => Shot(0));
       }
     }
     catch (Exception ex)
     {
       Plugin.Logger.LogWarning("Bad message from the page: " + ex.Message);
     }
+  }
+
+  /// <summary>Takes the screenshot once the Painter shows the model: a pop-up is answered first (screenshot run) and a
+  /// model still loading behind the black screen is waited for (up to 15 seconds). Unity thread.</summary>
+  static void Shot(int tries)
+  {
+    if ((PopUps.Open || PopUps.Busy || SharingHooks.Waiting != null) && tries < 30)
+    {
+      if (PopUps.Open && RunActive)
+      {
+        PopUps.Answer();
+      }
+      Driver.RunLater(0.5f, () => Shot(tries + 1));
+      return;
+    }
+    var (name, army, paints) = SharingHooks.Shown();
+    Post(() =>
+    {
+      SendShot(name, army, paints);
+      // The picture is taken: the run's earlier schemes can go from the Army Painter list.
+      if (RunActive && Plugin.Cfg.RunCleanup.Value)
+      {
+        Driver.RunOnMain(SharingHooks.CleanUpRun);
+      }
+    });
   }
 
   static void SendShot(string name, string army, SharingHooks.Paint[] paints)
@@ -345,8 +384,9 @@ internal static class BrowserPanel
         Native.ShowWindowQuietly(_hwnd);
       }
     }
+    // The game's memory goes along, so the run page can pause before the game runs out (Memory.High).
     var json = JsonSerializer.Serialize(new { type = "shot", data = "data:image/png;base64," + Convert.ToBase64String(png), name, army,
-      paints = paints.Select(p => new { hex = p.Hex, metal = Math.Round(p.Metal, 2) }) });
+      paints = paints.Select(p => new { hex = p.Hex, metal = Math.Round(p.Metal, 2) }), mem = Memory.UsedMb(), memLoad = Memory.SystemLoad(), memHigh = Memory.High });
     _controller?.CoreWebView2.PostWebMessageAsJson(json);
     Plugin.Logger.LogInfo($"Screenshot {r.Width}x{r.Height} of \"{name}\" ({army}) sent to the page ({png.Length / 1024} KB)");
   }

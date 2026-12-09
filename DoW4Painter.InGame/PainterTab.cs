@@ -43,11 +43,17 @@ internal static class PainterTab
   /// <returns>true while the Painter's tab bar is on screen (our tab is in it).</returns>
   internal static bool Ensure()
   {
+    var anchor = FindAnchorTab();
     if (_tab != null && !_tab.WasCollected && _tab.activeInHierarchy)
     {
-      return true;
+      // The game reuses this bar for every menu (Skirmish too): ours only counts beside Basic and Advanced.
+      if (anchor != null && anchor.parent.Pointer == _tab.transform.parent.Pointer)
+      {
+        return true;
+      }
+      _tab.SetActive(false);
+      return false;
     }
-    var anchor = FindAnchorTab();
     if (anchor == null)
     {
       return false;
@@ -59,6 +65,7 @@ internal static class PainterTab
       if (sibling.name == "DoW4PainterTab")
       {
         _tab = sibling.gameObject;
+        _tab.SetActive(true);
         return true;
       }
     }
@@ -83,7 +90,7 @@ internal static class PainterTab
       img.color = new Color(0, 0, 0, 0.004f);
     }
     var button = copy.AddComponent(Il2CppType.Of<Button>()).Cast<Button>();
-    button.onClick.AddListener((UnityEngine.Events.UnityAction)new Action(() => BrowserPanel.Toggle(Plugin.Cfg.HomeUrl)));
+    button.onClick.AddListener((UnityEngine.Events.UnityAction)new Action(Plugin.Cfg.TogglePanel));
     copy.SetActive(true);
     _tab = copy;
     Plugin.Logger.LogInfo("DoW4Painter.com tab added after \"" + anchor.name + "\"");

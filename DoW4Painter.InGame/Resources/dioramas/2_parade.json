@@ -1,0 +1,126 @@
+{
+  "Version": 1,
+  "Name": "Parade line",
+  "Light": "Painter",
+  "ModelHidden": true,
+  "Camera": [
+    0,
+    4.5,
+    -22
+  ],
+  "LookAt": [
+    0,
+    1,
+    1
+  ],
+  "Pieces": [
+    {
+      "Kind": "unit",
+      "Role": "hero",
+      "Place": [
+        0,
+        0,
+        0
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        -2.4,
+        0,
+        0
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        2.4,
+        0,
+        0
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        -4.8,
+        0,
+        0
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        4.8,
+        0,
+        0
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        -7.2,
+        0,
+        0
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        7.2,
+        0,
+        0
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "vehicle",
+      "Place": [
+        -11,
+        0,
+        2.5
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "vehicle",
+      "Place": [
+        11,
+        0,
+        2.5
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    }
+  ]
+}

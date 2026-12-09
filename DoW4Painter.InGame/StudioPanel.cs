@@ -1,0 +1,478 @@
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+using Object = UnityEngine.Object;
+using static DoW4Painter.InGame.Ui;
+
+namespace DoW4Painter.InGame;
+
+/// <summary>
+/// The Studio's buttons, floating on the right of the Painter's model view (left of the game's own right-hand column):
+/// camera, pose, lighting, parade and a picture without the UI (see Studio). A "STUDIO" tab folds it away. Shown while
+/// the Painter is open. Unity thread only.
+/// </summary>
+internal static class StudioPanel
+{
+  static GameObject? _root;
+  static RectTransform? _panel;
+  static GameObject? _body;
+  static GameObject? _head;
+  static bool _open = true;
+  static TextMeshProUGUI? _freeLabel;
+  static TextMeshProUGUI? _speedLabel;
+  static TextMeshProUGUI? _poseLabel;
+  static TextMeshProUGUI? _pauseLabel;
+  static TextMeshProUGUI? _poseSpeed;
+  static TextMeshProUGUI? _removeLabel;
+  static TextMeshProUGUI? _arrangeLabel;
+  static TextMeshProUGUI? _pickedLabel;
+  static TextMeshProUGUI? _modelLabel;
+  static GameObject? _picked;
+  static GameObject? _blocker;
+  static TextMeshProUGUI? _formationLabel;
+  static TextMeshProUGUI? _uiLabel;
+  static TextMeshProUGUI? _status;
+  static Slider? _timeline;
+  static TextMeshProUGUI? _timeLabel;
+  static bool _settingTimeline;
+  static TextMeshProUGUI? _sceneLabel;
+  static TextMeshProUGUI? _playLabel;
+  static TextMeshProUGUI? _heightLabel;
+  static TextMeshProUGUI? _effectGroupLabel;
+  static TextMeshProUGUI? _effectLabel;
+  static TextMeshProUGUI? _freezeEffectsLabel;
+  static TextMeshProUGUI? _dioramaLabel;
+  static GameObject? _busy;
+  static readonly Dictionary<string, Image> LightButtons = new();
+  static float _sayUntil;
+
+  /// <summary>No text fields in the Studio: the free camera's keys never type anywhere.</summary>
+  internal static bool Typing => false;
+
+  internal static bool Visible => _root != null && !_root.WasCollected && _root.activeSelf;
+
+  /// <summary>Twice a second while the Painter is open.</summary>
+  internal static void Tick()
+  {
+    if (!Plugin.Cfg.StudioEnabled.Value)
+    {
+      Hide();
+      return;
+    }
+    if (_root == null || _root.WasCollected)
+    {
+      Build();
+    }
+    // Out of the way while the Painter's scheme list or a pop-up is open.
+    var cover = ListOpen() || PopUps.Open;
+    _root!.SetActive(!cover);
+    Place();
+    // A new model: its own animations; a hidden model stays hidden when the Painter loads another one.
+    Studio.Pose.Refresh();
+    if (Studio.Parade.ModelHidden)
+    {
+      Studio.Parade.ShowModel(false);
+    }
+    Refresh();
+  }
+
+  internal static void Hide()
+  {
+    if (_root != null && !_root.WasCollected)
+    {
+      _root.SetActive(false);
+    }
+  }
+
+  /// <summary>Arrange mode: a clear layer over the scene takes the clicks, so the Painter doesn't select or turn.</summary>
+  internal static void ShowBlocker(bool on) => _blocker?.SetActive(on);
+
+  /// <summary>The pointer (screen pixels from the bottom left) is over the Studio's panel.</summary>
+  internal static bool Over(Vector2 at) => _panel != null && _root != null && _root.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_panel, at, null);
+
+  /// <summary>A line under the buttons for a few seconds.</summary>
+  internal static void Say(string text)
+  {
+    if (_status != null && !_status.WasCollected)
+    {
+      _status.text = text;
+      _sayUntil = Time.unscaledTime + 4f;
+    }
+    Plugin.Logger.LogInfo("Studio: " + text);
+  }
+
+  static void Build()
+  {
+    Font ??= NativeFont();
+    _root = new GameObject("DoW4Painter_Studio");
+    Object.DontDestroyOnLoad(_root);
+    var canvas = Add<Canvas>(_root);
+    canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+    canvas.sortingOrder = 4990;
+    var scaler = Add<CanvasScaler>(_root);
+    scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+    scaler.referenceResolution = new Vector2(1920, 1080);
+    scaler.matchWidthOrHeight = 1f;
+    Add<GraphicRaycaster>(_root);
+
+    var blocker = Node("Blocker", _root.transform);
+    blocker.anchorMin = Vector2.zero;
+    blocker.anchorMax = Vector2.one;
+    blocker.offsetMin = Vector2.zero;
+    blocker.offsetMax = Vector2.zero;
+    Add<Image>(blocker.gameObject).color = Clear;
+    _blocker = blocker.gameObject;
+    _blocker.SetActive(false);
+    _panel = Node("Panel", _root.transform);
+    Add<Image>(_panel.gameObject).color = PanelColor;
+    Frame(_panel.gameObject, FrameColor);
+    var v = Add<VerticalLayoutGroup>(_panel.gameObject);
+    v.padding = new RectOffset(10, 10, 8, 8);
+    v.spacing = 6;
+    v.childControlWidth = true;
+    v.childControlHeight = true;
+    v.childForceExpandWidth = true;
+    v.childForceExpandHeight = false;
+    var fit = Add<ContentSizeFitter>(_panel.gameObject);
+    fit.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+    var head = Row(_panel, 26);
+    _head = head.gameObject;
+    var title = Label(head, "Studio", 18, Gold);
+    title.fontStyle = FontStyles.UpperCase | FontStyles.Bold;
+    Flex(title.gameObject, true);
+    Btn(head, "–", () =>
+    {
+      _open = !_open;
+      _body?.SetActive(_open);
+    }, 28, Look.Link);
+
+    var body = Column(_panel, "Body");
+    _body = body.gameObject;
+
+    var camera = Section(body, "Camera", true);
+    var cam = Row(camera, 28);
+    _freeLabel = Btn(cam, "Free camera", Studio.FreeCam.Toggle, 0, Look.Normal).label;
+    Btn(cam, "Battlefield", Studio.FreeCam.BattlefieldView, 0, Look.Normal);
+    var speed = Row(camera, 26);
+    Btn(speed, "–", () => Studio.FreeCam.Speed = Mathf.Max(0.25f, Studio.FreeCam.Speed / 1.5f), 30, Look.Normal);
+    _speedLabel = Label(speed, "", 14, TextColor, TextAlignmentOptions.Center);
+    Flex(_speedLabel.gameObject, true);
+    Btn(speed, "+", () => Studio.FreeCam.Speed = Mathf.Min(40f, Studio.FreeCam.Speed * 1.5f), 30, Look.Normal);
+    var hint = Label(camera, "WASD move · Q/E down, up · right mouse look · Shift fast · F8", 12, Muted);
+    hint.enableWordWrapping = true;
+    Height(hint.gameObject, 30);
+
+    Line(body);
+    var poseSection = Section(body, "Pose", true);
+    var pose = Row(poseSection, 28);
+    Btn(pose, "<", () => PoseBy(-1), 30, Look.Normal);
+    _poseLabel = Label(pose, "", 13, TextColor, TextAlignmentOptions.Center);
+    Flex(_poseLabel.gameObject, true);
+    Btn(pose, ">", () => PoseBy(1), 30, Look.Normal);
+    var frames = Row(poseSection, 28);
+    Btn(frames, "–1", () => FrameBy(-1), 40, Look.Normal);
+    _pauseLabel = Btn(frames, "Pause", () => Studio.Pose.SetPaused(!Studio.Pose.Paused), 0, Look.Normal).label;
+    Btn(frames, "+1", () => FrameBy(1), 40, Look.Normal);
+    var speedRow = Row(poseSection, 26);
+    Btn(speedRow, "–", () => Studio.Pose.ChangeSpeed(1 / 1.5f), 30, Look.Normal);
+    _poseSpeed = Label(speedRow, "", 14, TextColor, TextAlignmentOptions.Center);
+    Flex(_poseSpeed.gameObject, true);
+    Btn(speedRow, "+", () => Studio.Pose.ChangeSpeed(1.5f), 30, Look.Normal);
+    Btn(speedRow, "Default", Studio.Pose.Default, 80, Look.Normal);
+    // The timeline: drag to the exact moment of the clip (the model, or the picked copy).
+    var timeRow = Row(poseSection, 20);
+    _timeline = Slide(timeRow, f =>
+    {
+      if (_settingTimeline)
+      {
+        return;
+      }
+      if (Studio.Parade.HasPicked && Studio.Parade.PickedIsLive)
+      {
+        Studio.Parade.ScrubPicked(f);
+      }
+      else
+      {
+        Studio.Pose.Scrub(f);
+      }
+    });
+    _timeLabel = Label(timeRow, "", 12, Muted, TextAlignmentOptions.MidlineRight);
+    Width(_timeLabel.gameObject, 74);
+
+    Line(body);
+    var light = Section(body, "Light", true);
+    var lights1 = Row(light, 26);
+    var lights2 = Row(light, 26);
+    for (var i = 0; i < Studio.Lighting.Presets.Length; i++)
+    {
+      var name = Studio.Lighting.Presets[i].Name;
+      var (img, _) = Btn(i < 2 ? lights1 : lights2, name, () => Studio.Lighting.Apply(name), 0, Look.Normal);
+      LightButtons[name] = img;
+    }
+
+    var scene = Row(light, 26);
+    Btn(scene, "<", () => Studio.Scenes.Next(-1), 30, Look.Normal);
+    _sceneLabel = Label(scene, "", 13, TextColor, TextAlignmentOptions.Center);
+    Flex(_sceneLabel.gameObject, true);
+    Btn(scene, ">", () => Studio.Scenes.Next(1), 30, Look.Normal);
+
+    Line(body);
+    var parade = Section(body, "Parade", true);
+    var parade1 = Row(parade, 28);
+    Btn(parade1, "Add copy", Studio.Parade.AddCopy, 0, Look.Normal);
+    _removeLabel = Btn(parade1, "Undo", Studio.Parade.RemoveLast, 80, Look.Normal).label;
+    Btn(parade1, "Clear", Studio.Parade.Clear, 70, Look.Normal);
+    var parade2 = Row(parade, 28);
+    Btn(parade2, "Every unit", () => Studio.Parade.EveryUnit(false), 0, Look.Normal);
+    Btn(parade2, "Variants", () => Studio.Parade.EveryUnit(true), 0, Look.Normal);
+    var parade3 = Row(parade, 26);
+    _formationLabel = Btn(parade3, "", Studio.Parade.NextFormation, 0, Look.Normal).label;
+    _arrangeLabel = Btn(parade3, "Arrange", () => Studio.Parade.SetArranging(!Studio.Parade.Arranging), 0, Look.Normal).label;
+    // While arranging: the picked copy.
+    var picked = Column(parade, "Picked");
+    _picked = picked.gameObject;
+    _pickedLabel = Label(picked, "", 13, Gold);
+    Height(_pickedLabel.gameObject, 18);
+    var pickRow = Row(picked, 26);
+    Btn(pickRow, "-15°", () => Studio.Parade.Turn(-15), 52, Look.Normal);
+    Btn(pickRow, "+15°", () => Studio.Parade.Turn(15), 52, Look.Normal);
+    Btn(pickRow, "Replace", Studio.Parade.Replace, 0, Look.Normal);
+    var pickRow2 = Row(picked, 26);
+    _playLabel = Btn(pickRow2, "Freeze", Studio.Parade.TogglePlay, 0, Look.Normal).label;
+    _heightLabel = Btn(pickRow2, "Height", Studio.Parade.ToggleHeight, 0, Look.Normal).label;
+    Btn(pickRow2, "Ground", Studio.Parade.Ground, 64, Look.Normal);
+    var arrangeHint = Label(picked, "Click a copy, drag to move, Ctrl+drag to turn. The Pose arrows and -1/+1 pose the picked copy. Replace: the model on show takes its place.", 12, Muted);
+    arrangeHint.enableWordWrapping = true;
+    Height(arrangeHint.gameObject, 44);
+    var parade4 = Row(parade, 26);
+    Btn(parade4, "Repaint", Studio.Parade.Repaint, 0, Look.Normal);
+    _modelLabel = Btn(parade4, "Hide model", () => Studio.Parade.ShowModel(Studio.Parade.ModelHidden), 0, Look.Normal).label;
+
+    Line(body);
+    var effectsSection = Section(body, "Effects", false);
+    var group = Row(effectsSection, 26);
+    Btn(group, "<", () => Studio.Effects.NextGroup(-1), 30, Look.Normal);
+    _effectGroupLabel = Label(group, "", 13, TextColor, TextAlignmentOptions.Center);
+    Flex(_effectGroupLabel.gameObject, true);
+    Btn(group, ">", () => Studio.Effects.NextGroup(1), 30, Look.Normal);
+    var effect = Row(effectsSection, 26);
+    Btn(effect, "<", () => Studio.Effects.Next(-1), 30, Look.Normal);
+    _effectLabel = Label(effect, "", 12, TextColor, TextAlignmentOptions.Center);
+    _effectLabel.enableWordWrapping = false;
+    _effectLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Flex(_effectLabel.gameObject, true);
+    Btn(effect, ">", () => Studio.Effects.Next(1), 30, Look.Normal);
+    var effects = Row(effectsSection, 26);
+    Btn(effects, "Place", Studio.Effects.Place, 0, Look.Normal);
+    _freezeEffectsLabel = Btn(effects, "Freeze all", Studio.Parade.FreezeEffects, 0, Look.Normal).label;
+    Btn(effects, "Clear", Studio.Parade.ClearEffects, 60, Look.Normal);
+
+    var diorama = Section(body, "Diorama", false);
+    var pick = Row(diorama, 26);
+    Btn(pick, "<", () => Studio.Diorama.Next(-1), 30, Look.Normal);
+    _dioramaLabel = Label(pick, "", 12, TextColor, TextAlignmentOptions.Center);
+    _dioramaLabel.enableWordWrapping = false;
+    _dioramaLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Flex(_dioramaLabel.gameObject, true);
+    Btn(pick, ">", () => Studio.Diorama.Next(1), 30, Look.Normal);
+    var load = Row(diorama, 26);
+    Btn(load, "Load", () => Studio.Diorama.Load(false), 0, Look.Normal);
+    Btn(load, "Fill layout", () => Studio.Diorama.Load(true), 0, Look.Normal);
+    var save = Row(diorama, 26);
+    Btn(save, "Save as new", Studio.Diorama.Save, 0, Look.Normal);
+    Btn(save, "Delete", Studio.Diorama.Delete, 70, Look.Normal);
+    var dioramaHint = Label(diorama, "Load: the same units again. Fill layout: the army open now in the saved places.", 12, Muted);
+    dioramaHint.enableWordWrapping = true;
+    Height(dioramaHint.gameObject, 30);
+
+    Line(body);
+    var photo = Row(body, 30);
+    _uiLabel = Btn(photo, "Picture (F7)", Studio.Photo.Save, 0, Look.Primary).label;
+    Btn(photo, "UI off (F6)", Studio.HideUi.Toggle, 110, Look.Normal);
+    var folder = Row(body, 22);
+    Btn(folder, "Open the pictures folder", Studio.Photo.OpenFolder, 0, Look.Link);
+
+    var busy = Row(body, 26);
+    _busy = busy.gameObject;
+    Btn(busy, "Stop", Studio.Parade.Cancel, 0, Look.Normal);
+    _busy.SetActive(false);
+    _status = Label(body, "", 13, Muted);
+    _status.enableWordWrapping = true;
+    Height(_status.gameObject, 34);
+    _root.SetActive(false);
+    Plugin.Logger.LogInfo("Studio panel built");
+  }
+
+  /// <summary>A section of the Studio: its caption folds and unfolds it (the panel outgrew the screen).</summary>
+  static RectTransform Section(RectTransform body, string title, bool open)
+  {
+    var head = Row(body, 18);
+    var caption = Label(head, title, 13, Muted);
+    caption.fontStyle = FontStyles.UpperCase;
+    Flex(caption.gameObject, true);
+    var sign = Label(head, open ? "–" : "+", 14, Muted, TextAlignmentOptions.MidlineRight);
+    Width(sign.gameObject, 20);
+    var content = Column(body, title);
+    content.gameObject.SetActive(open);
+    var b = Add<Button>(head.gameObject);
+    b.onClick.AddListener((UnityEngine.Events.UnityAction)(() =>
+    {
+      var now = !content.gameObject.activeSelf;
+      content.gameObject.SetActive(now);
+      sign.text = now ? "–" : "+";
+    }));
+    Add<Image>(head.gameObject).color = Clear;
+    return content;
+  }
+
+  /// <summary>Pose arrows: the picked parade copy while arranging, else the model on show.</summary>
+  static void PoseBy(int by)
+  {
+    if (Studio.Parade.HasPicked)
+    {
+      Studio.Parade.Repose(by, 0);
+    }
+    else
+    {
+      Studio.Pose.Next(by);
+    }
+  }
+
+  static void FrameBy(int frames)
+  {
+    if (Studio.Parade.HasPicked)
+    {
+      Studio.Parade.Repose(0, frames);
+    }
+    else
+    {
+      Studio.Pose.Step(frames);
+    }
+  }
+
+  /// <summary>The Painter's scheme list covers the middle of the screen while it's open (closed, it stays active off view).</summary>
+  static bool ListOpen()
+  {
+    var es = UnityEngine.EventSystems.EventSystem.current;
+    if (es == null)
+    {
+      return false;
+    }
+    var data = new UnityEngine.EventSystems.PointerEventData(es) { position = new Vector2(Screen.width * 0.55f, Screen.height * 0.5f) };
+    var hits = new Il2CppSystem.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
+    es.RaycastAll(data, hits);
+    for (var i = 0; i < hits.Count && i < 4; i++)
+    {
+      for (var t = hits[i].gameObject?.transform; t != null; t = t.parent)
+      {
+        if (t.name.StartsWith("PresetSelector") || t.name.StartsWith("MenuModule_ScrollGrid_PainterPresets"))
+        {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// <summary>On screen: active, and not faded out by a canvas group above it (the Painter fades its scheme list).</summary>
+  static bool Shown(GameObject? go)
+  {
+    if (go == null || !go.activeInHierarchy)
+    {
+      return false;
+    }
+    foreach (var c in go.GetComponentsInParent(Il2CppInterop.Runtime.Il2CppType.Of<CanvasGroup>(), true))
+    {
+      var g = c.Cast<CanvasGroup>();
+      if (g.alpha < 0.05f)
+      {
+        return false;
+      }
+      if (g.ignoreParentGroups)
+      {
+        break;
+      }
+    }
+    return true;
+  }
+
+  /// <summary>Just left of the Painter's right-hand column (Studio settings).</summary>
+  static void Place()
+  {
+    if (_panel == null)
+    {
+      return;
+    }
+    var c = Plugin.Cfg;
+    var right = c.StudioRight.Value;
+    var width = c.StudioWidth.Value;
+    _panel.anchorMin = new Vector2(right - width, 1f - c.StudioTop.Value);
+    _panel.anchorMax = new Vector2(right, 1f - c.StudioTop.Value);
+    _panel.pivot = new Vector2(0.5f, 1f);
+    _panel.anchoredPosition = Vector2.zero;
+    _panel.sizeDelta = new Vector2(0, _panel.sizeDelta.y);
+  }
+
+  static void Refresh()
+  {
+    if (_freeLabel == null)
+    {
+      return;
+    }
+    _freeLabel.text = Studio.FreeCam.On ? "Free cam: on" : "Free camera";
+    _freeLabel.color = Studio.FreeCam.On ? Gold : TextColor;
+    _speedLabel!.text = $"Speed {Studio.FreeCam.Speed:0.#} m/s";
+    _poseLabel!.text = Studio.Parade.HasPicked ? "Copy: " + Studio.Parade.PickedPose.Split(" · ").Last() : Studio.Pose.Name;
+    _pauseLabel!.text = Studio.Pose.Paused ? "Play" : "Pause";
+    _poseSpeed!.text = $"Speed {Studio.Pose.Speed:0.##}x";
+    _formationLabel!.text = Studio.Parade.Formation + (Studio.Parade.Count > 0 ? $" ({Studio.Parade.Count})" : "");
+    _arrangeLabel!.text = Studio.Parade.Arranging ? "Arranging" : "Arrange";
+    _arrangeLabel.color = Studio.Parade.Arranging ? Gold : TextColor;
+    _removeLabel!.text = Studio.Parade.Selected != "" ? "Remove" : "Undo";
+    _picked?.SetActive(Studio.Parade.Arranging);
+    _pickedLabel!.text = Studio.Parade.Selected == "" ? "Nothing picked"
+      : "Picked: " + Studio.Parade.Selected + (Studio.Parade.PickedFromOtherArmy ? " (another army)" : "");
+    _modelLabel!.text = Studio.Parade.ModelHidden ? "Show model" : "Hide model";
+    _uiLabel!.text = "Picture (F7)";
+    _sceneLabel!.text = "Scene: " + Studio.Scenes.Current;
+    _playLabel!.text = Studio.Parade.PickedPlaying ? "Freeze" : "Play";
+    _heightLabel!.text = Studio.Parade.HeightUnlocked ? "Height: free" : "Height: locked";
+    _heightLabel.color = Studio.Parade.HeightUnlocked ? Gold : TextColor;
+    _effectGroupLabel!.text = Studio.Effects.GroupName;
+    _effectLabel!.text = Studio.Effects.Current;
+    _freezeEffectsLabel!.text = Studio.Parade.EffectsFrozen ? "Play all" : "Freeze all";
+    _dioramaLabel!.text = Studio.Diorama.Current;
+    var (t, length) = Studio.Parade.HasPicked && Studio.Parade.PickedIsLive ? Studio.Parade.PickedProgress : Studio.Pose.Progress;
+    _settingTimeline = true;
+    var fraction = length > 0 ? (float)(t / length) : 0f;
+    _timeline!.SetValueWithoutNotify(Studio.Parade.PickedIsEffect ? Mathf.Sqrt(fraction) : fraction);
+    _settingTimeline = false;
+    _timeLabel!.text = length > 0 ? $"{t:0.00} / {length:0.00} s" : "–";
+    foreach (var (name, img) in LightButtons)
+    {
+      img.color = name == Studio.Lighting.Current ? new Color(0.35f, 0.28f, 0.12f, 1f) : ButtonColor;
+    }
+    // A running job shows what it's doing (after any message), with its Stop button.
+    _busy?.SetActive(Studio.Parade.Busy);
+    if (_status != null && (_sayUntil == 0 || Time.unscaledTime > _sayUntil))
+    {
+      _sayUntil = 0;
+      _status.text = Studio.Parade.Busy ? Studio.Parade.Activity : "";
+    }
+  }
+
+  /// <summary>The game's font, from any label on screen.</summary>
+  static TMP_FontAsset? NativeFont()
+  {
+    foreach (var obj in Object.FindObjectsByType(Il2CppInterop.Runtime.Il2CppType.Of<TMP_Text>(), FindObjectsSortMode.None))
+    {
+      var t = obj.Cast<TMP_Text>();
+      if (t.isActiveAndEnabled && t.font != null)
+      {
+        return t.font;
+      }
+    }
+    return null;
+  }
+}

@@ -1,0 +1,1646 @@
+[
+  {
+    "name": "Abaddon Black",
+    "range": "Base",
+    "hex": "#000000",
+    "metal": false
+  },
+  {
+    "name": "Averland Sunset",
+    "range": "Base",
+    "hex": "#FBB81C",
+    "metal": false
+  },
+  {
+    "name": "Balthasar Gold",
+    "range": "Base",
+    "hex": "#A77353",
+    "metal": true
+  },
+  {
+    "name": "Barak-Nar Burgundy",
+    "range": "Base",
+    "hex": "#451636",
+    "metal": false
+  },
+  {
+    "name": "Bugman's Glow",
+    "range": "Base",
+    "hex": "#804C43",
+    "metal": false
+  },
+  {
+    "name": "Caledor Sky",
+    "range": "Base",
+    "hex": "#366699",
+    "metal": false
+  },
+  {
+    "name": "Caliban Green",
+    "range": "Base",
+    "hex": "#003D15",
+    "metal": false
+  },
+  {
+    "name": "Castellan Green",
+    "range": "Base",
+    "hex": "#264715",
+    "metal": false
+  },
+  {
+    "name": "Catachan Flesh",
+    "range": "Base",
+    "hex": "#442B25",
+    "metal": false
+  },
+  {
+    "name": "Celestra Grey",
+    "range": "Base",
+    "hex": "#8BA3A3",
+    "metal": false
+  },
+  {
+    "name": "Corax White",
+    "range": "Base",
+    "hex": "#FFFFFF",
+    "metal": false
+  },
+  {
+    "name": "Corvus Black",
+    "range": "Base",
+    "hex": "#171314",
+    "metal": false
+  },
+  {
+    "name": "Daemonette Hide",
+    "range": "Base",
+    "hex": "#655F81",
+    "metal": false
+  },
+  {
+    "name": "Death Guard Green",
+    "range": "Base",
+    "hex": "#6D774D",
+    "metal": false
+  },
+  {
+    "name": "Death Korps Drab",
+    "range": "Base",
+    "hex": "#3D4539",
+    "metal": false
+  },
+  {
+    "name": "Deathworld Forest",
+    "range": "Base",
+    "hex": "#556229",
+    "metal": false
+  },
+  {
+    "name": "Dryad Bark",
+    "range": "Base",
+    "hex": "#2B2A24",
+    "metal": false
+  },
+  {
+    "name": "Gal Vorbak Red",
+    "range": "Base",
+    "hex": "#4B213C",
+    "metal": false
+  },
+  {
+    "name": "Grey Knights Steel",
+    "range": "Base",
+    "hex": "#B0BDC6",
+    "metal": true
+  },
+  {
+    "name": "Grey Seer",
+    "range": "Base",
+    "hex": "#A2A5A7",
+    "metal": false
+  },
+  {
+    "name": "Hobgrot Hide",
+    "range": "Base",
+    "hex": "#A1812A",
+    "metal": false
+  },
+  {
+    "name": "Incubi Darkness",
+    "range": "Base",
+    "hex": "#082E32",
+    "metal": false
+  },
+  {
+    "name": "Ionrach Skin",
+    "range": "Base",
+    "hex": "#97A384",
+    "metal": false
+  },
+  {
+    "name": "Iron Hands Steel",
+    "range": "Base",
+    "hex": "#B2A79F",
+    "metal": true
+  },
+  {
+    "name": "Iron Warriors",
+    "range": "Base",
+    "hex": "#706E6B",
+    "metal": true
+  },
+  {
+    "name": "Jokaero Orange",
+    "range": "Base",
+    "hex": "#ED3814",
+    "metal": false
+  },
+  {
+    "name": "Kantor Blue",
+    "range": "Base",
+    "hex": "#02134E",
+    "metal": false
+  },
+  {
+    "name": "Khorne Red",
+    "range": "Base",
+    "hex": "#650001",
+    "metal": false
+  },
+  {
+    "name": "Leadbelcher",
+    "range": "Base",
+    "hex": "#969696",
+    "metal": true
+  },
+  {
+    "name": "Lupercal Green",
+    "range": "Base",
+    "hex": "#002C2B",
+    "metal": false
+  },
+  {
+    "name": "Macragge Blue",
+    "range": "Base",
+    "hex": "#0F3D7C",
+    "metal": false
+  },
+  {
+    "name": "Mechanicus Standard Grey",
+    "range": "Base",
+    "hex": "#39484A",
+    "metal": false
+  },
+  {
+    "name": "Mephiston Red",
+    "range": "Base",
+    "hex": "#960C09",
+    "metal": false
+  },
+  {
+    "name": "Morghast Bone",
+    "range": "Base",
+    "hex": "#C0A973",
+    "metal": false
+  },
+  {
+    "name": "Mournfang Brown",
+    "range": "Base",
+    "hex": "#490F06",
+    "metal": false
+  },
+  {
+    "name": "Naggaroth Night",
+    "range": "Base",
+    "hex": "#3B2B50",
+    "metal": false
+  },
+  {
+    "name": "Night Lords Blue",
+    "range": "Base",
+    "hex": "#002B5C",
+    "metal": false
+  },
+  {
+    "name": "Nocturne Green",
+    "range": "Base",
+    "hex": "#162A29",
+    "metal": false
+  },
+  {
+    "name": "Orruk Flesh",
+    "range": "Base",
+    "hex": "#8CC276",
+    "metal": false
+  },
+  {
+    "name": "Phoenician Purple",
+    "range": "Base",
+    "hex": "#440052",
+    "metal": false
+  },
+  {
+    "name": "Rakarth Flesh",
+    "range": "Base",
+    "hex": "#9C998D",
+    "metal": false
+  },
+  {
+    "name": "Ratskin Flesh",
+    "range": "Base",
+    "hex": "#A86648",
+    "metal": false
+  },
+  {
+    "name": "Retributor Armour",
+    "range": "Base",
+    "hex": "#EDC169",
+    "metal": true
+  },
+  {
+    "name": "Rhinox Hide",
+    "range": "Base",
+    "hex": "#462F30",
+    "metal": false
+  },
+  {
+    "name": "Runelord Brass",
+    "range": "Base",
+    "hex": "#8D806F",
+    "metal": true
+  },
+  {
+    "name": "Screamer Pink",
+    "range": "Base",
+    "hex": "#7A0E44",
+    "metal": false
+  },
+  {
+    "name": "Screaming Bell",
+    "range": "Base",
+    "hex": "#D18A5E",
+    "metal": true
+  },
+  {
+    "name": "Steel Legion Drab",
+    "range": "Base",
+    "hex": "#584E2D",
+    "metal": false
+  },
+  {
+    "name": "Stegadon Scale Green",
+    "range": "Base",
+    "hex": "#06455D",
+    "metal": false
+  },
+  {
+    "name": "The Fang",
+    "range": "Base",
+    "hex": "#405B71",
+    "metal": false
+  },
+  {
+    "name": "Thondia Brown",
+    "range": "Base",
+    "hex": "#54302A",
+    "metal": false
+  },
+  {
+    "name": "Thousand Sons Blue",
+    "range": "Base",
+    "hex": "#00506F",
+    "metal": false
+  },
+  {
+    "name": "Waaagh! Flesh",
+    "range": "Base",
+    "hex": "#0B3B36",
+    "metal": false
+  },
+  {
+    "name": "Warplock Bronze",
+    "range": "Base",
+    "hex": "#B36E4F",
+    "metal": true
+  },
+  {
+    "name": "Wraithbone",
+    "range": "Base",
+    "hex": "#DBD1B2",
+    "metal": false
+  },
+  {
+    "name": "XV-88",
+    "range": "Base",
+    "hex": "#6C4811",
+    "metal": false
+  },
+  {
+    "name": "Zandri Dust",
+    "range": "Base",
+    "hex": "#988E56",
+    "metal": false
+  },
+  {
+    "name": "Administratum Grey",
+    "range": "Layer",
+    "hex": "#989C94",
+    "metal": false
+  },
+  {
+    "name": "Ahriman Blue",
+    "range": "Layer",
+    "hex": "#00708A",
+    "metal": false
+  },
+  {
+    "name": "Alaitoc Blue",
+    "range": "Layer",
+    "hex": "#2F4F85",
+    "metal": false
+  },
+  {
+    "name": "Altdorf Guard Blue",
+    "range": "Layer",
+    "hex": "#2D4696",
+    "metal": false
+  },
+  {
+    "name": "Auric Armour Gold",
+    "range": "Layer",
+    "hex": "#FFC451",
+    "metal": true
+  },
+  {
+    "name": "Baharroth Blue",
+    "range": "Layer",
+    "hex": "#54BDCA",
+    "metal": false
+  },
+  {
+    "name": "Balor Brown",
+    "range": "Layer",
+    "hex": "#875408",
+    "metal": false
+  },
+  {
+    "name": "Baneblade Brown",
+    "range": "Layer",
+    "hex": "#8F7C68",
+    "metal": false
+  },
+  {
+    "name": "Bestigor Flesh",
+    "range": "Layer",
+    "hex": "#D08951",
+    "metal": false
+  },
+  {
+    "name": "Bloodreaver Flesh",
+    "range": "Layer",
+    "hex": "#6A4848",
+    "metal": false
+  },
+  {
+    "name": "Blue Horror",
+    "range": "Layer",
+    "hex": "#9EB5CE",
+    "metal": false
+  },
+  {
+    "name": "Brass Scorpion",
+    "range": "Layer",
+    "hex": "#A65D2C",
+    "metal": true
+  },
+  {
+    "name": "Cadian Fleshtone",
+    "range": "Layer",
+    "hex": "#C47652",
+    "metal": false
+  },
+  {
+    "name": "Calgar Blue",
+    "range": "Layer",
+    "hex": "#2A497F",
+    "metal": false
+  },
+  {
+    "name": "Canoptek Alloy",
+    "range": "Layer",
+    "hex": "#C3B2AC",
+    "metal": true
+  },
+  {
+    "name": "Castellax Bronze",
+    "range": "Layer",
+    "hex": "#C68351",
+    "metal": true
+  },
+  {
+    "name": "Dark Reaper",
+    "range": "Layer",
+    "hex": "#354D4C",
+    "metal": false
+  },
+  {
+    "name": "Dawnstone",
+    "range": "Layer",
+    "hex": "#697068",
+    "metal": false
+  },
+  {
+    "name": "Deathclaw Brown",
+    "range": "Layer",
+    "hex": "#AF634F",
+    "metal": false
+  },
+  {
+    "name": "Dechala Lilac",
+    "range": "Layer",
+    "hex": "#B598C9",
+    "metal": false
+  },
+  {
+    "name": "Deepkin Flesh",
+    "range": "Layer",
+    "hex": "#A9B79F",
+    "metal": false
+  },
+  {
+    "name": "Doombull Brown",
+    "range": "Layer",
+    "hex": "#570003",
+    "metal": false
+  },
+  {
+    "name": "Dorn Yellow",
+    "range": "Layer",
+    "hex": "#FFF55A",
+    "metal": false
+  },
+  {
+    "name": "Elysian Green",
+    "range": "Layer",
+    "hex": "#6B8C37",
+    "metal": false
+  },
+  {
+    "name": "Emperor's Children",
+    "range": "Layer",
+    "hex": "#B74073",
+    "metal": false
+  },
+  {
+    "name": "Eshin Grey",
+    "range": "Layer",
+    "hex": "#484B4E",
+    "metal": false
+  },
+  {
+    "name": "Evil Sunz Scarlet",
+    "range": "Layer",
+    "hex": "#C01411",
+    "metal": false
+  },
+  {
+    "name": "Fenrisian Grey",
+    "range": "Layer",
+    "hex": "#6D94B3",
+    "metal": false
+  },
+  {
+    "name": "Fire Dragon Bright",
+    "range": "Layer",
+    "hex": "#F4874E",
+    "metal": false
+  },
+  {
+    "name": "Flash Gitz Yellow",
+    "range": "Layer",
+    "hex": "#FFF300",
+    "metal": false
+  },
+  {
+    "name": "Flayed One Flesh",
+    "range": "Layer",
+    "hex": "#EEC483",
+    "metal": false
+  },
+  {
+    "name": "Fulgrim Pink",
+    "range": "Layer",
+    "hex": "#F3ABCA",
+    "metal": false
+  },
+  {
+    "name": "Fulgurite Copper",
+    "range": "Layer",
+    "hex": "#CE8D51",
+    "metal": true
+  },
+  {
+    "name": "Gauss Blaster Green",
+    "range": "Layer",
+    "hex": "#7FC1A5",
+    "metal": false
+  },
+  {
+    "name": "Gehenna's Gold",
+    "range": "Layer",
+    "hex": "#C96B18",
+    "metal": true
+  },
+  {
+    "name": "Genestealer Purple",
+    "range": "Layer",
+    "hex": "#7658A5",
+    "metal": false
+  },
+  {
+    "name": "Gorthor Brown",
+    "range": "Layer",
+    "hex": "#5F463F",
+    "metal": false
+  },
+  {
+    "name": "Hashut Copper",
+    "range": "Layer",
+    "hex": "#BA885F",
+    "metal": true
+  },
+  {
+    "name": "Hoeth Blue",
+    "range": "Layer",
+    "hex": "#4C78AF",
+    "metal": false
+  },
+  {
+    "name": "Ironbreaker",
+    "range": "Layer",
+    "hex": "#899092",
+    "metal": true
+  },
+  {
+    "name": "Kabalite Green",
+    "range": "Layer",
+    "hex": "#008962",
+    "metal": false
+  },
+  {
+    "name": "Kakophoni Purple",
+    "range": "Layer",
+    "hex": "#8869AE",
+    "metal": false
+  },
+  {
+    "name": "Karak Stone",
+    "range": "Layer",
+    "hex": "#B7945C",
+    "metal": false
+  },
+  {
+    "name": "Kislev Flesh",
+    "range": "Layer",
+    "hex": "#D1A570",
+    "metal": false
+  },
+  {
+    "name": "Knight-Questor Flesh",
+    "range": "Layer",
+    "hex": "#996563",
+    "metal": false
+  },
+  {
+    "name": "Krieg Khaki",
+    "range": "Layer",
+    "hex": "#BCBB7E",
+    "metal": false
+  },
+  {
+    "name": "Liberator Gold",
+    "range": "Layer",
+    "hex": "#E1BA7F",
+    "metal": true
+  },
+  {
+    "name": "Loren Forest",
+    "range": "Layer",
+    "hex": "#486C25",
+    "metal": false
+  },
+  {
+    "name": "Lothern Blue",
+    "range": "Layer",
+    "hex": "#2C9BCC",
+    "metal": false
+  },
+  {
+    "name": "Lugganath Orange",
+    "range": "Layer",
+    "hex": "#F69B82",
+    "metal": false
+  },
+  {
+    "name": "Moot Green",
+    "range": "Layer",
+    "hex": "#3DAF44",
+    "metal": false
+  },
+  {
+    "name": "Nurgling Green",
+    "range": "Layer",
+    "hex": "#7E975E",
+    "metal": false
+  },
+  {
+    "name": "Ogryn Camo",
+    "range": "Layer",
+    "hex": "#96A648",
+    "metal": false
+  },
+  {
+    "name": "Pallid Wych Flesh",
+    "range": "Layer",
+    "hex": "#CACCBB",
+    "metal": false
+  },
+  {
+    "name": "Phalanx Yellow",
+    "range": "Layer",
+    "hex": "#FFE200",
+    "metal": false
+  },
+  {
+    "name": "Pink Horror",
+    "range": "Layer",
+    "hex": "#8E2757",
+    "metal": false
+  },
+  {
+    "name": "Runefang Steel",
+    "range": "Layer",
+    "hex": "#C2C8CC",
+    "metal": true
+  },
+  {
+    "name": "Russ Grey",
+    "range": "Layer",
+    "hex": "#507085",
+    "metal": false
+  },
+  {
+    "name": "Screaming Skull",
+    "range": "Layer",
+    "hex": "#B9C099",
+    "metal": false
+  },
+  {
+    "name": "Skarsnik Green",
+    "range": "Layer",
+    "hex": "#588F6B",
+    "metal": false
+  },
+  {
+    "name": "Skavenblight Dinge",
+    "range": "Layer",
+    "hex": "#45413B",
+    "metal": false
+  },
+  {
+    "name": "Skrag Brown",
+    "range": "Layer",
+    "hex": "#8B4806",
+    "metal": false
+  },
+  {
+    "name": "Skullcrusher Brass",
+    "range": "Layer",
+    "hex": "#F4CB7A",
+    "metal": true
+  },
+  {
+    "name": "Slaanesh Grey",
+    "range": "Layer",
+    "hex": "#8B8893",
+    "metal": false
+  },
+  {
+    "name": "Sons of Horus Green",
+    "range": "Layer",
+    "hex": "#00545E",
+    "metal": false
+  },
+  {
+    "name": "Sotek Green",
+    "range": "Layer",
+    "hex": "#0B6371",
+    "metal": false
+  },
+  {
+    "name": "Squig Orange",
+    "range": "Layer",
+    "hex": "#A74D42",
+    "metal": false
+  },
+  {
+    "name": "Stormhost Silver",
+    "range": "Layer",
+    "hex": "#DADDDF",
+    "metal": true
+  },
+  {
+    "name": "Stormvermin Fur",
+    "range": "Layer",
+    "hex": "#6D655F",
+    "metal": false
+  },
+  {
+    "name": "Straken Green",
+    "range": "Layer",
+    "hex": "#597F1C",
+    "metal": false
+  },
+  {
+    "name": "Sybarite Green",
+    "range": "Layer",
+    "hex": "#17A166",
+    "metal": false
+  },
+  {
+    "name": "Sycorax Bronze",
+    "range": "Layer",
+    "hex": "#BB9F84",
+    "metal": true
+  },
+  {
+    "name": "Tallarn Sand",
+    "range": "Layer",
+    "hex": "#A07409",
+    "metal": false
+  },
+  {
+    "name": "Tau Light Ochre",
+    "range": "Layer",
+    "hex": "#BC6B10",
+    "metal": false
+  },
+  {
+    "name": "Teclis Blue",
+    "range": "Layer",
+    "hex": "#3877BF",
+    "metal": false
+  },
+  {
+    "name": "Temple Guard Blue",
+    "range": "Layer",
+    "hex": "#239489",
+    "metal": false
+  },
+  {
+    "name": "Thunderhawk Blue",
+    "range": "Layer",
+    "hex": "#396A70",
+    "metal": false
+  },
+  {
+    "name": "Troll Slayer Orange",
+    "range": "Layer",
+    "hex": "#F16C23",
+    "metal": false
+  },
+  {
+    "name": "Tuskgor Fur",
+    "range": "Layer",
+    "hex": "#863231",
+    "metal": false
+  },
+  {
+    "name": "Ulthuan Grey",
+    "range": "Layer",
+    "hex": "#C4DDD5",
+    "metal": false
+  },
+  {
+    "name": "Ungor Flesh",
+    "range": "Layer",
+    "hex": "#D1A560",
+    "metal": false
+  },
+  {
+    "name": "Ushabti Bone",
+    "range": "Layer",
+    "hex": "#ABA173",
+    "metal": false
+  },
+  {
+    "name": "Vulkan Green",
+    "range": "Layer",
+    "hex": "#223C2E",
+    "metal": false
+  },
+  {
+    "name": "Warboss Green",
+    "range": "Layer",
+    "hex": "#317E57",
+    "metal": false
+  },
+  {
+    "name": "Warpfiend Grey",
+    "range": "Layer",
+    "hex": "#66656E",
+    "metal": false
+  },
+  {
+    "name": "Warpstone Glow",
+    "range": "Layer",
+    "hex": "#0F702A",
+    "metal": false
+  },
+  {
+    "name": "Wazdakka Red",
+    "range": "Layer",
+    "hex": "#880804",
+    "metal": false
+  },
+  {
+    "name": "White Scar",
+    "range": "Layer",
+    "hex": "#FFFFFF",
+    "metal": false
+  },
+  {
+    "name": "Wild Rider Red",
+    "range": "Layer",
+    "hex": "#E82E1B",
+    "metal": false
+  },
+  {
+    "name": "Word Bearers Red",
+    "range": "Layer",
+    "hex": "#620104",
+    "metal": false
+  },
+  {
+    "name": "Xereus Purple",
+    "range": "Layer",
+    "hex": "#47125A",
+    "metal": false
+  },
+  {
+    "name": "Yriel Yellow",
+    "range": "Layer",
+    "hex": "#FFD900",
+    "metal": false
+  },
+  {
+    "name": "Zamesi Desert",
+    "range": "Layer",
+    "hex": "#D89D1B",
+    "metal": false
+  },
+  {
+    "name": "Agrax Earthshade",
+    "range": "Shade",
+    "hex": "#887A6A",
+    "metal": false
+  },
+  {
+    "name": "Athonian Camoshade",
+    "range": "Shade",
+    "hex": "#8C8D68",
+    "metal": false
+  },
+  {
+    "name": "Berserker Bloodshade",
+    "range": "Shade",
+    "hex": "#C23C64",
+    "metal": false
+  },
+  {
+    "name": "Biel-Tan Green",
+    "range": "Shade",
+    "hex": "#608562",
+    "metal": false
+  },
+  {
+    "name": "Carroburg Crimson",
+    "range": "Shade",
+    "hex": "#98607A",
+    "metal": false
+  },
+  {
+    "name": "Casandora Yellow",
+    "range": "Shade",
+    "hex": "#F2B878",
+    "metal": false
+  },
+  {
+    "name": "Coelia Greenshade",
+    "range": "Shade",
+    "hex": "#18766E",
+    "metal": false
+  },
+  {
+    "name": "Drakenhof Nightshade",
+    "range": "Shade",
+    "hex": "#787E87",
+    "metal": false
+  },
+  {
+    "name": "Druchii Violet",
+    "range": "Shade",
+    "hex": "#724C75",
+    "metal": false
+  },
+  {
+    "name": "Fuegan Orange",
+    "range": "Shade",
+    "hex": "#A65E36",
+    "metal": false
+  },
+  {
+    "name": "Kroak Green",
+    "range": "Shade",
+    "hex": "#96C6A3",
+    "metal": false
+  },
+  {
+    "name": "Mortarion Grime",
+    "range": "Shade",
+    "hex": "#BBB236",
+    "metal": false
+  },
+  {
+    "name": "Nuln Oil",
+    "range": "Shade",
+    "hex": "#787473",
+    "metal": false
+  },
+  {
+    "name": "Poxwalker",
+    "range": "Shade",
+    "hex": "#77A8AA",
+    "metal": false
+  },
+  {
+    "name": "Reikland Fleshshade",
+    "range": "Shade",
+    "hex": "#987760",
+    "metal": false
+  },
+  {
+    "name": "Seraphim Sepia",
+    "range": "Shade",
+    "hex": "#8C6642",
+    "metal": false
+  },
+  {
+    "name": "Soulblight Grey",
+    "range": "Shade",
+    "hex": "#B4AFB1",
+    "metal": false
+  },
+  {
+    "name": "Targor Rageshade",
+    "range": "Shade",
+    "hex": "#807182",
+    "metal": false
+  },
+  {
+    "name": "Tyran Blue",
+    "range": "Shade",
+    "hex": "#3899CD",
+    "metal": false
+  },
+  {
+    "name": "Aeldari Emerald",
+    "range": "Contrast",
+    "hex": "#007166",
+    "metal": false
+  },
+  {
+    "name": "Aethermatic Blue",
+    "range": "Contrast",
+    "hex": "#4194A6",
+    "metal": false
+  },
+  {
+    "name": "Aggaros Dunes",
+    "range": "Contrast",
+    "hex": "#928652",
+    "metal": false
+  },
+  {
+    "name": "Akhelian Green",
+    "range": "Contrast",
+    "hex": "#005F78",
+    "metal": false
+  },
+  {
+    "name": "Apothecary White",
+    "range": "Contrast",
+    "hex": "#C2D4E4",
+    "metal": false
+  },
+  {
+    "name": "Asurmen Blue",
+    "range": "Contrast",
+    "hex": "#005A94",
+    "metal": false
+  },
+  {
+    "name": "Baal Red",
+    "range": "Contrast",
+    "hex": "#CA1A26",
+    "metal": false
+  },
+  {
+    "name": "Bad Moon Yellow",
+    "range": "Contrast",
+    "hex": "#FDC70C",
+    "metal": false
+  },
+  {
+    "name": "Basilicanum Grey",
+    "range": "Contrast",
+    "hex": "#4C4C4C",
+    "metal": false
+  },
+  {
+    "name": "Black Legion",
+    "range": "Contrast",
+    "hex": "#222222",
+    "metal": false
+  },
+  {
+    "name": "Black Templar",
+    "range": "Contrast",
+    "hex": "#353534",
+    "metal": false
+  },
+  {
+    "name": "Blood Angels Red",
+    "range": "Contrast",
+    "hex": "#9C0E12",
+    "metal": false
+  },
+  {
+    "name": "Briar Queen Chill",
+    "range": "Contrast",
+    "hex": "#6AA8B9",
+    "metal": false
+  },
+  {
+    "name": "Celestium Blue",
+    "range": "Contrast",
+    "hex": "#144A86",
+    "metal": false
+  },
+  {
+    "name": "Creed Camo",
+    "range": "Contrast",
+    "hex": "#2E7046",
+    "metal": false
+  },
+  {
+    "name": "Cygor Brown",
+    "range": "Contrast",
+    "hex": "#522C28",
+    "metal": false
+  },
+  {
+    "name": "Dark Angels Green",
+    "range": "Contrast",
+    "hex": "#002722",
+    "metal": false
+  },
+  {
+    "name": "Darkoath Flesh",
+    "range": "Contrast",
+    "hex": "#B0766B",
+    "metal": false
+  },
+  {
+    "name": "Doomfire Magenta",
+    "range": "Contrast",
+    "hex": "#CA0078",
+    "metal": false
+  },
+  {
+    "name": "Dreadful Visage",
+    "range": "Contrast",
+    "hex": "#B6A1B6",
+    "metal": false
+  },
+  {
+    "name": "Flesh Tearers Red",
+    "range": "Contrast",
+    "hex": "#610806",
+    "metal": false
+  },
+  {
+    "name": "Frostheart",
+    "range": "Contrast",
+    "hex": "#00547A",
+    "metal": false
+  },
+  {
+    "name": "Fyreslayer Flesh",
+    "range": "Contrast",
+    "hex": "#8D5D4C",
+    "metal": false
+  },
+  {
+    "name": "Garaghak's Sewer",
+    "range": "Contrast",
+    "hex": "#6E5027",
+    "metal": false
+  },
+  {
+    "name": "Gore-Grunta Fur",
+    "range": "Contrast",
+    "hex": "#723C14",
+    "metal": false
+  },
+  {
+    "name": "Gryph-Charger Grey",
+    "range": "Contrast",
+    "hex": "#558CA7",
+    "metal": false
+  },
+  {
+    "name": "Gryph-Hound Orange",
+    "range": "Contrast",
+    "hex": "#B2421C",
+    "metal": false
+  },
+  {
+    "name": "Guilliman Flesh",
+    "range": "Contrast",
+    "hex": "#B1675A",
+    "metal": false
+  },
+  {
+    "name": "Gutrippa Flesh",
+    "range": "Contrast",
+    "hex": "#548856",
+    "metal": false
+  },
+  {
+    "name": "Hexwraith Flame",
+    "range": "Contrast",
+    "hex": "#00A237",
+    "metal": false
+  },
+  {
+    "name": "Imperial Fist",
+    "range": "Contrast",
+    "hex": "#FBAD16",
+    "metal": false
+  },
+  {
+    "name": "Ironjawz Yellow",
+    "range": "Contrast",
+    "hex": "#D5A336",
+    "metal": false
+  },
+  {
+    "name": "Iyanden Yellow",
+    "range": "Contrast",
+    "hex": "#E69A16",
+    "metal": false
+  },
+  {
+    "name": "Karandras Green",
+    "range": "Contrast",
+    "hex": "#007A38",
+    "metal": false
+  },
+  {
+    "name": "Kroxigor Scales",
+    "range": "Contrast",
+    "hex": "#007A8D",
+    "metal": false
+  },
+  {
+    "name": "Leviadon Blue",
+    "range": "Contrast",
+    "hex": "#00162C",
+    "metal": false
+  },
+  {
+    "name": "Leviathan Purple",
+    "range": "Contrast",
+    "hex": "#17044C",
+    "metal": false
+  },
+  {
+    "name": "Luxion Purple",
+    "range": "Contrast",
+    "hex": "#350F60",
+    "metal": false
+  },
+  {
+    "name": "Magmadroth Flame",
+    "range": "Contrast",
+    "hex": "#E45826",
+    "metal": false
+  },
+  {
+    "name": "Magos Purple",
+    "range": "Contrast",
+    "hex": "#94658D",
+    "metal": false
+  },
+  {
+    "name": "Mantis Warriors Green",
+    "range": "Contrast",
+    "hex": "#5D8A3D",
+    "metal": false
+  },
+  {
+    "name": "Militarum Green",
+    "range": "Contrast",
+    "hex": "#7C8426",
+    "metal": false
+  },
+  {
+    "name": "Nazdreg Yellow",
+    "range": "Contrast",
+    "hex": "#946800",
+    "metal": false
+  },
+  {
+    "name": "Nighthaunt Gloom",
+    "range": "Contrast",
+    "hex": "#4C838A",
+    "metal": false
+  },
+  {
+    "name": "Ork Flesh",
+    "range": "Contrast",
+    "hex": "#006823",
+    "metal": false
+  },
+  {
+    "name": "Plaguebearer Flesh",
+    "range": "Contrast",
+    "hex": "#909C52",
+    "metal": false
+  },
+  {
+    "name": "Pylar Glacier",
+    "range": "Contrast",
+    "hex": "#3AAFE4",
+    "metal": false
+  },
+  {
+    "name": "Ratling Grime",
+    "range": "Contrast",
+    "hex": "#66605E",
+    "metal": false
+  },
+  {
+    "name": "Shyish Purple",
+    "range": "Contrast",
+    "hex": "#3B2050",
+    "metal": false
+  },
+  {
+    "name": "Sigvald Burgundy",
+    "range": "Contrast",
+    "hex": "#6D004E",
+    "metal": false
+  },
+  {
+    "name": "Skeleton Horde",
+    "range": "Contrast",
+    "hex": "#BEB28D",
+    "metal": false
+  },
+  {
+    "name": "Snakebite Leather",
+    "range": "Contrast",
+    "hex": "#84581E",
+    "metal": false
+  },
+  {
+    "name": "Space Wolves Grey",
+    "range": "Contrast",
+    "hex": "#486C8C",
+    "metal": false
+  },
+  {
+    "name": "Stormfiend",
+    "range": "Contrast",
+    "hex": "#00527D",
+    "metal": false
+  },
+  {
+    "name": "Striking Scorpion Green",
+    "range": "Contrast",
+    "hex": "#09803C",
+    "metal": false
+  },
+  {
+    "name": "Talassar Blue",
+    "range": "Contrast",
+    "hex": "#00508E",
+    "metal": false
+  },
+  {
+    "name": "Terradon Turquoise",
+    "range": "Contrast",
+    "hex": "#006B7A",
+    "metal": false
+  },
+  {
+    "name": "Ultramarines Blue",
+    "range": "Contrast",
+    "hex": "#142C5E",
+    "metal": false
+  },
+  {
+    "name": "Volupus Pink",
+    "range": "Contrast",
+    "hex": "#71012A",
+    "metal": false
+  },
+  {
+    "name": "Warp Lightning",
+    "range": "Contrast",
+    "hex": "#007234",
+    "metal": false
+  },
+  {
+    "name": "Wyldwood",
+    "range": "Contrast",
+    "hex": "#513631",
+    "metal": false
+  },
+  {
+    "name": "Astorath Red",
+    "range": "Dry",
+    "hex": "#A9311E",
+    "metal": false
+  },
+  {
+    "name": "Dawnstone",
+    "range": "Dry",
+    "hex": "#697068",
+    "metal": false
+  },
+  {
+    "name": "Eldar Flesh",
+    "range": "Dry",
+    "hex": "#E8C07F",
+    "metal": false
+  },
+  {
+    "name": "Etherium Blue",
+    "range": "Dry",
+    "hex": "#9EB5CE",
+    "metal": false
+  },
+  {
+    "name": "Golden Griffon",
+    "range": "Dry",
+    "hex": "#E1BA7F",
+    "metal": true
+  },
+  {
+    "name": "Golgfag Brown",
+    "range": "Dry",
+    "hex": "#8F502A",
+    "metal": false
+  },
+  {
+    "name": "Hexos Palesun",
+    "range": "Dry",
+    "hex": "#FFF55A",
+    "metal": false
+  },
+  {
+    "name": "Hoeth Blue",
+    "range": "Dry",
+    "hex": "#4C78AF",
+    "metal": false
+  },
+  {
+    "name": "Imrik Blue",
+    "range": "Dry",
+    "hex": "#208ABF",
+    "metal": false
+  },
+  {
+    "name": "Longbeard Grey",
+    "range": "Dry",
+    "hex": "#DBDCC6",
+    "metal": false
+  },
+  {
+    "name": "Lucius Lilac",
+    "range": "Dry",
+    "hex": "#B598C9",
+    "metal": false
+  },
+  {
+    "name": "Necron Compound",
+    "range": "Dry",
+    "hex": "#DADDDF",
+    "metal": true
+  },
+  {
+    "name": "Niblet Green",
+    "range": "Dry",
+    "hex": "#378C35",
+    "metal": false
+  },
+  {
+    "name": "Nurgling Green",
+    "range": "Dry",
+    "hex": "#7E975E",
+    "metal": false
+  },
+  {
+    "name": "Praxeti White",
+    "range": "Dry",
+    "hex": "#FFFFFF",
+    "metal": false
+  },
+  {
+    "name": "Ryza Rust",
+    "range": "Dry",
+    "hex": "#F16C23",
+    "metal": false
+  },
+  {
+    "name": "Sigmarite",
+    "range": "Dry",
+    "hex": "#D6AC57",
+    "metal": true
+  },
+  {
+    "name": "Skink Blue",
+    "range": "Dry",
+    "hex": "#54BDCA",
+    "metal": false
+  },
+  {
+    "name": "Stormfang",
+    "range": "Dry",
+    "hex": "#5A7FA3",
+    "metal": false
+  },
+  {
+    "name": "Sylvaneth Bark",
+    "range": "Dry",
+    "hex": "#4E483B",
+    "metal": false
+  },
+  {
+    "name": "Terminatus Stone",
+    "range": "Dry",
+    "hex": "#C8B79D",
+    "metal": false
+  },
+  {
+    "name": "Tyrant Skull",
+    "range": "Dry",
+    "hex": "#C8C483",
+    "metal": false
+  },
+  {
+    "name": "Underhive Ash",
+    "range": "Dry",
+    "hex": "#BCBB7E",
+    "metal": false
+  },
+  {
+    "name": "Wrack White",
+    "range": "Dry",
+    "hex": "#D3D0CF",
+    "metal": false
+  },
+  {
+    "name": "Agrellan Badland",
+    "range": "Technical",
+    "hex": "#B39E80",
+    "metal": false
+  },
+  {
+    "name": "Agrellan Earth",
+    "range": "Technical",
+    "hex": "#B39E80",
+    "metal": false
+  },
+  {
+    "name": "Armageddon Dunes",
+    "range": "Technical",
+    "hex": "#E8D36F",
+    "metal": false
+  },
+  {
+    "name": "Armageddon Dust",
+    "range": "Technical",
+    "hex": "#D2AD00",
+    "metal": false
+  },
+  {
+    "name": "Astrogranite",
+    "range": "Technical",
+    "hex": "#767675",
+    "metal": false
+  },
+  {
+    "name": "Astrogranite Debris",
+    "range": "Technical",
+    "hex": "#9D9D9D",
+    "metal": false
+  },
+  {
+    "name": "Blood for the Blood God",
+    "range": "Technical",
+    "hex": "#600106",
+    "metal": false
+  },
+  {
+    "name": "Martian Ironcrust",
+    "range": "Technical",
+    "hex": "#CF705D",
+    "metal": false
+  },
+  {
+    "name": "Martian Ironearth",
+    "range": "Technical",
+    "hex": "#CF705D",
+    "metal": false
+  },
+  {
+    "name": "Mordant Earth",
+    "range": "Technical",
+    "hex": "#171314",
+    "metal": false
+  },
+  {
+    "name": "Nihilakh Oxide",
+    "range": "Technical",
+    "hex": "#66B39A",
+    "metal": false
+  },
+  {
+    "name": "Nurgle's Rot",
+    "range": "Technical",
+    "hex": "#9D8B16",
+    "metal": false
+  },
+  {
+    "name": "Soulstone Blue",
+    "range": "Technical",
+    "hex": "#142758",
+    "metal": false
+  },
+  {
+    "name": "Spiritstone Red",
+    "range": "Technical",
+    "hex": "#8A2A1E",
+    "metal": false
+  },
+  {
+    "name": "Stirland Battlemire",
+    "range": "Technical",
+    "hex": "#70490D",
+    "metal": false
+  },
+  {
+    "name": "Stirland Mud",
+    "range": "Technical",
+    "hex": "#482B00",
+    "metal": false
+  },
+  {
+    "name": "Tesseract Glow",
+    "range": "Technical",
+    "hex": "#49AD33",
+    "metal": false
+  },
+  {
+    "name": "Typhus Corrosion",
+    "range": "Technical",
+    "hex": "#373A22",
+    "metal": false
+  },
+  {
+    "name": "Valhallan Blizzard",
+    "range": "Technical",
+    "hex": "#E1E1E1",
+    "metal": false
+  },
+  {
+    "name": "Waystone Green",
+    "range": "Technical",
+    "hex": "#23513D",
+    "metal": false
+  }
+]

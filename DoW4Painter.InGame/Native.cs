@@ -112,6 +112,58 @@ internal static class Native
 
   internal static bool KeyHeld(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 
+  [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr owner);
+  [DllImport("user32.dll")] static extern bool EmptyClipboard();
+  [DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint format, IntPtr mem);
+  [DllImport("user32.dll")] static extern bool CloseClipboard();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
+  [DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+  [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr mem);
+  [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr mem);
+  [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr mem);
+
+  /// <summary>A picture on the Windows clipboard: as a bitmap (CF_DIB, every app pastes it) and as PNG (apps that read
+  /// it keep the full quality). The game's window owns the clipboard (a null owner makes Windows refuse the data).</summary>
+  internal static bool CopyImage(byte[] dib, byte[]? png)
+  {
+    if (!OpenClipboard(GameWindow()))
+    {
+      return false;
+    }
+    try
+    {
+      EmptyClipboard();
+      var ok = PutClipboard(8, dib);
+      if (png != null)
+      {
+        PutClipboard(RegisterClipboardFormat("PNG"), png);
+      }
+      return ok;
+    }
+    finally
+    {
+      CloseClipboard();
+    }
+  }
+
+  static bool PutClipboard(uint format, byte[] data)
+  {
+    var mem = GlobalAlloc(0x0002, (UIntPtr)data.Length);
+    if (mem == IntPtr.Zero)
+    {
+      return false;
+    }
+    var p = GlobalLock(mem);
+    Marshal.Copy(data, 0, p, data.Length);
+    GlobalUnlock(mem);
+    if (SetClipboardData(format, mem) == IntPtr.Zero)
+    {
+      GlobalFree(mem);
+      return false;
+    }
+    return true;
+  }
+
   [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hwnd, ref POINT p);
 

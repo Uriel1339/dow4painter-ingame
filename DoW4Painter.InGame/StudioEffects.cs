@@ -1,0 +1,506 @@
+using System.Collections;
+using System.Reflection;
+using BepInEx.Unity.IL2CPP.Utils;
+using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes;
+using UnityEngine;
+using UnityEngine.AddressableAssets;
+using UnityEngine.ResourceManagement.AsyncOperations;
+using UnityEngine.VFX;
+using Object = UnityEngine.Object;
+
+namespace DoW4Painter.InGame;
+
+internal static partial class Studio
+{
+  /// <summary>
+  /// Effects for dioramas (Andreas, Dec 8: "include VFX, e.g. shooting animations, adding explosions"): the game's own
+  /// effects, read from its data: impacts and explosions (ImpactVFXAssignment), unit effects such as destruction, damage
+  /// and abilities (VisualEffectConfigurations), and weapon effects such as projectiles and muzzle flashes
+  /// (WeaponSharedData). Placed effects are parade pieces: Arrange moves, raises and turns them; they replay in a loop
+  /// until frozen.
+  /// </summary>
+  internal static class Effects
+  {
+    sealed class Entry
+    {
+      public string Group = "";
+      public string Name = "";
+      public AssetReferenceGameObject Ref = null!;
+      public GameObject? Prefab;
+    }
+
+    static readonly List<Entry> Catalog = new();
+    static readonly string[] Groups = { "Explosions and impacts", "Unit effects", "Weapon effects" };
+    static int _group;
+    static int _index;
+    static bool _scanned;
+    static bool _loading;
+
+    internal static string GroupName => Groups[_group];
+
+    static List<Entry> InGroup => Catalog.Where(e => e.Group == Groups[_group]).ToList();
+
+    internal static string Current
+    {
+      get
+      {
+        Scan();
+        var list = InGroup;
+        if (list.Count == 0)
+        {
+          return "None found";
+        }
+        _index = Math.Clamp(_index, 0, list.Count - 1);
+        return $"{list[_index].Name} ({_index + 1}/{list.Count})";
+      }
+    }
+
+    internal static void NextGroup(int by)
+    {
+      Scan();
+      // Groups without effects (weapon data isn't loaded in the Painter) are skipped.
+      for (var i = 0; i < Groups.Length; i++)
+      {
+        _group = (_group + by + Groups.Length) % Groups.Length;
+        if (InGroup.Count > 0)
+        {
+          break;
+        }
+      }
+      _index = 0;
+      Preview();
+    }
+
+    internal static void Next(int by)
+    {
+      Scan();
+      var n = InGroup.Count;
+      if (n > 0)
+      {
+        _index = (_index + by + n) % n;
+        Preview();
+      }
+    }
+
+    /// <summary>Loads the chosen effect so its real name shows.</summary>
+    static void Preview()
+    {
+      var list = InGroup;
+      if (list.Count > 0 && list[Math.Clamp(_index, 0, list.Count - 1)] is { Prefab: null } e)
+      {
+        Driver.Instance?.StartCoroutine(Load(e, () => { }));
+      }
+    }
+
+    /// <summary>Reads the game's effect lists once (they're loaded with the game's data).</summary>
+    static void Scan()
+    {
+      if (_scanned)
+      {
+        return;
+      }
+      _scanned = true;
+      var seen = new HashSet<string>();
+      void Add(string group, string name, AssetReferenceGameObject? r)
+      {
+        if (r == null || !r.RuntimeKeyIsValid())
+        {
+          return;
+        }
+        var key = r.RuntimeKey?.ToString() ?? "";
+        if (key == "" || !seen.Add(key))
+        {
+          return;
+        }
+        Catalog.Add(new Entry { Group = group, Name = name, Ref = r });
+      }
+      try
+      {
+        foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<KingArt.VFX.ImpactVFXAssignment>()))
+        {
+          var a = o.Cast<KingArt.VFX.ImpactVFXAssignment>();
+          var list = a.ImpactAssignments;
+          for (var i = 0; list != null && i < list.Length; i++)
+          {
+            var m = list[i];
+            Add(Groups[0], $"{Pretty(a.name)} · {m.MaterialType}", m.AssetReference);
+            var random = m.RandomAssetReferences;
+            for (var j = 0; random != null && j < random.Length; j++)
+            {
+              Add(Groups[0], $"{Pretty(a.name)} · {m.MaterialType} {j + 2}", random[j]);
+            }
+          }
+        }
+        foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<KingArt.VFX.VisualEffectConfigurations>()))
+        {
+          var c = o.Cast<KingArt.VFX.VisualEffectConfigurations>();
+          var list = c.VisualEffectConfiguration;
+          for (var i = 0; list != null && i < list.Count; i++)
+          {
+            var e = list[i];
+            var group = e.EffectType is KingArt.VFX.EffectType.Destruction or KingArt.VFX.EffectType.Damage ? Groups[0] : Groups[1];
+            Add(group, $"{Pretty(c.name)} · {e.EffectType}{(string.IsNullOrEmpty(e.Name) ? "" : " · " + e.Name)}", e.VisualEffect);
+          }
+        }
+        foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<KingArt.Data.WeaponSharedData>()))
+        {
+          var w = o.Cast<KingArt.Data.WeaponSharedData>();
+          Walk(w, Pretty(w.name), 0, new HashSet<IntPtr>(), (path, r) => Add(Groups[2], path, r));
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Studio: effects list: " + e.Message);
+      }
+      Catalog.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+      Plugin.Logger.LogInfo($"Studio: {Catalog.Count} effects ({string.Join(", ", Groups.Select(g => $"{g} {Catalog.Count(e => e.Group == g)}"))})");
+    }
+
+    /// <summary>Every effect reference in a piece of game data, named by where it sits.</summary>
+    static void Walk(object? node, string path, int depth, HashSet<IntPtr> seen, Action<string, AssetReferenceGameObject> found)
+    {
+      if (node == null || depth > 4)
+      {
+        return;
+      }
+      if (node is Il2CppObjectBase ob)
+      {
+        if (ob.Pointer == IntPtr.Zero || !seen.Add(ob.Pointer))
+        {
+          return;
+        }
+        if (ob.TryCast<AssetReferenceGameObject>() is { } r)
+        {
+          found(path, r);
+          return;
+        }
+        if (ob.TryCast<AssetReference>() != null || (depth > 0 && ob.TryCast<Object>() != null))
+        {
+          return;
+        }
+      }
+      var type = node.GetType();
+      var count = type.GetProperty("Count");
+      var item = type.GetProperty("Item");
+      if (count?.PropertyType == typeof(int) && item != null)
+      {
+        var n = (int)count.GetValue(node)!;
+        for (var i = 0; i < n && i < 8; i++)
+        {
+          Walk(item.GetValue(node, new object[] { i }), $"{path} {i + 1}", depth + 1, seen, found);
+        }
+        return;
+      }
+      foreach (var p in type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+      {
+        var t = p.PropertyType;
+        if (p.GetIndexParameters().Length > 0 || p.Name.StartsWith("_") || p.Name.Contains("Simulation") || t.IsPrimitive || t.IsEnum || t == typeof(string) || t.Namespace?.StartsWith("System") == true)
+        {
+          continue;
+        }
+        object? v;
+        try
+        {
+          v = p.GetValue(node);
+        }
+        catch (Exception)
+        {
+          continue;
+        }
+        Walk(v, path + " · " + p.Name, depth + 1, seen, found);
+      }
+    }
+
+    static string Pretty(string name) => name.Replace("_", " ").Replace("(Clone)", "").Trim();
+
+    static IEnumerator Load(Entry e, Action then)
+    {
+      if (e.Prefab != null && !e.Prefab.WasCollected)
+      {
+        then();
+        yield break;
+      }
+      if (_loading)
+      {
+        yield break;
+      }
+      _loading = true;
+      AsyncOperationHandle<GameObject>? h = null;
+      try
+      {
+        h = e.Ref.LoadAssetAsync<GameObject>();
+      }
+      catch (Exception ex)
+      {
+        Plugin.Logger.LogInfo($"Studio: effect {e.Name} didn't load: {ex.Message}");
+      }
+      var waited = 0f;
+      while (h is { } handle && !handle.IsDone && waited < 10f)
+      {
+        waited += Time.unscaledDeltaTime;
+        yield return null;
+      }
+      _loading = false;
+      if (h is { IsDone: true, Status: AsyncOperationStatus.Succeeded } done && done.Result != null)
+      {
+        e.Prefab = done.Result;
+        e.Name = Pretty(e.Prefab.name);
+        then();
+      }
+      else
+      {
+        StudioPanel.Say("That effect didn't load.");
+      }
+    }
+
+    /// <summary>For the dev bridge: the effect names of the current group.</summary>
+    internal static string List(int count)
+    {
+      Scan();
+      return string.Join(" | ", InGroup.Take(count).Select(e => e.Name));
+    }
+
+    /// <summary>For the dev bridge: the first effect whose name has the text, in any group.</summary>
+    internal static string Find(string text)
+    {
+      Scan();
+      var e = Catalog.FirstOrDefault(x => x.Name.Contains(text, StringComparison.OrdinalIgnoreCase));
+      if (e == null)
+      {
+        return "not found";
+      }
+      _group = Array.IndexOf(Groups, e.Group);
+      _index = InGroup.IndexOf(e);
+      return Current;
+    }
+
+    /// <summary>The chosen effect, next to the picked copy (or in front of the model on show).</summary>
+    internal static void Place()
+    {
+      Scan();
+      var list = InGroup;
+      if (list.Count == 0)
+      {
+        StudioPanel.Say("No effects found in this group.");
+        return;
+      }
+      var e = list[Math.Clamp(_index, 0, list.Count - 1)];
+      Driver.Instance?.StartCoroutine(Load(e, () => Parade.AddEffect(e.Prefab!, e.Name, Key(e), null, 0f, true)));
+    }
+
+    static string Key(Entry e) => e.Ref.RuntimeKey?.ToString() ?? "";
+
+    /// <summary>A saved diorama's effect: by its key, at its place.</summary>
+    internal static void PlaceAt(string key, Vector3 at, float turn, bool playing)
+    {
+      Scan();
+      var e = Catalog.FirstOrDefault(x => Key(x) == key);
+      if (e == null)
+      {
+        Plugin.Logger.LogInfo("Studio: a saved effect isn't in this game's list: " + key);
+        return;
+      }
+      Driver.Instance?.StartCoroutine(Load(e, () => Parade.AddEffect(e.Prefab!, e.Name, key, at, turn, playing)));
+    }
+  }
+
+  internal static partial class Parade
+  {
+    static bool _effectsFrozen;
+
+    internal static bool EffectsFrozen => _effectsFrozen;
+
+    /// <summary>An effect in the parade: placed where the picked piece or the model stands, raised a little.</summary>
+    internal static void AddEffect(GameObject prefab, string name, string key, Vector3? place, float turn, bool playing)
+    {
+      var model = Model;
+      var at = place ?? (_selected != null ? _selected.Root.transform.position : model != null ? model.position + model.forward * 1.5f : Vector3.zero);
+      var s = new Statue { Root = new GameObject("DoW4Painter_Effect_" + name), IsEffect = true, Placed = true, Size = 2f, Unit = name, Playing = playing, EffectKey = key };
+      s.Root.transform.SetParent(Holder(), false);
+      s.Root.transform.SetPositionAndRotation(at, Quaternion.Euler(0, turn, 0));
+      GameObject go;
+      try
+      {
+        go = Object.Instantiate(prefab, s.Root.transform).Cast<GameObject>();
+      }
+      catch (Exception ex)
+      {
+        Object.Destroy(s.Root);
+        StudioPanel.Say("That effect couldn't be placed: " + ex.Message);
+        return;
+      }
+      go.transform.localPosition = Vector3.zero;
+      // On the model's layer: the Painter's camera leaves out the layer battle effects are on.
+      var layer = model != null ? model.gameObject.layer : 0;
+      foreach (var t in go.GetComponentsInChildren(Il2CppType.Of<Transform>(), true))
+      {
+        t.gameObject.layer = layer;
+      }
+      go.SetActive(true);
+      if (Statues.Count == 0)
+      {
+        _origin = at;
+      }
+      Statues.Add(s);
+      Replay(s);
+      if (_effectsFrozen || !playing)
+      {
+        Freeze(s, true);
+      }
+      StudioPanel.Say($"Effect placed: {name}. Arrange moves it; Remove takes it away.");
+    }
+
+    /// <summary>How long an effect runs: its longest particle system's duration and particle life (at most 10 s).</summary>
+    static float EffectLength(Statue s)
+    {
+      var length = 0.5f;
+      foreach (var c in s.Root.GetComponentsInChildren(Il2CppType.Of<ParticleSystem>(), true))
+      {
+        var main = c.Cast<ParticleSystem>().main;
+        length = Mathf.Max(length, main.duration + main.startLifetimeMultiplier);
+      }
+      return Mathf.Min(length, 10f);
+    }
+
+    /// <summary>The effect as it is <paramref name=time/> seconds after it starts, standing still.</summary>
+    static void SimulateEffect(Statue s, float time)
+    {
+      foreach (var c in s.Root.GetComponentsInChildren(Il2CppType.Of<ParticleSystem>(), true))
+      {
+        var ps = c.Cast<ParticleSystem>();
+        // Only the top systems: they take their children (and sub-emitters) along.
+        if (ps.transform.parent?.GetComponentInParent(Il2CppType.Of<ParticleSystem>()) != null)
+        {
+          continue;
+        }
+        ps.Simulate(time, true, true, true);
+        ps.Pause(true);
+      }
+    }
+
+    static void Replay(Statue s)
+    {
+      foreach (var c in s.Root.GetComponentsInChildren(Il2CppType.Of<ParticleSystem>(), true))
+      {
+        var ps = c.Cast<ParticleSystem>();
+        ps.Clear(true);
+        ps.Play(true);
+      }
+      foreach (var c in s.Root.GetComponentsInChildren(Il2CppType.Of<VisualEffect>(), true))
+      {
+        var vfx = c.Cast<VisualEffect>();
+        vfx.Reinit();
+        vfx.Play();
+      }
+    }
+
+    static void Freeze(Statue s, bool frozen)
+    {
+      foreach (var c in s.Root.GetComponentsInChildren(Il2CppType.Of<ParticleSystem>(), true))
+      {
+        var ps = c.Cast<ParticleSystem>();
+        if (frozen)
+        {
+          ps.Pause(true);
+        }
+        else
+        {
+          ps.Play(true);
+        }
+      }
+      foreach (var c in s.Root.GetComponentsInChildren(Il2CppType.Of<VisualEffect>(), true))
+      {
+        c.Cast<VisualEffect>().pause = frozen;
+      }
+    }
+
+    /// <summary>All effects stand still (for a picture) or play again.</summary>
+    internal static void FreezeEffects()
+    {
+      _effectsFrozen = !_effectsFrozen;
+      foreach (var s in Statues.Where(x => x.IsEffect))
+      {
+        Freeze(s, _effectsFrozen);
+      }
+      StudioPanel.Say(_effectsFrozen ? "Effects frozen" : "Effects play again");
+    }
+
+    internal static void ClearEffects()
+    {
+      foreach (var s in Statues.Where(x => x.IsEffect).ToList())
+      {
+        Statues.Remove(s);
+        Destroy(s);
+        if (_selected == s)
+        {
+          _selected = null;
+        }
+      }
+    }
+
+    /// <summary>For the dev bridge: what each placed effect holds and whether it plays.</summary>
+    internal static string DescribeEffects()
+    {
+      var lines = new List<string>();
+      foreach (var s in Statues.Where(x => x.IsEffect))
+      {
+        var ps = s.Root.GetComponentsInChildren(Il2CppType.Of<ParticleSystem>(), true);
+        var vfx = s.Root.GetComponentsInChildren(Il2CppType.Of<VisualEffect>(), true);
+        var renderers = s.Root.GetComponentsInChildren(Il2CppType.Of<Renderer>(), true);
+        int playing = 0, particles = 0, vfxAlive = 0;
+        foreach (var c in ps)
+        {
+          var p = c.Cast<ParticleSystem>();
+          playing += p.isPlaying ? 1 : 0;
+          particles += p.particleCount;
+        }
+        foreach (var c in vfx)
+        {
+          vfxAlive += c.Cast<VisualEffect>().aliveParticleCount;
+        }
+        var comps = s.Root.GetComponentsInChildren(Il2CppType.Of<MonoBehaviour>(), true).Select(c => c.GetIl2CppType().Name).Distinct();
+        foreach (var c in ps.Take(6))
+        {
+          var p = c.Cast<ParticleSystem>();
+          var r = p.GetComponent(Il2CppType.Of<ParticleSystemRenderer>())?.Cast<ParticleSystemRenderer>();
+          lines.Add($"  {p.name}: particles {p.particleCount} size {p.main.startSizeMultiplier:0.###} scale {p.transform.lossyScale} space {p.main.simulationSpace} renderer {(r == null ? "none" : $"on {r.enabled} layer {r.gameObject.layer} mode {r.renderMode} shader {r.sharedMaterial?.shader?.name} bounds {r.bounds.size}")}");
+        }
+        lines.Add($"{s.Unit} at {s.Root.transform.position} active {s.Root.activeInHierarchy}: particle systems {ps.Length} (playing {playing}, particles {particles}), vfx graphs {vfx.Length} (alive {vfxAlive}), renderers {renderers.Length}; scripts {string.Join(", ", comps)}");
+      }
+      return lines.Count == 0 ? "no effects" : string.Join("\n", lines);
+    }
+
+    static float _nextEffectCheck;
+
+    /// <summary>Twice a second: an effect that has played out starts again (unless frozen).</summary>
+    static void LoopEffects()
+    {
+      if (_effectsFrozen || Time.unscaledTime < _nextEffectCheck)
+      {
+        return;
+      }
+      _nextEffectCheck = Time.unscaledTime + 0.5f;
+      foreach (var s in Statues)
+      {
+        if (!s.IsEffect || !s.Playing || s.Root == null || s.Root.WasCollected)
+        {
+          continue;
+        }
+        var alive = false;
+        foreach (var c in s.Root.GetComponentsInChildren(Il2CppType.Of<ParticleSystem>(), true))
+        {
+          alive |= c.Cast<ParticleSystem>().IsAlive(true);
+        }
+        foreach (var c in s.Root.GetComponentsInChildren(Il2CppType.Of<VisualEffect>(), true))
+        {
+          alive |= c.Cast<VisualEffect>().aliveParticleCount > 0;
+        }
+        if (!alive)
+        {
+          Replay(s);
+        }
+      }
+    }
+  }
+}

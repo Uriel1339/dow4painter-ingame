@@ -9,6 +9,19 @@ A BepInEx plugin for **Warhammer 40,000: Dawn of War IV** that adds a **DoW4Pain
   - Drag any style onto it to save it, or select a style and press its **+** (Ctrl+Shift+S). **+** on an edited style with the same name updates the saved one.
   - Select parts and click a saved style to paint them with it (it joins that army's Custom Styles), or drag it onto Custom Styles.
   - Right-click a saved style to rename it; an empty name removes it. Saved in `BepInEx\config\DoW4Painter\palette.json`.
+- **Community Palette** (0.6.0): ready-made styles above My Palette, from the site's painting tips: Kobeni's melta heat, Azera's heat glow, frost and power field, helmet rings and stripes, splits, metals, glows. Click one to add it to Custom Styles and paint the selected parts. The list comes from dow4painter.com, so it grows without a mod update.
+- **Citadel colours** (0.6.0): the official Citadel paints at the end of the Painter's colour list, after the game's own (which already include some), named on hover. The **Citadel Palette** section above My Palette has one ready-made style per paint (metallics metallic); click one to add it and paint the selected parts.
+- **Pattern surface** (0.6.0): the style editor's Surface Type list gets **Pattern**, the type the game's tooltip mentions but leaves out of the list: the game's four (none, leather, metal, painted metal) plus Checks, Small checks, Hazard stripes, Stripes, Dots, Diamonds and Camo, each tile with a picture and its name; two colours with their own metallic, smoothness and emission, and a density slider. Patterns follow each model's texture layout, so they bend around armour plates. Players without the mod see the game's fallback for the mod's patterns; untested whether they see Pattern styles at all.
+- **Your schemes on AI armies** (0.6.0): each of your schemes in the Painter's list has an **AI** box in its top-right corner (grey off, gold on). In the skirmish lobby, the colour list of an AI player offers the switched-on schemes of its faction by name ("Flesh t…"); pick one and that AI army wears it in the battle. Skirmish AI only, and only your screen shows it. Unknown yet: lobbies with other players, and players without the mod.
+- **Studio** (0.6.0): photo tools on the right of the Painter, in the spirit of Gundam Breaker's diorama mode:
+  - **Free camera** (F8): WASD to move, Q/E down and up, hold the right mouse button to look, Shift faster. **Battlefield** puts the camera where a battle's camera sits, high above, so you see the scheme as it looks in a match; it fits the model and the whole parade, and follows the parade as it grows until you move the camera. The Painter's depth of field is off while the free camera is on, so everything stays sharp. Buildings like the Drop Pod stand apart from the units in the Painter: the camera and the parade go with them.
+  - **Pose:** the unit's own animations (idles, aiming, kneeling, melee, deaths...; vehicles and buildings too), looping at their own length, their speed, pause, one frame back or forward, and a timeline to drag to the exact moment. **Default** goes back to the Painter's own animation.
+  - **Light:** Painter, Daylight, Cloudy, Dusk and Night presets. **Scene:** the Painter's backdrop, Highland, Iceland (volcanic black rock and ice) or Wasteland, loaded when the game starts (the Painter loads its scene once per start; switching it live closed the game).
+  - **Parade:** copies of the model in its current pose and scheme, as sharp as the model itself, that keep playing their animation (or stand still if it was paused). Switch unit or scheme and add more; **Every unit** and **Variants** add one of each automatically, infantry in front and vehicles and buildings at the back, in a line, wedge or block, around the model on show. **Repaint** redoes every copy of the army on show in the scheme now open. **Hide model** leaves only the copies. While Every unit, Variants, Repaint or posing a copy runs, **Stop** ends it. Copies use graphics memory (about 25 to 250 MB each); the parade stops at a quarter of the card's memory.
+  - **Arrange:** drag copies where you want them (sergeant in front, squad behind), Ctrl+drag or -15°/+15° to turn one. The Pose arrows, -1/+1 and the timeline then pose the picked copy, each copy in its own animation; **Freeze**/**Play** stops or restarts it; **Height** unlocks moving it up and down by dragging (**Ground** puts it back). **Replace** swaps the picked copy for the model in its current pose, **Remove** takes it away.
+  - **Effects:** the game's own explosions and impacts (grenades, cannons, lascannons, phosphor, radium...) and unit effects, placed next to the picked copy or the model. They replay in a loop; Arrange moves, raises and turns them, and with one picked the timeline holds it at any moment of its burst. **Freeze all** stops them all for a picture.
+  - **Diorama:** **Save as new** keeps the whole scene: every copy with its unit, animation, moment, loop and speed, the effects, where everything stands, the camera, the light and the backdrop. **Load** builds it again with the same units (in the scheme open now); **Fill layout** fills its places with the army open now, heroes, infantry and vehicles each in theirs, and frames the picture. Four layouts ship with the mod: Hero and squad, Parade line, Spearhead and Competition trio. Saved in `BepInEx\config\DoW4Painter\dioramas`.
+  - **Picture** (F7): a full-resolution picture without any UI or the Painter's dark band on the left, saved in `Pictures\DoW4 Painter` and copied to the clipboard. **Open the pictures folder** opens it. **UI off** (F6) hides the whole interface and the dark band for your own screenshots; F6 again brings it back.
 - **F9** opens and closes the panel. ✕, Esc and a click on Basic or Advanced close it too.
 
 Download: [Nexus Mods](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/37), [ModDB](https://www.moddb.com/mods/dow4paintercom-integration) or [Releases](../../releases). Overview with screenshots: [dow4painter.com/in-game](https://dow4painter.com/in-game/).
@@ -31,7 +44,7 @@ Drop a saved style on a part of the model, or select parts and click it, to pain
 
 ## What it does and doesn't do
 
-- It runs only while the Army Painter is open. It changes nothing in battles, multiplayer, units or save files. My Palette only adds styles to the scheme open in the Painter, which you save (or discard) like any other change.
+- It runs only while the Army Painter is open. It changes nothing in battles, multiplayer, units or save files. My Palette and the Community Palette only add styles to the scheme open in the Painter, which you save (or discard) like any other change. The Studio's camera, lights and parade copies go back to normal when you leave the Painter.
 - It doesn't contact the game's servers. In the game it calls only the Painter's own sharing screen (Redeem box, Create Scheme Code) and the Steam overlay.
 - The panel shows dow4painter.com and nothing else. Links to other sites open in your normal browser.
 - Screenshots are taken only when you press the button. They leave your PC only when you submit the share form.
@@ -51,6 +64,15 @@ The panel uses Microsoft's WebView2 runtime, which Windows 11 already has. On Wi
 
 To uninstall, delete `BepInEx\plugins\DoW4Painter` and `BepInEx\patchers\DoW4Painter`. To also remove the saved login and your palette, delete `BepInEx\config\DoW4Painter` (copy `palette.json` first to keep the palette).
 
+## Known issues
+
+- **Fill layout** walks through the army's units from the start until every place is filled, so it also loads units it doesn't use (the Thunderhawk, the Drop Pod) on the way.
+- **Backdrop:** a new Scene takes effect at the next game start. Switching it while the Painter is open closed the game, so the Studio doesn't.
+- **Effects:** artillery-style effects (shells that explode on landing) don't go off in the Painter, which has nothing for them to land on. Weapon effects (muzzle flashes, projectiles) aren't listed yet: the game loads them only in battle.
+- **Patterns** look soft up close and their size is fixed per pattern (Small checks is the smaller checker). Sharper patterns and a size setting are planned.
+- **AI schemes:** made for skirmish against the AI. Unknown yet: lobbies with other players (whose choice wins, players without the mod).
+- **Pattern styles in shared codes:** players without the mod see the game's fallback for the mod's patterns; untested whether they see Pattern styles at all.
+
 ## Troubleshooting
 
 - **"Part of this app has been blocked" from Windows Security, and the BepInEx console shows "Failed to preload … interop\Dow4….dll":** Windows 11's **Smart App Control** blocks files that aren't digitally signed, and no BepInEx file is. BepInEx itself then fails to load, so no BepInEx mod works on that PC. Check Windows Security → App & browser control → Smart App Control. If it's **On**, BepInEx mods only run with it turned off, and Windows only lets you turn it back on by resetting Windows; that's your call. If it's already off, look in Windows Security → Protection history for files from the game folder in quarantine and restore them. Then delete `BepInEx\interop` and start the game: the first start takes a few minutes while BepInEx rebuilds it.
@@ -69,6 +91,10 @@ To uninstall, delete `BepInEx\plugins\DoW4Painter` and `BepInEx\patchers\DoW4Pai
 - **OpenUploadOnNewCode:** open the share form after Create Scheme Code. On by default.
 - **AutoRedeem:** press Redeem automatically after Copy. Off by default.
 - **Tab labels:** the Painter tab names in your game language, if the tab doesn't appear.
+- **Studio:** on or off, its position (right edge, top, width), the keys for the free camera (119 = F8), the picture (118 = F7) and UI off (117 = F6), ParadeMemoryMB (graphics memory for parade copies; 0 = a quarter of the card's) and Backdrop (Highland, Iceland or Wasteland). The AI schemes you switched on are in `BepInEx\config\DoW4Painter\ai-schemes.json`.
+- **Painter:** CitadelColors (colour list and Citadel Palette), CommunityPalette and PatternSurface, all on by default.
+- **Dev:** Bridge, off by default: runs test commands from a text file in `BepInEx\config\DoW4Painter` (see `DevBridge.cs`).
+- **Screenshot:** DeleteRedeemedSchemes (a screenshot run removes the schemes it redeemed) and MemoryLimitMB (the run pauses before the game runs out of memory).
 
 `BepInEx\config\com.dow4painter.updater.cfg`: **AutoUpdate** (on by default) and **CheckHours** (6).
 
@@ -112,4 +138,4 @@ The build needs the interop assemblies of an installed game, so release zips are
 
 The source is published so players can check what the mod does and build it themselves. Please ask before reusing the code or uploading the mod elsewhere: admin@dow4painter.com.
 
-It uses the Microsoft WebView2 SDK (BSD license, included in the release zips) and BepInEx. Written with help from Claude (AI). It's a fan project, not made or endorsed by KING Art Games, Deep Silver or Games Workshop.
+It uses the Microsoft WebView2 SDK (BSD license, included in the release zips) and BepInEx. The Citadel paint colours (names by Games Workshop) come from citadelcolour.com via [SimoGecko/CitadelColours](https://github.com/SimoGecko/CitadelColours); the weapon-effect styles from a tip by Azera. Written with help from Claude (AI). It's a fan project, not made or endorsed by KING Art Games, Deep Silver or Games Workshop.

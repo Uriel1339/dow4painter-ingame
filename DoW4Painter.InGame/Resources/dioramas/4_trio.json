@@ -1,0 +1,54 @@
+{
+  "Version": 1,
+  "Name": "Competition trio",
+  "Light": "Painter",
+  "ModelHidden": true,
+  "Camera": [
+    0,
+    1.9,
+    -7.5
+  ],
+  "LookAt": [
+    0,
+    1.2,
+    0
+  ],
+  "Pieces": [
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        -1.7,
+        0,
+        0.5
+      ],
+      "Turn": 20,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "hero",
+      "Place": [
+        0,
+        0,
+        -0.2
+      ],
+      "Turn": 0,
+      "Playing": true,
+      "Speed": 1
+    },
+    {
+      "Kind": "unit",
+      "Role": "infantry",
+      "Place": [
+        1.7,
+        0,
+        0.5
+      ],
+      "Turn": -20,
+      "Playing": true,
+      "Speed": 1
+    }
+  ]
+}

@@ -11,15 +11,16 @@ internal static class SteamOverlay
   /// <summary>The panel was hidden to make room for the overlay.</summary>
   static volatile bool _panelWaiting;
 
+  /// <param name="forBrowser">The browser panel made room for the overlay and comes back when it closes.</param>
   /// <returns>false when the player turned the Steam overlay off for this game.</returns>
-  internal static bool Open(string url)
+  internal static bool Open(string url, bool forBrowser = true)
   {
     if (!SteamUtils.IsOverlayEnabled())
     {
       return false;
     }
     SteamFriends.ActivateGameOverlayToWebPage(url, EActivateGameOverlayToWebPageMode.k_EActivateGameOverlayToWebPageMode_Modal);
-    _panelWaiting = true;
+    _panelWaiting = forBrowser;
     return true;
   }
 

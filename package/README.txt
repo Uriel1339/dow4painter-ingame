@@ -27,6 +27,30 @@ Changes to the army are saved like any other Painter change (or undone with Disc
 Your palette is stored in BepInEx\config\DoW4Painter\palette.json.
 
 
+MORE FOR THE PAINTER (0.6.0)
+
+- Community Palette and Citadel Palette above My Palette: ready-made styles, click to paint.
+- Citadel colours at the end of the Painter's colour list.
+- Pattern surface type in the style editor: the game's patterns plus checks, hazard stripes, stripes,
+  dots, diamonds and camo, each tile with a picture and its name.
+- Your schemes on skirmish AI armies: switch on the AI box on a scheme's tile in the Painter's list,
+  then pick the scheme in an AI player's colour list in the skirmish lobby.
+
+
+STUDIO (right side of the Painter; each section folds)
+
+- Camera: free camera (F8: WASD, Q/E, right mouse to look, Shift faster), Battlefield view.
+- Pose: the unit's own animations (vehicles and buildings too), speed, pause, frame by frame, timeline.
+- Light: Painter, Daylight, Cloudy, Dusk, Night. Scene: Highland, Iceland or Wasteland (next start).
+- Parade: animated copies of the model; Every unit, Variants, formations, Repaint, Hide model.
+  Arrange: drag, turn (Ctrl+drag), raise (Height), pose, freeze or replace each copy.
+- Effects: the game's explosions and impacts, looping or held at any moment.
+- Diorama: save the whole scene and load it again, or fill a saved layout with another army.
+  Four layouts included. Saved in BepInEx\config\DoW4Painter\dioramas.
+- Picture (F7): a full-size picture without the UI in Pictures\DoW4 Painter, also copied to the
+  clipboard. UI off (F6) hides the whole interface for your own screenshots.
+
+
 REQUIREMENTS
 
 - Dawn of War IV on Steam (Windows).

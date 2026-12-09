@@ -17,7 +17,7 @@ namespace DoW4Painter.InGame;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.4.0";
+  public const string Version = "0.6.0";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -43,12 +43,68 @@ public class Plugin : BasePlugin
     }
     try
     {
+      harmony.PatchAll(typeof(PopUps));
+    }
+    catch (Exception e)
+    {
+      // Optional: without it a screenshot run can't answer the game's pop-ups.
+      Logger.LogWarning("Pop-up hooks unavailable: " + e.Message);
+    }
+    try
+    {
+      harmony.PatchAll(typeof(PatternUnlock));
+    }
+    catch (Exception e)
+    {
+      // Optional: without it the style editor keeps its own surface types.
+      Logger.LogWarning("Pattern surface hook unavailable: " + e.Message);
+    }
+    try
+    {
+      harmony.PatchAll(typeof(ColorLibrary));
+    }
+    catch (Exception e)
+    {
+      // Optional: without it the Citadel colours show only in grids built after the Painter opened.
+      Logger.LogWarning("Colour hooks unavailable: " + e.Message);
+    }
+    try
+    {
       harmony.PatchAll(typeof(SteamOverlay));
     }
     catch (Exception e)
     {
       // Optional: without it, a panel hidden for the Steam overlay stays hidden until the tab or F9.
       Logger.LogWarning("Steam overlay hook unavailable: " + e.Message);
+    }
+    try
+    {
+      harmony.PatchAll(typeof(SceneBackdrop));
+    }
+    catch (Exception e)
+    {
+      // Optional: without it, the Painter keeps its own scene.
+      Logger.LogWarning("Backdrop hook unavailable: " + e.Message);
+    }
+    try
+    {
+      harmony.PatchAll(typeof(AiSchemes));
+    }
+    catch (Exception e)
+    {
+      // Optional: without it, skirmish AI armies keep the game's colours.
+      Logger.LogWarning("AI scheme hooks unavailable: " + e.Message);
+    }
+    if (Cfg.DevBridge.Value)
+    {
+      try
+      {
+        harmony.PatchAll(typeof(SetupProbe));
+      }
+      catch (Exception e)
+      {
+        Logger.LogWarning("Probe hooks unavailable: " + e.Message);
+      }
     }
     AddComponent<Driver>();
     Logger.LogInfo($"DoW4 Painter In-Game {Version} loaded. Site: {Cfg.Site.Value}");
@@ -73,6 +129,23 @@ internal sealed class Settings
   internal readonly ConfigEntry<float> ShotBottom;
   internal readonly ConfigEntry<bool> OpenUploadOnNewCode;
   internal readonly ConfigEntry<bool> AutoRedeem;
+  internal readonly ConfigEntry<bool> NativePanel;
+  internal readonly ConfigEntry<bool> RunTab;
+  internal readonly ConfigEntry<bool> RunCleanup;
+  internal readonly ConfigEntry<int> RunMemoryLimitMb;
+  internal readonly ConfigEntry<bool> StudioEnabled;
+  internal readonly ConfigEntry<float> StudioRight;
+  internal readonly ConfigEntry<float> StudioTop;
+  internal readonly ConfigEntry<float> StudioWidth;
+  internal readonly ConfigEntry<int> ParadeMemoryMb;
+  internal readonly ConfigEntry<string> Backdrop;
+  internal readonly ConfigEntry<int> FreeCamVk;
+  internal readonly ConfigEntry<int> HideUiVk;
+  internal readonly ConfigEntry<int> UiOffVk;
+  internal readonly ConfigEntry<bool> CitadelColors;
+  internal readonly ConfigEntry<bool> CommunityPalette;
+  internal readonly ConfigEntry<bool> PatternSurface;
+  internal readonly ConfigEntry<bool> DevBridge;
 
   internal Settings(ConfigFile c)
   {
@@ -91,13 +164,44 @@ internal sealed class Settings
     ShotRight = c.Bind("Screenshot", "Right", 0.885f, "Screenshot area for \"Take screenshot from the game\": starts at the panel's right edge, ends at these fractions of the game window (right, top, bottom).");
     ShotTop = c.Bind("Screenshot", "Top", 0.22f, "");
     ShotBottom = c.Bind("Screenshot", "Bottom", 0.94f, "");
+    RunCleanup = c.Bind("Screenshot", "DeleteRedeemedSchemes", true, "Screenshot run: delete the schemes the run redeemed from your Army Painter list once their screenshot is taken. Never schemes you had before the run, never an army's active scheme; the run's last scheme stays.");
+    RunMemoryLimitMb = c.Bind("Screenshot", "MemoryLimitMB", 26000, "Screenshot run: the page pauses the run when the game uses more memory than this (MB) or the PC's memory is 90% full, so you can restart the game before it runs out.");
+    StudioEnabled = c.Bind("Studio", "Enabled", true, "The Studio on the right of the Painter: free camera, poses, lighting, parade, hide UI.");
+    StudioRight = c.Bind("Studio", "Right", 0.88f, "The Studio panel's right edge, top and width as fractions of the game window.");
+    StudioTop = c.Bind("Studio", "Top", 0.27f, "");
+    StudioWidth = c.Bind("Studio", "Width", 0.155f, "");
+    Backdrop = c.Bind("Studio", "Backdrop", "Highland", new ConfigDescription("The Painter's scene, loaded when the game starts: Highland (the game's), Iceland or Wasteland.", new AcceptableValueList<string>("Highland", "Iceland", "Wasteland")));
+    ParadeMemoryMb = c.Bind("Studio", "ParadeMemoryMB", 0, "Graphics memory the parade's copies may use, in MB (each copy has full-size textures, about 50 to 250 MB). 0: a quarter of the graphics card's memory.");
+    FreeCamVk = c.Bind("Studio", "FreeCameraKey", 0x77, "Virtual-key code that turns the free camera on and off (0x77 = F8).");
+    HideUiVk = c.Bind("Studio", "PictureKey", 0x76, "Virtual-key code that saves a picture without the UI to Pictures\\DoW4 Painter (0x76 = F7).");
+    UiOffVk = c.Bind("Studio", "UiOffKey", 0x75, "Virtual-key code that turns all UI off and on for taking pictures (0x75 = F6).");
+    CitadelColors = c.Bind("Painter", "CitadelColors", true, "Adds the Citadel paint colours at the end of the Painter's colour list, and the Citadel Palette (a ready-made style per paint) above My Palette.");
+    PatternSurface = c.Bind("Painter", "PatternSurface", true, "Adds the game's hidden Pattern surface type (a texture pattern in two colours) to the style editor's surface types. Experimental.");
+    CommunityPalette = c.Bind("Painter", "CommunityPalette", true, "Shows the Community Palette (ready-made styles from dow4painter.com) above My Palette.");
+    DevBridge = c.Bind("Dev", "Bridge", false, "For testing the mod: run commands from BepInEx/config/DoW4Painter/dev-cmd.txt (see DevBridge.cs).");
     OpenUploadOnNewCode = c.Bind("Sharing", "OpenUploadOnNewCode", true, "After you create a scheme code, open Upload with it filled in.");
     AutoRedeem = c.Bind("Sharing", "AutoRedeem", false, "Press Redeem automatically after a code from the site is put in the Redeem box.");
+    RunTab = c.Bind("Panel", "ScreenshotRunTab", false, "Site staff: a Screenshot run tab in the native panel (opens the run in the browser panel, where you are logged in as staff).");
+    NativePanel = c.Bind("Panel", "Native", true, "true: the tab and F9 open the panel drawn by the game (works in exclusive fullscreen). false: the browser panel (the whole website). The native panel's Website button opens the browser panel either way.");
   }
 
   internal string Base => Site.Value.TrimEnd('/');
   internal bool OnRight => PanelSide.Value.Trim().Equals("Right", StringComparison.OrdinalIgnoreCase);
   internal string HomeUrl => Base + "/?ingame=1";
+
+  /// <summary>The tab and F9: the native panel or the browser panel.</summary>
+  internal void TogglePanel()
+  {
+    if (NativePanel.Value)
+    {
+      InGame.NativePanel.Toggle();
+    }
+    else
+    {
+      BrowserPanel.Toggle(HomeUrl);
+    }
+  }
+
   internal string SteamLoginUrl => Base + "/account/?ingame=1&steam_login=1";
   internal string ShareUrl(string code) => Base + "/share/?ingame=1&code=" + Uri.EscapeDataString(code);
 }
