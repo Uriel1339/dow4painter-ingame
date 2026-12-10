@@ -740,6 +740,11 @@ internal static partial class Studio
 
     static string CurrentArchetype => Scene?._archetype?.Identifier ?? "";
 
+    /// <summary>The unit on show (its archetype), and back to it (the screenshot run's group shots).</summary>
+    internal static string Archetype => CurrentArchetype;
+
+    internal static IEnumerator Back(string archetype) => GoTo(archetype, null);
+
     /// <summary>The army a unit belongs to, from its id ("spm_intercessor" -> "spm").</summary>
     static string Army(string archetype) => archetype.Split('_')[0];
 
@@ -874,11 +879,73 @@ internal static partial class Studio
       }
     }
 
-    /// <summary>Goes to a unit (by its archetype) and variant in the Painter. Gives up after one lap of the army's units
-    /// or variants (Andreas, Dec 8: a copy from another army sent the Painter round and round).</summary>
-    static IEnumerator GoTo(string archetype, string subModel)
+    /// <summary>A unit in the Painter's list, known without loading it.</summary>
+    internal sealed class Entry
+    {
+      public string Name = "";
+      public string Archetype = "";
+      public float Distance;
+      public bool Structure;
+      public List<(string Id, bool Default)> Variants = new();
+
+      /// <summary>The variant the Painter shows first.</summary>
+      public string Shown => Variants.FirstOrDefault(v => v.Default).Id ?? Variants.FirstOrDefault().Id ?? "";
+    }
+
+    /// <summary>The army's units in the Painter's order, from its own lists: nothing is loaded.</summary>
+    internal static List<Entry> Roster()
+    {
+      var list = new List<Entry>();
+      var painter = Painter;
+      var models = painter?.AvailableModels;
+      var configs = painter?._currentConfigDataDictionary;
+      var variants = painter?._modelSubModelIdentifierMapping;
+      if (models == null || configs == null)
+      {
+        return list;
+      }
+      for (var i = 0; i < models.Count; i++)
+      {
+        var name = models[i];
+        if (name == null || !configs.TryGetValue(name, out var config) || config == null)
+        {
+          continue;
+        }
+        var e = new Entry { Name = name, Archetype = config.Identifier ?? "", Distance = config.CameraDistance, Structure = config.UseStructureRoot };
+        if (variants != null && variants.TryGetValue(config, out var subs) && subs != null)
+        {
+          for (var j = 0; j < subs.Count; j++)
+          {
+            e.Variants.Add((subs[j]?.ModelIdentifier ?? "", subs[j]?.IsDefaultVariant ?? false));
+          }
+        }
+        list.Add(e);
+      }
+      return list;
+    }
+
+    /// <summary>Picks the unit in the Painter's own list, as its unit menu does; false when it isn't in the list.</summary>
+    static bool Jump(string archetype)
+    {
+      var e = Roster().FirstOrDefault(x => x.Archetype == archetype);
+      if (e == null || Painter == null)
+      {
+        return false;
+      }
+      Painter.SelectedModel = e.Name;
+      return true;
+    }
+
+    /// <summary>Goes to a unit (by its archetype) and variant in the Painter: straight there through its list, else by
+    /// walking. Gives up after one lap of the army's units or variants (Andreas, Dec 8: a copy from another army sent the
+    /// Painter round and round).</summary>
+    static IEnumerator GoTo(string archetype, string? subModel)
     {
       var painter = Painter;
+      if (CurrentArchetype != archetype && Jump(archetype))
+      {
+        yield return Loaded();
+      }
       var units = new HashSet<string>();
       for (var i = 0; i < 40 && painter != null && !_cancel && CurrentArchetype != archetype; i++)
       {
@@ -890,7 +957,7 @@ internal static partial class Studio
         yield return Loaded();
       }
       var variants = new HashSet<string>();
-      for (var i = 0; i < 30 && painter != null && !_cancel && CurrentArchetype == archetype && painter.SelectedSubModel != subModel; i++)
+      for (var i = 0; i < 30 && subModel != null && painter != null && !_cancel && CurrentArchetype == archetype && painter.SelectedSubModel != subModel; i++)
       {
         if (!variants.Add(painter.SelectedSubModel ?? ""))
         {

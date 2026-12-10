@@ -1,0 +1,75 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Freehand painting, shipped in the painter mod's folder since 0.7.0. Developed in the lab repo (dow4-mods/Freehand,
+       shared settings in its Directory.Build.props); this copy builds on its own: dotnet build -c Release
+       (-p:SkipCopyToGame=true to keep the game folder untouched). The release zip carries the build verified in game. -->
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Company>Uriel1339</Company>
+    <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\DawnOfWar4\DawnOfWar4</GameDir>
+    <Interop>$(GameDir)\BepInEx\interop</Interop>
+    <AssemblyName>DoW4Painter.Freehand</AssemblyName>
+    <RootNamespace>DoW4Painter.Freehand</RootNamespace>
+    <Version>0.4.1</Version>
+    <Product>DoW4 Painter Freehand</Product>
+    <!-- Ships beside the painter mod (0.7.0 package): BepInEx/plugins/DoW4Painter/DoW4Painter.Freehand.dll. -->
+    <PluginFolder>DoW4Painter</PluginFolder>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- BepInEx and the interop assemblies BepInEx generated from the installed game (not redistributed). -->
+    <Reference Include="BepInEx.Core"><HintPath>$(GameDir)\BepInEx\core\BepInEx.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="BepInEx.Unity.IL2CPP"><HintPath>$(GameDir)\BepInEx\core\BepInEx.Unity.IL2CPP.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppInterop.Runtime"><HintPath>$(GameDir)\BepInEx\core\Il2CppInterop.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(GameDir)\BepInEx\core\0Harmony.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppSystem"><HintPath>$(Interop)\Il2CppSystem.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2Cppmscorlib"><HintPath>$(Interop)\Il2Cppmscorlib.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(Interop)\UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.AnimationModule"><HintPath>$(Interop)\UnityEngine.AnimationModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.InputLegacyModule"><HintPath>$(Interop)\UnityEngine.InputLegacyModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.PhysicsModule"><HintPath>$(Interop)\UnityEngine.PhysicsModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.ParticleSystemModule"><HintPath>$(Interop)\UnityEngine.ParticleSystemModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(Interop)\UnityEngine.ImageConversionModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UIModule"><HintPath>$(Interop)\UnityEngine.UIModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UI"><HintPath>$(Interop)\UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.TextRenderingModule"><HintPath>$(Interop)\UnityEngine.TextRenderingModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.TextMeshPro"><HintPath>$(Interop)\Unity.TextMeshPro.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.InputSystem"><HintPath>$(Interop)\Unity.InputSystem.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.Addressables"><HintPath>$(Interop)\Unity.Addressables.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.ResourceManager"><HintPath>$(Interop)\Unity.ResourceManager.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.RenderPipelines.Core.Runtime"><HintPath>$(Interop)\Unity.RenderPipelines.Core.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.RenderPipelines.HighDefinition.Runtime"><HintPath>$(Interop)\Unity.RenderPipelines.HighDefinition.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Assembly-CSharp"><HintPath>$(Interop)\Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.BattleLib.Public"><HintPath>$(Interop)\KingArt.BattleLib.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.GameCore.Public"><HintPath>$(Interop)\KingArt.GameCore.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.GameConfig.Public"><HintPath>$(Interop)\KingArt.GameConfig.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Utils.Public"><HintPath>$(Interop)\KingArt.Utils.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Ui.Public"><HintPath>$(Interop)\KingArt.Ui.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.RTSCamera.Public"><HintPath>$(Interop)\KingArt.RTSCamera.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.scriptableobjects.Public"><HintPath>$(Interop)\KingArt.scriptableobjects.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Serialization.Public"><HintPath>$(Interop)\KingArt.Serialization.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Dow.ArmyPainter.Runtime"><HintPath>$(Interop)\KingArt.Dow.ArmyPainter.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Dow.VisualWeapon.Public"><HintPath>$(Interop)\KingArt.Dow.VisualWeapon.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Dow.Vfx.Code.Public"><HintPath>$(Interop)\KingArt.Dow.Vfx.Code.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Dow4.Data.Entities.Model"><HintPath>$(Interop)\Dow4.Data.Entities.Model.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Dow4.Data.Standalone"><HintPath>$(Interop)\Dow4.Data.Standalone.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Dow4.Data.Systems.Standalone"><HintPath>$(Interop)\Dow4.Data.Systems.Standalone.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Dow4.Gameplay.Puppet.Standalone"><HintPath>$(Interop)\Dow4.Gameplay.Puppet.Standalone.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Dow4.ArmyPainter.Standalone"><HintPath>$(Interop)\Dow4.ArmyPainter.Standalone.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Rendering.DecalBaker.Runtime"><HintPath>$(Interop)\KingArt.Rendering.DecalBaker.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Dow4.WorldMap"><HintPath>$(Interop)\Dow4.WorldMap.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.GameLib.Public"><HintPath>$(Interop)\KingArt.GameLib.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Input.Public"><HintPath>$(Interop)\KingArt.Input.Public.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <Target Name="CopyToGame" AfterTargets="Build" Condition="'$(SkipCopyToGame)' != 'true'">
+    <PropertyGroup>
+      <_PluginDest>$(PluginFolder)</_PluginDest>
+      <_PluginDest Condition="'$(_PluginDest)' == ''">$(AssemblyName)</_PluginDest>
+    </PropertyGroup>
+    <MakeDir Directories="$(GameDir)\BepInEx\plugins\$(_PluginDest)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GameDir)\BepInEx\plugins\$(_PluginDest)" />
+  </Target>
+</Project>

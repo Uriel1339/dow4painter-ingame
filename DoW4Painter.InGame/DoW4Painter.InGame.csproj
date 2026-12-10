@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>DoW4Painter.InGame</AssemblyName>
-    <Version>0.6.0</Version>
+    <Version>0.7.0</Version>
     <Product>DoW4 Painter In-Game</Product>
     <Company>dow4painter.com</Company>
     <RootNamespace>DoW4Painter.InGame</RootNamespace>
@@ -41,6 +41,10 @@
     <Reference Include="Dow4.Data.Standalone"><HintPath>$(GameDir)\BepInEx\interop\Dow4.Data.Standalone.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.GameConfig.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.GameConfig.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Dow4.Data.Systems.Standalone"><HintPath>$(GameDir)\BepInEx\interop\Dow4.Data.Systems.Standalone.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Dow.VisualWeapon.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Dow.VisualWeapon.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Rendering.DecalBaker.Runtime"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Rendering.DecalBaker.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Rendering.Shared.Runtime"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Rendering.Shared.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.PhysicsModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.PhysicsModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.ParticleSystemModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.ParticleSystemModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.VFXModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.VFXModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.Dow.Vfx.Code.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Dow.Vfx.Code.Public.dll</HintPath><Private>false</Private></Reference>
@@ -68,6 +72,8 @@
     <EmbeddedResource Include="citadel.json" LogicalName="citadel.json" />
     <EmbeddedResource Include="Resources\patterns\*.png" LogicalName="patterns/%(Filename).png" />
     <EmbeddedResource Include="Resources\dioramas\*.json" LogicalName="dioramas/%(Filename).json" />
+    <EmbeddedResource Include="Resources\lights\*.json" LogicalName="lights/%(Filename).json" />
+    <EmbeddedResource Include="Resources\weapon-effects.json" LogicalName="weapon-effects.json" Condition="Exists('Resources\weapon-effects.json')" />
     <EmbeddedResource Include="..\..\plugin\dow4-schemes\assets\community-palette.json" LogicalName="community.json" />
   </ItemGroup>
 

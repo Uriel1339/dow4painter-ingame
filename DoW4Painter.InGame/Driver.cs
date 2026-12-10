@@ -29,6 +29,7 @@ internal class Driver : MonoBehaviour
   string _lastCode = "";
   bool _hotkeyHeld;
   bool _saveHeld;
+  bool _selectAllHeld;
   bool _rightHeld;
   bool _mouseHeld;
   bool _nativeHeld;
@@ -212,6 +213,13 @@ internal class Driver : MonoBehaviour
         Guard(() => Palette.SaveSelected(null));
       }
       _saveHeld = save;
+      // Shift+A: every part of the unit (not while the free camera uses A, nor while a text field takes the key).
+      var all = _painterOpen && Native.KeyHeld(0x10) && Native.KeyHeld(0x41) && !Native.KeyHeld(0x11) && !Studio.FreeCam.On && !Typing();
+      if (all && !_selectAllHeld)
+      {
+        Guard(() => StudioPanel.Say(Studio.Parts.SelectAll()));
+      }
+      _selectAllHeld = all;
       var left = Native.KeyHeld(0x01);
       Guard(() => PaletteSection.Pointer(left, Native.CursorInGame()));
       var right = Native.KeyHeld(0x02);
@@ -230,6 +238,9 @@ internal class Driver : MonoBehaviour
     {
       Guard(Studio.FollowStage);
       Guard(Studio.Pose.Tick);
+      Guard(Studio.TPose.Hold);
+      Guard(Studio.Riders.Hold);
+      Guard(StudioPanel.FitScroll);
       Guard(Studio.Parade.Tick);
       Guard(Studio.FreeCam.LateUpdate);
       if (Studio.HideUi.On)
@@ -237,6 +248,14 @@ internal class Driver : MonoBehaviour
         Guard(Studio.HideUi.Hold);
       }
     }
+  }
+
+  /// <summary>A text field has the keyboard (a scheme name, a search box).</summary>
+  static bool Typing()
+  {
+    var go = UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject;
+    var input = go == null ? null : go.GetComponent<TMPro.TMP_InputField>();
+    return input != null && input.isFocused;
   }
 
   /// <summary>After Create Scheme Code: open Upload with the new code filled in.</summary>

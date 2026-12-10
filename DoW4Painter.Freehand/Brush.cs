@@ -1,0 +1,1090 @@
+using Assets.Code.ArmyPainter;
+using Assets.Code.ArmyPainter.Input;
+using HarmonyLib;
+using KingArt.Dow.ArmyPainter;
+using UnityEngine;
+using Object = UnityEngine.Object;
+using V3 = System.Numerics.Vector3;
+
+namespace DoW4Painter.Freehand;
+
+/// <summary>
+/// The brush: on with the toggle key (F10) or the bar. Left mouse on the model paints. Keys while it is on: 1-8 recent
+/// colours, E eraser, [ ] size, - = opacity, Ctrl+Z undo, Alt+click eyedropper, Shift+click a straight line from the
+/// last point. While it is on, the model's animation is paused and the Painter's part picking and camera drag ignore
+/// the left mouse.
+/// </summary>
+internal static class Brush
+{
+  internal static bool On { get; private set; }
+  internal static float Size = 24f;
+  internal static float Opacity = 1f;
+  internal static float Hardness = 0.6f;
+  internal static float Flow = 1f;
+  internal static bool Eraser;
+  internal static Color32 Color = new(154, 17, 21, 255);
+  internal static string ColorName = "Red";
+  internal static bool Metal;
+  /// <summary>The last colours used, newest first (keys 1-8, the bar's swatches).</summary>
+  internal static readonly List<(string Name, Color32 Color, bool Metal)> Recent = new();
+  /// <summary>Strokes stay inside the Painter's selected parts, else the part where they start.</summary>
+  internal static bool StayInPart = true;
+  /// <summary>Strokes leave texels with another colour alone (masking fluid).</summary>
+  internal static bool Protect;
+  /// <summary>The next left click on the model picks its colour instead of painting.</summary>
+  internal static bool Picking;
+  /// <summary>The next left click fills: the selected parts, else the part under the cursor; with Shift the whole unit.</summary>
+  internal static bool Filling;
+  /// <summary>Stroke stabiliser (lazy mouse): the brush follows the cursor at this distance in screen pixels (0: off).</summary>
+  internal static float Steady;
+  internal const float SteadyOn = 30f;
+  /// <summary>Symmetry: every dab also lands mirrored across the unit's left-right plane.</summary>
+  internal static bool Mirror;
+  /// <summary>Where the stabilised brush is while a stroke goes on (screen pixels, origin bottom left).</summary>
+  static Vector2 _brushAt;
+  internal static Vector2? LazyPoint => Stroking && Steady > 0 ? _brushAt : null;
+  internal static string Preset = "Base coat";
+
+  /// <summary>The left button went down on the 3D view with the brush on: the Painter's own mouse use waits.</summary>
+  internal static bool Captured { get; private set; }
+  internal static bool Stroking { get; private set; }
+  static Vector2 _last;
+  static Vector2? _lineFrom;
+  static readonly List<ModelPaint> Touched = new();
+  static StrokeStyle _style = new();
+  static bool _partsPending;
+  static bool _bakePending;
+  static float _nextBake;
+  static bool _leftWas;
+  static readonly Dictionary<int, bool> KeysWas = new();
+  internal static string LastStamp = "";
+
+  internal static void Init()
+  {
+    Size = Plugin.Cfg.Size.Value;
+    Opacity = Math.Clamp(Plugin.Cfg.Opacity.Value, 0.05f, 1f);
+    Hardness = Math.Clamp(Plugin.Cfg.Hardness.Value, 0f, 1f);
+    Recent.Clear();
+    foreach (var part in Plugin.Cfg.Colors.Value.Split(',', StringSplitOptions.RemoveEmptyEntries))
+    {
+      var kv = part.Split('=');
+      if (kv.Length == 2)
+      {
+        Recent.Add((kv[0].Trim(), Store.ParseHex(kv[1]), IsMetalName(kv[0])));
+      }
+    }
+    if (Recent.Count > 0)
+    {
+      (ColorName, Color, Metal) = Recent[0];
+    }
+  }
+
+  internal static void SetOn(bool on)
+  {
+    if (on == On)
+    {
+      return;
+    }
+    if (Stroking)
+    {
+      EndStroke();
+    }
+    On = on;
+    Captured = false;
+    Picking = false;
+    try
+    {
+      Game.Scene?.SetAnimationPaused(on);
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogInfo("Freehand: animation pause: " + e.Message);
+    }
+    if (on)
+    {
+      // The model's part and effect masks now (two read-backs), not at the first dab.
+      foreach (var b in Game.Bakers())
+      {
+        ModelMaps.For(b, Store.Get(Game.SchemeId, b.AssetGUID ?? "", false)?.Size ?? Math.Clamp(Plugin.Cfg.MaskSize.Value, 256, 4096));
+        if (Plugin.Cfg.BattlePaint.Value)
+        {
+          LodMap.EnsureLod0(b);
+        }
+      }
+    }
+    Plugin.Logger.LogInfo("Freehand: brush " + (on ? "on" : "off"));
+  }
+
+  // --- Colours ---
+
+  /// <summary>Gold, silver, steel... in a colour's name: painted as metal.</summary>
+  internal static bool IsMetalName(string name)
+  {
+    var n = name.ToLowerInvariant();
+    return new[] { "metal", "gold", "silver", "steel", "bronze", "brass", "iron", "alloy", "copper", "chrome", "leadbelcher", "retributor", "runefang", "stormhost", "ironbreaker", "warplock" }.Any(n.Contains);
+  }
+
+  /// <summary>The current colour; it also goes to the front of the recent colours.</summary>
+  internal static void SetColor(Color32 c, string name, bool? metal = null)
+  {
+    Color = new Color32(c.r, c.g, c.b, 255);
+    ColorName = name;
+    Metal = metal ?? IsMetalName(name);
+    Eraser = false;
+    Picking = false;
+    Recent.RemoveAll(x => x.Color.r == c.r && x.Color.g == c.g && x.Color.b == c.b);
+    Recent.Insert(0, (name, Color, Metal));
+    while (Recent.Count > 8)
+    {
+      Recent.RemoveAt(Recent.Count - 1);
+    }
+  }
+
+  static List<(string Id, Color32 Color)>? _gameColors;
+  static int _gameColorCount = -1;
+
+  /// <summary>The Painter's colour list as the game shows it (its own colours, plus the Citadel colours the painter
+  /// mod adds to it), read at runtime.</summary>
+  internal static List<(string Id, Color32 Color)> GameColors()
+  {
+    var list = Game.Painter?.ArmyPainterSchemeService?._colorLibrary?.Colors;
+    if (list == null)
+    {
+      return _gameColors ?? new List<(string, Color32)>();
+    }
+    if (_gameColors == null || list.Count != _gameColorCount)
+    {
+      _gameColors = new List<(string, Color32)>();
+      for (var i = 0; i < list.Count; i++)
+      {
+        var e = list[i];
+        if (e != null)
+        {
+          var c = e.Color;
+          _gameColors.Add((e.Identifier ?? "", new Color32((byte)(Mathf.Clamp01(c.r) * 255 + 0.5f), (byte)(Mathf.Clamp01(c.g) * 255 + 0.5f), (byte)(Mathf.Clamp01(c.b) * 255 + 0.5f), 255)));
+        }
+      }
+      _gameColorCount = list.Count;
+    }
+    return _gameColors;
+  }
+
+  /// <summary>A readable name from a colour list identifier ("averland_sunset" -> "Averland Sunset").</summary>
+  internal static string Pretty(string id) =>
+    string.Join(" ", id.Replace("_custom", "").Replace("_metal", "").Split('_', ' ').Where(w => w != "").Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
+
+  /// <summary>Picks a colour: a recent slot (1-8), #RRGGBB, or a name from the Painter's colour list.</summary>
+  internal static string PickColor(string what)
+  {
+    if (int.TryParse(what, out var n) && n >= 1 && n <= Recent.Count)
+    {
+      var r = Recent[n - 1];
+      SetColor(r.Color, r.Name, r.Metal);
+    }
+    else if (what.StartsWith('#'))
+    {
+      SetColor(Store.ParseHex(what), what.ToUpperInvariant());
+    }
+    else
+    {
+      var key = what.Replace(" ", "_");
+      var hit = GameColors().FirstOrDefault(x => x.Id.Equals(what, StringComparison.OrdinalIgnoreCase) || x.Id.Equals(key, StringComparison.OrdinalIgnoreCase));
+      if (hit.Id == null)
+      {
+        hit = GameColors().FirstOrDefault(x => x.Id.Contains(what, StringComparison.OrdinalIgnoreCase) || x.Id.Contains(key, StringComparison.OrdinalIgnoreCase));
+      }
+      if (hit.Id == null)
+      {
+        var rec = Recent.FindIndex(x => x.Name.Equals(what, StringComparison.OrdinalIgnoreCase));
+        if (rec < 0)
+        {
+          return "no colour " + what;
+        }
+        SetColor(Recent[rec].Color, Recent[rec].Name, Recent[rec].Metal);
+      }
+      else
+      {
+        SetColor(hit.Color, Pretty(hit.Id), IsMetalName(hit.Id));
+      }
+    }
+    return $"colour {ColorName} #{Color.r:X2}{Color.g:X2}{Color.b:X2}{(Metal ? " metal" : "")}";
+  }
+
+  // --- Techniques ---
+
+  /// <summary>Presets after the Citadel paint system and common techniques (README: sources): opacity, hardness, flow,
+  /// which of the model's masks shapes the paint, and stipple.</summary>
+  internal static (string Name, float Opacity, float Hardness, float Flow, MaskKind Mask, float Lo, float Hi, float Floor, float Stipple, float MaxSize)[] Presets =
+  {
+    ("Base coat", 1f, 0.8f, 1f, MaskKind.None, 0, 1, 0, 0, 0),
+    ("Layer", 0.8f, 0.6f, 1f, MaskKind.None, 0, 1, 0, 0, 0),
+    ("Shade", 0.8f, 0.3f, 1f, MaskKind.Recesses, 0.12f, 0.6f, 0.1f, 0, 0),
+    // A transparent stain: full strength in recesses, most of it on flat areas (it thins on raised ones).
+    ("Contrast", 1f, 0.5f, 1f, MaskKind.Recesses, 0f, 0.6f, 0.75f, 0, 0),
+    // Edge mask values on an Intercessor (2026-12-09): median 32 of 255, 75 % below 76, 10 % above 138; the first
+    // thresholds (0.3 and 0.45) painted almost nothing.
+    ("Drybrush", 0.9f, 0.3f, 0.5f, MaskKind.Edges, 0.12f, 0.45f, 0f, 0, 0),
+    ("Edge highlight", 1f, 0.85f, 1f, MaskKind.Edges, 0.2f, 0.5f, 0f, 0, 12),
+    ("Glaze", 0.2f, 0.3f, 1f, MaskKind.None, 0, 1, 0, 0, 0),
+    ("Stipple", 1f, 0.9f, 1f, MaskKind.None, 0, 1, 0, 0.3f, 0),
+    ("Airbrush", 1f, 0f, 0.08f, MaskKind.None, 0, 1, 0, 0, 0),
+    ("Gloss", 1f, 0.6f, 1f, MaskKind.None, 0, 1, 0, 0, 0),
+    // Fine lines: hard, at most 3 px. Dot: one hard dab per click (eyes, lenses, rivets, spot highlights).
+    ("Detail", 1f, 0.95f, 1f, MaskKind.None, 0, 1, 0, 0, 3),
+    ("Dot", 1f, 1f, 1f, MaskKind.None, 0, 1, 0, 0, 0),
+  };
+
+  /// <summary>Shade, Contrast and Glaze are transparent: they multiply what is under them by their colour (primer,
+  /// scheme or earlier paint shows through). Gloss is varnish: smoothness only, no colour.</summary>
+  internal static LayerKind KindOf(string preset) => preset switch
+  {
+    "Shade" or "Contrast" or "Glaze" => LayerKind.Tint,
+    "Gloss" => LayerKind.Gloss,
+    _ => LayerKind.Paint,
+  };
+
+  /// <summary>Dev bridge: changes a preset's mask range, floor and flow for this session ("tune NAME LO HI FLOOR FLOW").</summary>
+  internal static string Tune(string name, float lo, float hi, float floor, float flow)
+  {
+    var i = Array.FindIndex(Presets, x => x.Name.Replace(" ", "").Equals(name, StringComparison.OrdinalIgnoreCase));
+    if (i < 0)
+    {
+      return "no preset " + name;
+    }
+    var p = Presets[i];
+    Presets[i] = (p.Name, p.Opacity, p.Hardness, flow, p.Mask, lo, hi, floor, p.Stipple, p.MaxSize);
+    return UsePreset(p.Name) + $" mask {lo}-{hi} floor {floor}";
+  }
+
+  internal static string UsePreset(string name)
+  {
+    var p = Presets.FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase) || x.Name.Replace(" ", "").Equals(name, StringComparison.OrdinalIgnoreCase));
+    if (p.Name == null)
+    {
+      return "no preset " + name;
+    }
+    Preset = p.Name;
+    Opacity = p.Opacity;
+    Hardness = p.Hardness;
+    Flow = p.Flow;
+    if (p.MaxSize > 0)
+    {
+      Size = MathF.Min(Size, p.MaxSize);
+    }
+    Eraser = false;
+    return $"preset {Preset}: opacity {Opacity} hardness {Hardness} flow {Flow} size {Size}";
+  }
+
+  static StrokeStyle MakeStyle()
+  {
+    var p = Presets.FirstOrDefault(x => x.Name == Preset);
+    return new StrokeStyle
+    {
+      Opacity = Opacity,
+      Flow = Eraser ? 1f : Flow,
+      Mask = Eraser || p.Name == null ? MaskKind.None : p.Mask,
+      Lo = p.Lo,
+      Hi = p.Hi,
+      Floor = p.Floor,
+      Stipple = Eraser ? 0 : p.Stipple,
+      Seed = Environment.TickCount,
+      Protect = Protect && !Eraser,
+      Kind = Eraser ? LayerKind.Paint : KindOf(Preset),
+      Technique = Eraser ? "" : Preset,
+      ColourName = ColorName,
+    };
+  }
+
+  // --- Strokes ---
+
+  /// <summary>The paint of the model a mesh belongs to, in the scheme on show; the stroke starts there on first touch.</summary>
+  static ModelPaint? PaintFor(Part p)
+  {
+    var guid = p.Baker?.AssetGUID;
+    if (string.IsNullOrEmpty(guid))
+    {
+      return null;
+    }
+    var mp = Store.Get(Game.SchemeId, guid, true);
+    if (mp == null)
+    {
+      return null;
+    }
+    if (mp.ModelName == "")
+    {
+      mp.ModelName = p.Baker!._modelData?.name ?? "";
+      mp.VertexCount = p.Baker.Mesh?.vertexCount ?? 0;
+    }
+    mp.Maps ??= ModelMaps.For(p.Baker, mp.Size);
+    if (mp.Current == null)
+    {
+      mp.Begin(Eraser ? null : Color, _style, Metal);
+      Touched.Add(mp);
+    }
+    return mp;
+  }
+
+  /// <summary>Starts a stroke (copies the posed model once); false when the scheme or model isn't known.</summary>
+  internal static bool BeginStroke()
+  {
+    if (Game.SchemeId == "" || Mesh3D.Build() == 0)
+    {
+      LastStamp = Game.SchemeId == "" ? "no scheme on show" : "no model meshes";
+      return false;
+    }
+    Stroking = true;
+    Touched.Clear();
+    _style = MakeStyle();
+    _partsPending = StayInPart;
+    if (StayInPart)
+    {
+      // The Painter's selected parts, else (at the first dab) the part under the cursor.
+      try
+      {
+        var sel = Game.Scene?.GetSelectedBodyParts();
+        if (sel != null && sel.Count > 0)
+        {
+          _style.Parts = new HashSet<ushort>();
+          for (var i = 0; i < sel.Count; i++)
+          {
+            _style.Parts.Add(ModelMaps.Key(sel[i].x, sel[i].y));
+          }
+          _partsPending = false;
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Freehand: selected parts: " + e.Message);
+      }
+    }
+    return true;
+  }
+
+  internal static Hit? HitAt(Vector2 screen, out float radius)
+  {
+    radius = 0;
+    var cam = Game.Cam;
+    if (cam == null)
+    {
+      return null;
+    }
+    var ray = cam.ScreenPointToRay(new UnityEngine.Vector3(screen.x, screen.y, 0));
+    var o = new V3(ray.origin.x, ray.origin.y, ray.origin.z);
+    var d = V3.Normalize(new V3(ray.direction.x, ray.direction.y, ray.direction.z));
+    var hit = Mesh3D.Raycast(o, d);
+    if (hit is { } h)
+    {
+      // Brush radius: screen pixels at the hit's depth, in world units.
+      var f = cam.transform.forward;
+      var depth = V3.Dot(h.Pos - o, new V3(f.x, f.y, f.z));
+      var perPixel = 2f * depth * MathF.Tan(cam.fieldOfView * MathF.PI / 360f) / Screen.height;
+      radius = Math.Max(1f, Size) * perPixel;
+    }
+    return hit;
+  }
+
+  /// <summary>The part at a hit (nearest texel with one), for "stay in part" when nothing is selected.</summary>
+  static void PartsFromHit(Hit h)
+  {
+    _partsPending = false;
+    var mp = PaintFor(h.Part);
+    var maps = mp?.Maps;
+    if (maps == null)
+    {
+      return;
+    }
+    int size = maps.Size, cx = (int)((h.Uv0.X - MathF.Floor(h.Uv0.X)) * size), cy = (int)((h.Uv0.Y - MathF.Floor(h.Uv0.Y)) * size);
+    for (var r = 0; r <= 3; r++)
+    {
+      for (var dy = -r; dy <= r; dy++)
+      {
+        for (var dx = -r; dx <= r; dx++)
+        {
+          var x = Math.Clamp(cx + dx, 0, size - 1);
+          var y = Math.Clamp(cy + dy, 0, size - 1);
+          var part = maps.Part[y * size + x];
+          if (part != ushort.MaxValue)
+          {
+            _style.Parts = new HashSet<ushort> { part };
+            return;
+          }
+        }
+      }
+    }
+  }
+
+  /// <summary>One dab where a click at this screen point (Unity pixels, origin bottom left) lands on the model.</summary>
+  internal static string StampAt(Vector2 screen)
+  {
+    var hit = HitAt(screen, out var radius);
+    if (hit is not { } h)
+    {
+      return LastStamp = $"miss at {screen.x:0},{screen.y:0}";
+    }
+    var mirror = Mirror ? MirrorHit(h, radius) : null;
+    if (_partsPending)
+    {
+      PartsFromHit(h);
+      // The mirrored side is another part (left and right knee): it may be painted too.
+      if (mirror is { } m0 && _style.Parts != null && PaintFor(m0.Part)?.Maps is { } mm && PartAt(m0, mm) is { } mpart)
+      {
+        _style.Parts.Add(mpart);
+      }
+    }
+    ModelPaint.Dab++;
+    var n = Mesh3D.Stamp(h, radius, Hardness, PaintFor);
+    var mirrored = 0;
+    if (mirror is { } m)
+    {
+      // Same dab number: a texel both dabs reach builds up once.
+      mirrored = Mesh3D.Stamp(m, radius, Hardness, PaintFor);
+      n += mirrored;
+    }
+    foreach (var mp in Touched)
+    {
+      mp.MarkDirty();
+    }
+    _bakePending = true;
+    var parts = _style.Parts == null ? "any part" : string.Join(",", _style.Parts.Select(k => $"{k / 32}:{k % 32}"));
+    return LastStamp = $"hit {h.Part.Name} uv {h.Uv.X:0.0000},{h.Uv.Y:0.0000} radius {radius * 100:0.0} cm, {n} texels{(Mirror ? $" ({mirrored} mirrored{(mirror == null ? ", no mirror point" : "")})" : "")}, {Preset}{(Eraser ? " eraser" : "")}, parts {parts}";
+  }
+
+  /// <summary>The surface point mirrored across the unit's left-right plane (the model root's local x), when the
+  /// posed model has one within reach; null on the middle plane (the dab covers it already).</summary>
+  static Hit? MirrorHit(Hit h, float radius)
+  {
+    var root = Game.Model;
+    if (root == null)
+    {
+      return null;
+    }
+    var local = root.InverseTransformPoint(new Vector3(h.Pos.X, h.Pos.Y, h.Pos.Z));
+    local.x = -local.x;
+    var w = root.TransformPoint(local);
+    var target = new V3(w.x, w.y, w.z);
+    if (V3.Distance(target, h.Pos) < radius)
+    {
+      return null;
+    }
+    // Poses and gear aren't symmetric: the nearest surface within a few centimetres, else nothing.
+    return Mesh3D.Closest(target, MathF.Max(radius * 3f, 0.08f));
+  }
+
+  /// <summary>The cursor moved while the left button is down: with the stabiliser the brush follows at its distance.</summary>
+  internal static void MoveCursor(Vector2 at)
+  {
+    if (!Stroking)
+    {
+      return;
+    }
+    if (Steady <= 0)
+    {
+      DragTo(at);
+      return;
+    }
+    var d = at - _brushAt;
+    var len = d.magnitude;
+    if (len <= Steady)
+    {
+      return;
+    }
+    _brushAt = at - d / len * Steady;
+    DragTo(_brushAt);
+  }
+
+  /// <summary>Dabs along a line of screen points, a fifth of the radius apart.</summary>
+  internal static void StrokeTo(Vector2 to)
+  {
+    var step = MathF.Max(1f, Size * 0.2f);
+    var dist = Vector2.Distance(_last, to);
+    var n = (int)MathF.Floor(dist / step);
+    for (var i = 1; i <= n; i++)
+    {
+      StampAt(Vector2.Lerp(_last, to, i * step / dist));
+    }
+    if (n > 0)
+    {
+      _last = Vector2.Lerp(_last, to, n * step / dist);
+    }
+  }
+
+  /// <summary>Left button down at a point: eyedropper (Alt or the Pick button), a straight line from the last point
+  /// (Shift), or a new stroke. Returns what happened.</summary>
+  internal static string Press(Vector2 at, bool shift, bool alt)
+  {
+    if (Picking || alt)
+    {
+      return Eyedrop(at);
+    }
+    if (Filling)
+    {
+      return Fill(at, shift);
+    }
+    if (!BeginStroke())
+    {
+      return LastStamp;
+    }
+    if (shift && _lineFrom is { } from)
+    {
+      _last = from;
+      StampAt(from);
+      StrokeTo(at);
+      StampAt(at);
+      _last = at;
+      return "line " + LastStamp;
+    }
+    _last = at;
+    _brushAt = at;
+    var r = StampAt(at);
+    if (Preset == "Dot")
+    {
+      // One dab per click.
+      Release();
+    }
+    return r;
+  }
+
+  internal static void DragTo(Vector2 at)
+  {
+    if (Stroking)
+    {
+      StrokeTo(at);
+    }
+  }
+
+  internal static void Release()
+  {
+    if (Stroking)
+    {
+      _lineFrom = _last;
+      EndStroke();
+    }
+  }
+
+  internal static string Stroke(Vector2 from, Vector2 to)
+  {
+    Press(from, false, false);
+    DragTo(to);
+    StampAt(to);
+    _last = to;
+    Release();
+    return LastStamp;
+  }
+
+  internal static void EndStroke()
+  {
+    Stroking = false;
+    var parts = new List<Store.UndoPart>();
+    foreach (var mp in Touched)
+    {
+      if (mp.End() is { } u)
+      {
+        parts.Add(u);
+      }
+      if (Plugin.Cfg.AutoSave.Value)
+      {
+        Store.Save(mp);
+      }
+    }
+    Store.PushUndo(parts);
+    Touched.Clear();
+    _bakePending = true;
+    _nextBake = 0;
+  }
+
+  // --- Paints used ---
+
+  /// <summary>The paints on the unit on show in this scheme, for painting the real model: name (the colour list's,
+  /// else the nearest one in it), colour, metal, the techniques used and how much of the unit each covers; the primer.</summary>
+  internal static string PaintsUsed()
+  {
+    var colours = GameColors();
+    var lines = new List<string> { $"Paints used: {Game.SchemeTitle} ({Game.SchemeId})" };
+    foreach (var b in Game.Bakers())
+    {
+      var mp = Store.Get(Game.SchemeId, b.AssetGUID ?? "", false);
+      if (mp == null || mp.Empty)
+      {
+        continue;
+      }
+      var maps = mp.Maps ??= ModelMaps.For(b, mp.Size);
+      var surface = maps == null ? mp.Size * mp.Size : maps.Part.Count(p => p != ushort.MaxValue);
+      lines.Add($"{Store.BaseName(mp.ModelName)}:");
+      if (mp.Primer)
+      {
+        lines.Add($"  Primer: {mp.PrimerKind}");
+      }
+      foreach (var l in mp.Layers)
+      {
+        var n = l.Cov.Count(v => v > 40);
+        if (n == 0)
+        {
+          continue;
+        }
+        var name = l.Name;
+        if (name == "")
+        {
+          // The nearest colour of the list (RGB distance), marked as near.
+          var best = colours.OrderBy(c => Sq(c.Color.r - l.R) + Sq(c.Color.g - l.G) + Sq(c.Color.b - l.B)).FirstOrDefault();
+          name = best.Id == null ? l.Hex : (Sq(best.Color.r - l.R) + Sq(best.Color.g - l.G) + Sq(best.Color.b - l.B) == 0 ? Pretty(best.Id) : "near " + Pretty(best.Id));
+        }
+        var how = l.Kind == LayerKind.Gloss ? "gloss varnish" : l.Techniques != "" ? l.Techniques : l.Kind == LayerKind.Tint ? "shade or glaze" : "paint";
+        lines.Add($"  {name} ({l.Hex}{(l.Metal ? ", metal" : "")}): {how}, {100.0 * n / Math.Max(1, surface):0.##}% of the model");
+      }
+    }
+    return lines.Count == 1 ? "No paint on this unit in this scheme." : string.Join("\n", lines);
+  }
+
+  static int Sq(int v) => v * v;
+
+  /// <summary>Saves the list next to the paint (paints-used.txt) and puts it on the clipboard.</summary>
+  internal static string SavePaintsUsed()
+  {
+    var text = PaintsUsed();
+    var dir = Path.Combine(Plugin.Folder, "paint", Game.SchemeId);
+    Directory.CreateDirectory(dir);
+    var path = Path.Combine(dir, "paints-used.txt");
+    File.WriteAllText(path, text.Replace("\n", Environment.NewLine));
+    var copied = Native.SetClipboard(text.Replace("\n", "\r\n"));
+    return $"saved {path}{(copied ? ", copied to the clipboard" : "")}";
+  }
+
+  // --- Fill ---
+
+  /// <summary>The part (ModelMaps.Key) at a hit: the nearest texel that has one.</summary>
+  static ushort? PartAt(Hit h, ModelMaps maps)
+  {
+    int size = maps.Size, cx = (int)((h.Uv0.X - MathF.Floor(h.Uv0.X)) * size), cy = (int)((h.Uv0.Y - MathF.Floor(h.Uv0.Y)) * size);
+    for (var r = 0; r <= 3; r++)
+    {
+      for (var dy = -r; dy <= r; dy++)
+      {
+        for (var dx = -r; dx <= r; dx++)
+        {
+          var part = maps.Part[Math.Clamp(cy + dy, 0, size - 1) * size + Math.Clamp(cx + dx, 0, size - 1)];
+          if (part != ushort.MaxValue)
+          {
+            return part;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /// <summary>One stroke over whole parts with the current colour, technique, Protect and eraser: the parts selected in
+  /// the Painter, else the part under the screen point; wholeUnit: every part of every model on show. One undo step.</summary>
+  internal static string Fill(Vector2 at, bool wholeUnit)
+  {
+    Filling = false;
+    if (Game.SchemeId == "" || Mesh3D.Build() == 0)
+    {
+      return LastStamp = "fill: no model";
+    }
+    var style = MakeStyle();
+    HashSet<ushort>? parts = null;
+    ArmyPainterModelBakerScope? only = null;
+    var what = "the whole unit";
+    if (!wholeUnit)
+    {
+      var sel = Game.Scene?.GetSelectedBodyParts();
+      if (sel != null && sel.Count > 0)
+      {
+        parts = new HashSet<ushort>();
+        for (var i = 0; i < sel.Count; i++)
+        {
+          parts.Add(ModelMaps.Key(sel[i].x, sel[i].y));
+        }
+        what = $"{parts.Count} selected part(s)";
+      }
+      else
+      {
+        if (HitAt(at, out _) is not { } h || h.Part.Baker == null)
+        {
+          return LastStamp = "fill: nothing there";
+        }
+        var maps0 = ModelMaps.For(h.Part.Baker, Store.Get(Game.SchemeId, h.Part.Baker.AssetGUID ?? "", false)?.Size ?? Math.Clamp(Plugin.Cfg.MaskSize.Value, 256, 4096));
+        if (maps0 == null || PartAt(h, maps0) is not { } p)
+        {
+          return LastStamp = "fill: no part there";
+        }
+        parts = new HashSet<ushort> { p };
+        only = h.Part.Baker;
+        what = $"part {p / 32}:{p % 32}";
+      }
+    }
+    style.Parts = parts;
+    Touched.Clear();
+    ModelPaint.Dab++;
+    var texels = 0;
+    var models = 0;
+    foreach (var b in only != null ? new List<ArmyPainterModelBakerScope> { only } : Game.Bakers())
+    {
+      var mp = Store.Get(Game.SchemeId, b.AssetGUID ?? "", true);
+      if (mp == null)
+      {
+        continue;
+      }
+      if (mp.ModelName == "")
+      {
+        mp.ModelName = b._modelData?.name ?? "";
+        mp.VertexCount = b.Mesh?.vertexCount ?? 0;
+      }
+      var maps = mp.Maps ??= ModelMaps.For(b, mp.Size);
+      if (maps == null)
+      {
+        continue;
+      }
+      mp.Begin(Eraser ? null : Color, style, Metal);
+      Touched.Add(mp);
+      models++;
+      for (var i = 0; i < maps.Part.Length; i++)
+      {
+        if (maps.Part[i] != ushort.MaxValue)
+        {
+          mp.Touch(i, 255);
+          texels++;
+        }
+      }
+      mp.MarkDirty();
+    }
+    Stroking = true;
+    EndStroke();
+    return LastStamp = $"filled {what} on {models} model(s): {texels} texels, {Preset}{(Eraser ? " eraser" : "")}";
+  }
+
+  // --- Eyedropper ---
+
+  static Texture2D? _albedo;
+  static string _albedoKey = "";
+
+  /// <summary>The colour of the model under a screen point, as baked (scheme and paint).</summary>
+  internal static string Eyedrop(Vector2 at)
+  {
+    Picking = false;
+    if (Mesh3D.Build() == 0 || HitAt(at, out _) is not { } h || h.Part.Baker?.RenderTexture?._textures is not { } tex || tex.Length == 0 || tex[0] == null)
+    {
+      return LastStamp = "eyedropper: nothing there";
+    }
+    // One read-back per bake (a 1024 px copy of the colour map).
+    var key = h.Part.Baker.AssetGUID + "|" + BakeHook.PainterBakes;
+    if (_albedo == null || _albedo.WasCollected || key != _albedoKey)
+    {
+      if (_albedo != null && !_albedo.WasCollected)
+      {
+        Object.Destroy(_albedo);
+      }
+      const int w = 1024, hh = 512;
+      var rt = RenderTexture.GetTemporary(w, hh, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+      Graphics.Blit(tex[0], rt);
+      var prev = RenderTexture.active;
+      RenderTexture.active = rt;
+      _albedo = new Texture2D(w, hh, TextureFormat.RGBA32, false, false);
+      _albedo.ReadPixels(new Rect(0, 0, w, hh), 0, 0);
+      _albedo.Apply(false, false);
+      RenderTexture.active = prev;
+      RenderTexture.ReleaseTemporary(rt);
+      _albedoKey = key;
+    }
+    var u = h.Uv0.X - MathF.Floor(h.Uv0.X);
+    var v = h.Uv0.Y - MathF.Floor(h.Uv0.Y);
+    var c = (Color32)_albedo.GetPixel((int)(u * _albedo.width), (int)(v * _albedo.height));
+    SetColor(c, $"#{c.r:X2}{c.g:X2}{c.b:X2} (picked)", false);
+    return LastStamp = $"eyedropper: #{c.r:X2}{c.g:X2}{c.b:X2} at uv {u:0.000},{v:0.000}";
+  }
+
+  // --- Primer ---
+
+  /// <summary>The primers the bar's button steps through (off first). The scheme isn't touched; the primer is saved
+  /// with the paint.</summary>
+  internal static readonly string[] Primers = { "", "grey", "black", "white", "zenithal", "slapchop" };
+
+  /// <summary>The primer on show (empty: none).</summary>
+  internal static string PrimerShown => Game.Bakers().Select(b => Store.Get(Game.SchemeId, b.AssetGUID ?? "", false)).FirstOrDefault(m => m?.Primer == true)?.PrimerKind ?? "";
+
+  /// <summary>The bar's button: the next primer in the list.</summary>
+  internal static string NextPrimer()
+  {
+    var i = Array.IndexOf(Primers, PrimerShown);
+    return SetPrimer(Primers[(i + 1) % Primers.Length]);
+  }
+
+  /// <summary>A primer by name (grey, black, white, zenithal, slapchop; empty or "off": none) on every model on show.</summary>
+  internal static string SetPrimer(string kind)
+  {
+    kind = kind == "off" ? "" : kind == "on" ? "grey" : kind;
+    if (kind != "" && Array.IndexOf(Primers, kind) < 0)
+    {
+      return "no primer " + kind;
+    }
+    var n = 0;
+    var info = "";
+    foreach (var b in Game.Bakers())
+    {
+      var mp = Store.Get(Game.SchemeId, b.AssetGUID ?? "", true);
+      if (mp == null)
+      {
+        continue;
+      }
+      if (mp.ModelName == "")
+      {
+        mp.ModelName = b._modelData?.name ?? "";
+        mp.VertexCount = b.Mesh?.vertexCount ?? 0;
+      }
+      mp.Primer = kind != "";
+      if (kind != "")
+      {
+        mp.PrimerKind = kind;
+      }
+      if (kind is "zenithal" or "slapchop")
+      {
+        info = PrimerMap.Make(mp, b, kind == "slapchop");
+      }
+      mp.PrimerDirty = true;
+      mp.Revision++;
+      Store.Save(mp);
+      n++;
+    }
+    RequestBake();
+    return $"primer {(kind == "" ? "off" : kind)} on {n} model(s){(info != "" ? "; " + info : "")}";
+  }
+
+  internal static string SetPrimer(bool on)
+  {
+    var n = 0;
+    foreach (var b in Game.Bakers())
+    {
+      var mp = Store.Get(Game.SchemeId, b.AssetGUID ?? "", true);
+      if (mp == null)
+      {
+        continue;
+      }
+      if (mp.ModelName == "")
+      {
+        mp.ModelName = b._modelData?.name ?? "";
+        mp.VertexCount = b.Mesh?.vertexCount ?? 0;
+      }
+      mp.Primer = on;
+      Store.Save(mp);
+      n++;
+    }
+    RequestBake();
+    return $"primer {(on ? "on" : "off")} on {n} model(s)";
+  }
+
+  internal static bool PrimerOn => PrimerShown != "";
+
+  // --- Every frame ---
+
+  static bool Pressed(int vk)
+  {
+    var held = Native.KeyHeld(vk);
+    KeysWas.TryGetValue(vk, out var was);
+    KeysWas[vk] = held;
+    return held && !was;
+  }
+
+  /// <summary>Over the Painter's menus (the game's own test, as its part picking uses) or the brush bar.</summary>
+  static bool OverUi(Vector2 at)
+  {
+    if (Hud.Over(at))
+    {
+      return true;
+    }
+    try
+    {
+      return Game.Scene?.ArmyPainterInputSystem?._partPickingInputMode?.OverUI(at) ?? false;
+    }
+    catch (Exception)
+    {
+      return false;
+    }
+  }
+
+  internal static void Tick()
+  {
+    var open = Game.PainterOpen;
+    if (!open && On)
+    {
+      SetOn(false);
+    }
+    var focused = Native.GameFocused();
+    if (open && focused && Pressed(Plugin.Cfg.ToggleVk.Value))
+    {
+      SetOn(!On);
+    }
+    if (On && focused)
+    {
+      Keys();
+      var left = Native.KeyHeld(0x01);
+      var at = Native.CursorInGame();
+      if (left && !_leftWas)
+      {
+        Captured = !OverUi(at);
+        if (Captured)
+        {
+          Press(at, Native.KeyHeld(0x10), Native.KeyHeld(0x12));
+        }
+      }
+      else if (left && Stroking)
+      {
+        MoveCursor(at);
+      }
+      else if (!left)
+      {
+        Release();
+        Captured = false;
+      }
+      _leftWas = left;
+    }
+    else
+    {
+      Release();
+      Captured = false;
+      _leftWas = false;
+    }
+    // Re-bakes: a few per second while painting, one when the stroke ends.
+    if (_bakePending && Time.unscaledTime >= _nextBake)
+    {
+      _bakePending = false;
+      _nextBake = Time.unscaledTime + 1f / Math.Max(1f, Plugin.Cfg.RebakesPerSecond.Value);
+      Game.Rebake();
+    }
+  }
+
+  static void Keys()
+  {
+    var ctrl = Native.KeyHeld(0x11);
+    for (var i = 0; i < Math.Min(8, Recent.Count); i++)
+    {
+      if (Pressed(0x31 + i))
+      {
+        PickColor((i + 1).ToString());
+      }
+    }
+    if (Pressed(0x45))
+    {
+      Eraser = !Eraser;
+    }
+    if (Pressed(0xDB))
+    {
+      Size = MathF.Max(1f, Size / 1.25f);
+    }
+    // L: stabiliser, M: mirror.
+    if (Pressed(0x4C) && !ctrl)
+    {
+      Steady = Steady > 0 ? 0 : SteadyOn;
+    }
+    if (Pressed(0x4D) && !ctrl)
+    {
+      Mirror = !Mirror;
+    }
+    if (Pressed(0xDD))
+    {
+      Size = MathF.Min(400f, Size * 1.25f);
+    }
+    if (Pressed(0xBD))
+    {
+      Opacity = MathF.Max(0.05f, MathF.Round(Opacity - 0.1f, 2));
+    }
+    if (Pressed(0xBB))
+    {
+      Opacity = MathF.Min(1f, MathF.Round(Opacity + 0.1f, 2));
+    }
+    var shiftHeld = Native.KeyHeld(0x10);
+    // Ctrl+Z undo; Ctrl+Y or Ctrl+Shift+Z redo.
+    if (Pressed(0x5A) && ctrl)
+    {
+      if (shiftHeld)
+      {
+        Redo();
+      }
+      else
+      {
+        Undo();
+      }
+    }
+    if (Pressed(0x59) && ctrl)
+    {
+      Redo();
+    }
+    if (Pressed(0x46) && !ctrl)
+    {
+      Filling = !Filling;
+      Picking = false;
+    }
+  }
+
+  internal static string Undo()
+  {
+    if (Stroking)
+    {
+      return "painting";
+    }
+    if (!Store.UndoLast())
+    {
+      return "nothing to undo";
+    }
+    if (Plugin.Cfg.AutoSave.Value)
+    {
+      Store.SaveAll();
+    }
+    RequestBake();
+    return $"undone ({Store.UndoCount} more)";
+  }
+
+  internal static string Redo()
+  {
+    if (Stroking)
+    {
+      return "painting";
+    }
+    if (!Store.RedoLast())
+    {
+      return "nothing to redo";
+    }
+    if (Plugin.Cfg.AutoSave.Value)
+    {
+      Store.SaveAll();
+    }
+    RequestBake();
+    return $"redone ({Store.RedoCount} more)";
+  }
+
+  internal static void RequestBake()
+  {
+    _bakePending = true;
+    _nextBake = 0;
+  }
+}
+
+/// <summary>While the brush has the left mouse, the Painter's part picking and camera don't react to it.</summary>
+[HarmonyPatch]
+internal static class InputBlock
+{
+  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterPartSelectionInputMode), nameof(ArmyPainterPartSelectionInputMode.LeftMouseButton))]
+  static bool PartPick(bool handled, ref bool __result)
+  {
+    if (!Brush.On)
+    {
+      return true;
+    }
+    __result = handled;
+    return false;
+  }
+
+  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterCameraInputMode), nameof(ArmyPainterCameraInputMode.Update))]
+  static bool CameraUpdate() => !Brush.Captured;
+
+  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSceneManager), nameof(ArmyPainterSceneManager.RotateDisplayedPuppet))]
+  static bool Rotate() => !Brush.Captured;
+
+  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSceneManager), nameof(ArmyPainterSceneManager.MoveCameraOrbitBy))]
+  static bool Orbit() => !Brush.Captured;
+
+  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterCameraController), nameof(ArmyPainterCameraController.MoveCameraOrbitBy))]
+  static bool OrbitController() => !Brush.Captured;
+
+  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterCameraController), nameof(ArmyPainterCameraController.RotateDisplayedPuppet))]
+  static bool RotateController() => !Brush.Captured;
+}

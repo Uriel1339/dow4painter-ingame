@@ -71,6 +71,27 @@ internal static class SiteApi
     }
   }
 
+  /// <summary>The panel opened: POST /count {e: open, panel: native} for the site's anonymous daily totals, without the
+  /// device token. Fire and forget (5 s, errors ignored).</summary>
+  internal static void Opened()
+  {
+    Task.Run(async () =>
+    {
+      try
+      {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var r = new HttpRequestMessage(HttpMethod.Post, Api("count"))
+        {
+          Content = new StringContent("{\"e\":\"open\",\"panel\":\"native\"}", System.Text.Encoding.UTF8, "application/json"),
+        };
+        using var res = await Http.SendAsync(r, cts.Token).ConfigureAwait(false);
+      }
+      catch (Exception)
+      {
+      }
+    });
+  }
+
   /// <summary>A GET's body as text (path under /wp-json/dow4/v1); throws on an HTTP error.</summary>
   internal static async Task<string> Get(string path)
   {

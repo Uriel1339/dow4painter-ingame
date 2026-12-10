@@ -1,3 +1,4 @@
+using BepInEx.Unity.IL2CPP.Utils;
 using BepInEx;
 using Il2CppInterop.Runtime;
 using UnityEngine;
@@ -224,6 +225,190 @@ internal static class DevBridge
       case "dsave": Studio.Diorama.Save(); return Studio.Diorama.Current;
       case "dnext": Studio.Diorama.Next(int.TryParse(arg, out var dn) ? dn : 1); return Studio.Diorama.Current;
       case "dload": Studio.Diorama.Load(arg == "layout"); return "loading " + Studio.Diorama.Current;
+      case "units": return DescribeUnits();
+      case "decals": return Studio.Decals.Describe();
+      case "bake": return Bake.Describe();
+      case "camdist":
+        Studio.Scene?.SetCameraDistanceImmediate(float.Parse(arg, System.Globalization.CultureInfo.InvariantCulture));
+        return "camera " + Studio.Cam?.transform.position;
+      case "bakescale":
+        // bakescale <factor>: close-up detail for units loaded from now on (1-2; the config's until the game closes)
+        Bake.Override = float.Parse(arg, System.Globalization.CultureInfo.InvariantCulture);
+        return "close-up detail " + Bake.Override + " for the next units loaded";
+      case "patcolor":
+      {
+        // patcolor r,g,b[,strength] (0-1): the edited pattern style's second colour, then a re-bake.
+        var data = PatternTiles.Picker?._setMaterial?.PatternData;
+        if (data == null)
+        {
+          return "no pattern style open";
+        }
+        var c = arg.Split(',').Select(x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        data.Color = new Color(c[0], c[1], c[2], 1);
+        if (c.Length > 3)
+        {
+          data.Strength = c[3];
+        }
+        Studio.Painter?.SetPreviewDirty();
+        return $"pattern {data.Pattern} colour {data.Color} strength {data.Strength}";
+      }
+      case "patsize":
+        PatternSize.SetScale(float.Parse(arg, System.Globalization.CultureInfo.InvariantCulture));
+        PatternSize.Tick();
+        return "pattern now " + PatternTiles.Picker?._setMaterial?.PatternData?.Pattern;
+      case "tpose":
+        Studio.TPose.Toggle();
+        return "t-pose " + Studio.TPose.On;
+      case "selectall": return Studio.Parts.SelectAll();
+      case "riders":
+        Studio.Riders.Cycle();
+        return Studio.Riders.Label;
+      case "bones": return Studio.TPose.DescribeBones(arg == "" ? 6 : int.Parse(arg));
+      case "decalconfig": return Studio.Decals.DescribeConfig();
+      case "schemeid":
+      {
+        var d = Studio.Painter?.SelectedPreset?.SchemeData;
+        return $"selected '{d?.Title}' id {d?.Identifier} root {d?.IsRoot}";
+      }
+      case "pickscheme":
+      {
+        // pickscheme <id>: show a scheme from the Painter's list, as a click on its tile does
+        var vm = Studio.Painter;
+        var all = new Il2CppSystem.Collections.Generic.List<Assets.Code.UI.com.kingart.dow.ui.ArmyPainter.ArmyPainterSchemeViewModel>();
+        vm?.SchemesManager?.GetFullList(all);
+        for (var i = 0; i < all.Count; i++)
+        {
+          if (all[i]?._schemeData?.Identifier == arg)
+          {
+            vm!.SelectScheme(all[i]);
+            return $"showing '{all[i]._schemeData.Title}'";
+          }
+        }
+        return $"no scheme {arg} among {all.Count}";
+      }
+      case "activescheme":
+      {
+        // The active scheme of each army, from the Painter's list (the service has no getter).
+        var vm = Studio.Painter;
+        var svc = vm?.ArmyPainterSchemeService;
+        var all = new Il2CppSystem.Collections.Generic.List<Assets.Code.UI.com.kingart.dow.ui.ArmyPainter.ArmyPainterSchemeViewModel>();
+        vm?.SchemesManager?.GetFullList(all);
+        var found = new List<string>();
+        for (var i = 0; svc != null && i < all.Count; i++)
+        {
+          var d = all[i]?._schemeData;
+          if (d != null && svc.IsActiveScheme(d.Faction, d.Identifier))
+          {
+            found.Add($"{d.Faction}: '{d.Title}' {d.Identifier}");
+          }
+        }
+        return found.Count == 0 ? $"no active scheme among {all.Count}" : string.Join("\n", found);
+      }
+      case "setactive":
+      {
+        // setactive <id>: that scheme becomes its army's active scheme (battles use it)
+        var vm = Studio.Painter;
+        var all = new Il2CppSystem.Collections.Generic.List<Assets.Code.UI.com.kingart.dow.ui.ArmyPainter.ArmyPainterSchemeViewModel>();
+        vm?.SchemesManager?.GetFullList(all);
+        for (var i = 0; i < all.Count; i++)
+        {
+          var d = all[i]?._schemeData;
+          if (d?.Identifier == arg)
+          {
+            vm!.ArmyPainterSchemeService.SetActiveScheme(d.Faction, arg);
+            return $"active for {d.Faction}: '{d.Title}'";
+          }
+        }
+        return "no scheme " + arg;
+      }
+      case "deletescheme":
+      {
+        // deletescheme <id>: a test scheme out of the Painter's list (never the one on show or an active one)
+        var vm = Studio.Painter;
+        var svc = vm?.ArmyPainterSchemeService;
+        var data = svc?.GetCustomScheme(arg);
+        if (vm == null || data == null)
+        {
+          return "no custom scheme " + arg;
+        }
+        if (vm.SelectedPreset?.SchemeData?.Identifier == arg || svc!.IsActiveScheme(data.Faction, arg))
+        {
+          return $"kept '{data.Title}': on show or active";
+        }
+        vm.SchemesManager.DeleteScheme(arg);
+        return $"deleted '{data.Title}' ({arg})";
+      }
+      case "decalplace":
+        // decalplace [n]: the n-th missing place (default the picked one) added to the scheme being edited
+        if (arg != "")
+        {
+          Studio.Decals.AddPick = int.Parse(arg);
+        }
+        return Studio.Decals.AddPlace() + "\n" + Studio.Decals.DescribeConfig();
+      case "decalstyles": return Studio.Decals.DescribeStyles();
+      case "decaladd": return Studio.Decals.AddStyle(arg);
+      case "decal":
+      {
+        // decal <index> move x,y,z | size f | turn deg | toggle | reset
+        var parts = arg.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        var i = int.Parse(parts[0]);
+        var nums = parts.Length > 2 ? parts[2].Split(',').Select(x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray() : Array.Empty<float>();
+        switch (parts.Length > 1 ? parts[1] : "")
+        {
+          case "move": Studio.Decals.Move(i, new Vector3(nums[0], nums[1], nums[2])); break;
+          case "size": Studio.Decals.Resize(i, nums[0]); break;
+          case "turn": Studio.Decals.Turn(i, nums[0]); break;
+          case "toggle": Studio.Decals.Toggle(i); break;
+          case "reset": Studio.Decals.Reset(i); break;
+        }
+        return Studio.Decals.Describe();
+      }
+      case "groupshot":
+      {
+        // The screenshot run's group shot without the page: the picture goes to the scratch folder.
+        if (Studio.Diorama.Find(arg) is not { } gf)
+        {
+          return "no layout " + arg;
+        }
+        Driver.Instance?.StartCoroutine(GroupShotTest(gf));
+        return "group shot of " + gf.Name;
+      }
+      case "visible":
+      {
+        // What the cameras draw now: renderers seen by a camera, by scene, the biggest first.
+        var seen = Object.FindObjectsByType(Il2CppType.Of<Renderer>(), FindObjectsSortMode.None).Select(o => o.Cast<Renderer>())
+          .Where(r => r.enabled && r.isVisible && r.gameObject.activeInHierarchy).ToList();
+        var lines = seen.GroupBy(r => r.gameObject.scene.name).Select(g => $"scene {g.Key}: {g.Count()} visible").ToList();
+        lines.AddRange(seen.OrderByDescending(r => r.bounds.size.magnitude).Take(int.TryParse(arg, out var vn) ? vn : 12)
+          .Select(r => $"  {r.gameObject.scene.name} | {PathOf(r.transform)} | size {r.bounds.size.magnitude:0} at {r.bounds.center} layer {r.gameObject.layer}"));
+        foreach (var o in Object.FindObjectsByType(Il2CppType.Of<Camera>(), FindObjectsSortMode.None))
+        {
+          var c = o.Cast<Camera>();
+          if (c.isActiveAndEnabled)
+          {
+            lines.Add($"camera {PathOf(c.transform)} scene {c.gameObject.scene.name} at {c.transform.position} mask {c.cullingMask} depth {c.depth}");
+          }
+        }
+        return string.Join("\n", lines);
+      }
+      case "lightsave": return Studio.BattleLight.Save(arg == "" ? "Battle" : arg);
+      case "lightdump": return Studio.BattleLight.Describe(arg);
+      case "weaponsave": return Studio.Effects.SaveWeapons();
+      case "reloadway": Studio.Scenes.ReloadWay = arg; return "reload way " + arg;
+      case "reloadnow":
+        if (Studio.Scene is { } reloadScene)
+        {
+          Driver.Instance?.StartCoroutine(Studio.Scenes.Reload(reloadScene, arg == "" ? "unload" : arg));
+          return "reloading";
+        }
+        return "no scene manager";
+      case "sceneinfo": return $"loaded {Studio.Scene?.IsSceneLoaded} preview {Studio.Scene?._previewSceneName} sub {Studio.Scene?._subsceneName} backdrop {Studio.Scenes.Loaded} chosen {Plugin.Cfg.Backdrop.Value} reloading {Studio.Scenes.Reloading}";
+      case "sotypes":
+        return string.Join("\n", Resources.FindObjectsOfTypeAll(Il2CppType.Of<ScriptableObject>()).GroupBy(o => o.GetIl2CppType().FullName)
+          .Where(g => g.Key.Contains(arg, StringComparison.OrdinalIgnoreCase)).OrderByDescending(g => g.Count()).Take(40).Select(g => $"{g.Count()} {g.Key}"));
+      case "layers": return string.Join(", ", Enumerable.Range(0, 32).Select(i => $"{i}={LayerMask.LayerToName(i)}").Where(x => !x.EndsWith("=")));
+      case "pickmodel": if (Studio.Painter != null) { Studio.Painter.SelectedModel = arg; } return "model " + Studio.Painter?.SelectedModel;
+      case "picksub": if (Studio.Painter != null) { Studio.Painter.SelectedSubModel = arg; } return "sub " + Studio.Painter?.SelectedSubModel;
       case "effectlist": return Studio.Effects.List(int.TryParse(arg, out var el) ? el : 60);
       case "freezefx": Studio.Parade.FreezeEffects(); return "frozen " + Studio.Parade.EffectsFrozen;
       case "play": Studio.Parade.TogglePlay(); return "playing " + Studio.Parade.PickedPlaying;
@@ -309,6 +494,51 @@ internal static class DevBridge
   }
 
   /// <summary>The model on show: what it is, its LOD, where it is against the camera, and its renderers.</summary>
+  static System.Collections.IEnumerator GroupShotTest(Studio.Diorama.File f)
+  {
+    var home = Studio.Parade.Archetype;
+    var t = Time.realtimeSinceStartup;
+    yield return Studio.Parade.LoadRun(f, true);
+    yield return new WaitForSecondsRealtime(1f);
+    var png = Studio.Photo.Png();
+    Studio.Parade.Clear();
+    Studio.Parade.ShowModel(true);
+    Studio.FreeCam.Off();
+    yield return Studio.Parade.Back(home);
+    if (png != null)
+    {
+      System.IO.File.WriteAllBytes(System.IO.Path.Combine(Paths.ConfigPath, "DoW4Painter", "groupshot.png"), png);
+    }
+    Plugin.Logger.LogInfo($"Group shot test: {(png == null ? "no picture" : png.Length / 1024 + " KB")} in {Time.realtimeSinceStartup - t:0.0} s, back on {Studio.Parade.Archetype}");
+  }
+
+  static string DescribeUnits()
+  {
+    var p = Studio.Painter;
+    if (p == null)
+    {
+      return "no painter";
+    }
+    var lines = new List<string> { $"selected model '{p.SelectedModel}' sub '{p.SelectedSubModel}' index {p._subModelIndex} available {p.AvailableModels?.Count} subs {p.AvailableSubModels?.Count}" };
+    for (var i = 0; p.AvailableSubModels != null && i < p.AvailableSubModels.Count; i++)
+    {
+      lines.Add("  sub option: " + p.AvailableSubModels[i]);
+    }
+    foreach (var e in Studio.Parade.Roster())
+    {
+      lines.Add($"{e.Name} | {e.Archetype} dist {e.Distance:0.0} structure {e.Structure} | {string.Join(", ", e.Variants.Select(v => v.Id + (v.Default ? "*" : "")))}");
+    }
+    var configs = p._currentConfigDataDictionary;
+    if (configs != null)
+    {
+      foreach (var kv in configs)
+      {
+        lines.Add($"key '{kv.Key}' -> {kv.Value?.Identifier}");
+      }
+    }
+    return string.Join("\n", lines);
+  }
+
   static string DescribeModel()
   {
     var scene = Studio.Scene;

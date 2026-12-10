@@ -93,6 +93,7 @@ internal static partial class Studio
   /// <summary>Puts everything back when the Painter closes (camera, lights); parade copies are removed.</summary>
   internal static void PainterClosed()
   {
+    Scenes.Closed(Scene);
     _stage = null;
     FreeCam.Off();
     Lighting.Restore();
@@ -348,7 +349,7 @@ internal static partial class Studio
   /// </summary>
   internal static class Lighting
   {
-    sealed record Saved(Light Light, Color Color, float Intensity, Quaternion Rotation);
+    sealed record Saved(Light Light, Color Color, float Intensity, Quaternion Rotation, float Temperature, bool UsesTemperature);
 
     static readonly List<Saved> Original = new();
     static Color _ambient;
@@ -365,9 +366,19 @@ internal static partial class Studio
       ("Night", new Color(0.55f, 0.65f, 1f), 0.4f, 0.3f, new Color(0.25f, 0.3f, 0.45f), 0.6f, 35f),
     };
 
+    // The sliders (Andreas, Dec 9: "more manual controls on brightness, etc."), on top of any light: picture brightness
+    // in stops, colour saturation and warmth (HDRP's colour adjustments and white balance), the sun's strength (times),
+    // height (degrees above the ground) and turn (degrees from behind the camera; NaN: as the light has it).
+    internal static float Brightness, Saturation, Warmth;
+    internal static float SunStrength = 1f, SunHeight = float.NaN, SunTurn = float.NaN;
+
+    static Light? _key;
+    static float _keyIntensity;
+    static Quaternion _keyRotation;
+
     static void Capture()
     {
-      if (Original.Count > 0 && Original.All(s => s.Light != null && !s.Light.WasCollected))
+      if (Original.Count > 0 && Original.All(s => s.Light != null && !s.Light.WasCollected && s.Light.isActiveAndEnabled))
       {
         return;
       }
@@ -377,7 +388,7 @@ internal static partial class Studio
         var l = o.Cast<Light>();
         if (l.isActiveAndEnabled)
         {
-          Original.Add(new Saved(l, l.color, l.intensity, l.transform.rotation));
+          Original.Add(new Saved(l, l.color, l.intensity, l.transform.rotation, l.colorTemperature, l.useColorTemperature));
         }
       }
       _ambient = RenderSettings.ambientLight;
@@ -385,10 +396,15 @@ internal static partial class Studio
       Plugin.Logger.LogInfo("Studio: lights " + string.Join(", ", Original.Select(s => $"{s.Light.name} {s.Light.type} {s.Intensity:0.##}")));
     }
 
+    /// <summary>The light presets, then the battles' lights.</summary>
+    internal static IEnumerable<string> Names => Presets.Select(p => p.Name).Concat(BattleLight.List.Select(f => BattleLight.Prefix + f.Name));
+
     internal static void Apply(string name)
     {
+      var battle = name.StartsWith(BattleLight.Prefix) ? BattleLight.List.FirstOrDefault(f => BattleLight.Prefix + f.Name == name) : null;
       var p = Presets.FirstOrDefault(x => x.Name == name);
-      if (p.Name == null)
+      // The Painter's lights only (elsewhere the menu's world map has its own sun).
+      if ((p.Name == null && battle == null) || Scene == null)
       {
         return;
       }
@@ -408,6 +424,25 @@ internal static partial class Studio
           continue;
         }
         var isKey = ReferenceEquals(s, key);
+        s.Light.colorTemperature = s.Temperature;
+        s.Light.useColorTemperature = s.UsesTemperature;
+        if (battle != null)
+        {
+          // A battle has its sun and nothing else: the Painter's other lights go dark.
+          s.Light.color = isKey ? new Color(battle.SunColor[0], battle.SunColor[1], battle.SunColor[2], battle.SunColor[3]) : s.Color;
+          s.Light.intensity = isKey ? battle.SunIntensity : 0f;
+          if (isKey)
+          {
+            s.Light.colorTemperature = battle.SunTemperature;
+            s.Light.useColorTemperature = battle.SunUsesTemperature;
+            s.Light.transform.rotation = Quaternion.Euler(battle.SunHeight, CameraYaw() + battle.SunTurn, 0);
+          }
+          else
+          {
+            s.Light.transform.rotation = s.Rotation;
+          }
+          continue;
+        }
         s.Light.color = isKey ? s.Color * p.Key : s.Color;
         s.Light.intensity = s.Intensity * (isKey ? p.KeyMul : p.FillMul);
         if (isKey && p.Elevation > 0)
@@ -420,9 +455,69 @@ internal static partial class Studio
           s.Light.transform.rotation = s.Rotation;
         }
       }
-      RenderSettings.ambientLight = name == "Painter" ? _ambient : _ambient * p.Ambient;
-      RenderSettings.ambientIntensity = _ambientIntensity * p.AmbientMul;
+      if (battle == null)
+      {
+        RenderSettings.ambientLight = name == "Painter" ? _ambient : _ambient * p.Ambient;
+        RenderSettings.ambientIntensity = _ambientIntensity * p.AmbientMul;
+      }
+      _key = key.Light;
+      _keyIntensity = key.Light.intensity;
+      _keyRotation = key.Light.transform.rotation;
       Current = name;
+      BattleLight.Use(battle);
+      Tweak();
+    }
+
+    static float CameraYaw() => Cam != null ? Cam.transform.eulerAngles.y : 0f;
+
+    /// <summary>The key light's angle above the ground and its turn from behind the camera, as it shines now.</summary>
+    internal static (float Height, float Turn) SunAngles
+    {
+      get
+      {
+        if (_key == null || _key.WasCollected)
+        {
+          return (float.IsNaN(SunHeight) ? 45f : SunHeight, float.IsNaN(SunTurn) ? 0f : SunTurn);
+        }
+        var e = _key.transform.eulerAngles;
+        return (e.x > 180 ? e.x - 360 : e.x, Mathf.DeltaAngle(CameraYaw(), e.y));
+      }
+    }
+
+    /// <summary>The sliders' sun on the key light as the light set it.</summary>
+    static void Tweak()
+    {
+      if (_key == null || _key.WasCollected)
+      {
+        return;
+      }
+      _key.intensity = _keyIntensity * SunStrength;
+      var e = _keyRotation.eulerAngles;
+      _key.transform.rotation = Quaternion.Euler(float.IsNaN(SunHeight) ? e.x : SunHeight, float.IsNaN(SunTurn) ? e.y : CameraYaw() + SunTurn, 0);
+    }
+
+    /// <summary>A slider moved: the sun now, the picture's settings in the light's volume.</summary>
+    internal static void Adjusted(bool picture)
+    {
+      if (_key == null || _key.WasCollected)
+      {
+        Apply(Current);
+        return;
+      }
+      Tweak();
+      if (picture)
+      {
+        BattleLight.Build();
+      }
+    }
+
+    /// <summary>The sliders back to neutral.</summary>
+    internal static void ResetSliders()
+    {
+      Brightness = Saturation = Warmth = 0;
+      SunStrength = 1;
+      SunHeight = SunTurn = float.NaN;
+      Adjusted(true);
     }
 
     internal static void Restore()
@@ -433,6 +528,12 @@ internal static partial class Studio
       }
       Original.Clear();
       Current = "Painter";
+      _key = null;
+      // Nothing of the Painter's light goes into battle (the light's volume outlives the Painter's scene).
+      Brightness = Saturation = Warmth = 0;
+      SunStrength = 1;
+      SunHeight = SunTurn = float.NaN;
+      BattleLight.Use(null);
     }
   }
 
@@ -496,6 +597,47 @@ internal static partial class Studio
       }
       StudioPanel.Say(!File.Exists(file) ? "The picture couldn't be saved."
         : $"Saved to Pictures\\DoW4 Painter{(copied ? " and copied to the clipboard" : "")}: {name}.png");
+    }
+
+    /// <summary>A picture of the screen without the UI, as PNG bytes (the screenshot run's group shots).</summary>
+    internal static byte[]? Png()
+    {
+      var scene = Scene;
+      if (scene == null)
+      {
+        return null;
+      }
+      var folder = Path.Combine(Path.GetTempPath(), "DoW4Painter");
+      Directory.CreateDirectory(folder);
+      var name = "run-" + DateTime.Now.Ticks;
+      var wasOff = Vignettes.Hidden;
+      Vignettes.Hide();
+      Texture2D? tex;
+      try
+      {
+        tex = scene.CaptureScreenShotNoFraming(Screen.width, Screen.height, name, folder);
+      }
+      finally
+      {
+        if (!wasOff)
+        {
+          Vignettes.Show();
+        }
+      }
+      var file = Path.Combine(folder, name + ".png");
+      var png = File.Exists(file) ? File.ReadAllBytes(file) : tex != null ? ImageConversion.EncodeToPNG(tex).ToArray() : null;
+      try
+      {
+        File.Delete(file);
+      }
+      catch (Exception)
+      {
+      }
+      if (tex != null)
+      {
+        Object.Destroy(tex);
+      }
+      return png;
     }
 
     /// <summary>The picture as a Windows bitmap (CF_DIB): a 40-byte header and bottom-up BGRA rows, as Unity keeps them.</summary>

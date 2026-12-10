@@ -86,6 +86,10 @@ internal static class PaletteSection
     }
   }
 
+  sealed class NotReady : Exception
+  {
+  }
+
   /// <summary>Unity thread, twice a second while the Painter is open: builds the section when the Styles tab shows.</summary>
   internal static void Tick()
   {
@@ -103,6 +107,10 @@ internal static class PaletteSection
       try
       {
         Build(custom);
+      }
+      catch (NotReady)
+      {
+        // No style swatch on screen yet (the Painter fills its sections a moment later): the next tick tries again.
       }
       catch (Exception e)
       {
@@ -295,7 +303,7 @@ internal static class PaletteSection
     if (swatch == null)
     {
       Object.Destroy(holder);
-      throw new InvalidOperationException("no style swatch to copy");
+      throw new NotReady();
     }
     PainterTab.StripGameLogic(copy);
     var add = FirstChild(grid, "ColorBlobInteractable_AddButton");

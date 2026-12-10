@@ -19,22 +19,29 @@ internal static class PatternTiles
 {
   internal static ArmyPainterPatternPickerProperty? Picker;
 
-  static readonly Dictionary<string, string> Names = new()
+  static readonly Dictionary<string, string> Designs = new()
+  {
+    ["checks"] = "Checks",
+    ["hazard"] = "Hazard",
+    ["stripes"] = "Stripes",
+    ["dots"] = "Dots",
+    ["diamonds"] = "Diamonds",
+    ["camo"] = "Camo",
+  };
+
+  static readonly Dictionary<string, string> Names = new Dictionary<string, string>
   {
     ["default"] = "None",
     ["leather"] = "Leather",
     ["metal"] = "Metal",
     ["paintedmetal"] = "Painted metal",
-    ["dow4p_checks"] = "Checks",
-    ["dow4p_checks_small"] = "Small checks",
-    ["dow4p_hazard"] = "Hazard stripes",
-    ["dow4p_stripes"] = "Stripes",
-    ["dow4p_dots"] = "Dots",
-    ["dow4p_diamonds"] = "Diamonds",
-    ["dow4p_camo"] = "Camo",
-  };
+  }.Concat(PatternLibrary.DesignNames.SelectMany(d => PatternLibrary.Sizes.Select(s =>
+    new KeyValuePair<string, string>($"dow4p_{d}{s.Suffix}", $"{Designs[d]} {s.Label}")))).ToDictionary(kv => kv.Key, kv => kv.Value);
 
   static readonly Dictionary<string, Sprite?> Pictures = new();
+
+  /// <summary>A design's name as the tiles show it ("Checks").</summary>
+  internal static string DesignName(string design) => Designs.TryGetValue(design, out var n) ? n : design;
   const string PictureName = "DoW4Painter_Picture";
   const string LabelName = "DoW4Painter_Name";
 
@@ -129,6 +136,12 @@ internal static class PatternTiles
         sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f);
         Object.DontDestroyOnLoad(sprite);
       }
+    }
+    // No photo (the sizes added after 0.6.0): the design as it repeats at that size.
+    if (sprite == null && PatternLibrary.Tile(key) is { } tile)
+    {
+      sprite = Sprite.Create(tile, new Rect(0, 0, tile.width, tile.height), new Vector2(0.5f, 0.5f), 100f);
+      Object.DontDestroyOnLoad(sprite);
     }
     Pictures[key] = sprite;
     return sprite;

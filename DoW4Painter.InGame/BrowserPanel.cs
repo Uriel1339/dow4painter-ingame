@@ -1,8 +1,10 @@
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using BepInEx;
+using BepInEx.Unity.IL2CPP.Utils;
 using Microsoft.Web.WebView2.Core;
 
 namespace DoW4Painter.InGame;
@@ -323,8 +325,10 @@ internal static class BrowserPanel
       else if (type == "screenshot")
       {
         // The scheme's name, army and colours are read on the game's thread, the picture here; a pop-up in the way
-        // is answered first (screenshot run) and the picture waits for the Painter to settle.
-        Driver.RunOnMain(() => Shot(0));
+        // is answered first (screenshot run) and the picture waits for the Painter to settle. With a layout, the
+        // picture is of the layout filled with the scheme (group shot).
+        var layout = root.TryGetProperty("layout", out var l) ? l.GetString() ?? "" : "";
+        Driver.RunOnMain(() => Shot(0, layout));
       }
     }
     catch (Exception ex)
@@ -335,7 +339,7 @@ internal static class BrowserPanel
 
   /// <summary>Takes the screenshot once the Painter shows the model: a pop-up is answered first (screenshot run) and a
   /// model still loading behind the black screen is waited for (up to 15 seconds). Unity thread.</summary>
-  static void Shot(int tries)
+  static void Shot(int tries, string layout = "")
   {
     if ((PopUps.Open || PopUps.Busy || SharingHooks.Waiting != null) && tries < 30)
     {
@@ -343,13 +347,49 @@ internal static class BrowserPanel
       {
         PopUps.Answer();
       }
-      Driver.RunLater(0.5f, () => Shot(tries + 1));
+      Driver.RunLater(0.5f, () => Shot(tries + 1, layout));
       return;
     }
+    if (layout != "" && Studio.Diorama.Find(layout) is { } f && !Studio.Parade.Busy)
+    {
+      Driver.Instance?.StartCoroutine(GroupShot(f));
+      return;
+    }
+    Send(null);
+  }
+
+  /// <summary>The screenshot run's group shot (staff; Andreas, Dec 9: "use the parade feature so we get more than just
+  /// one unit in a shot for the website"): the layout filled with the army in the scheme on show, pictured without the
+  /// UI, then cleared, and the Painter back on the unit it showed. Unity thread.</summary>
+  static IEnumerator GroupShot(Studio.Diorama.File f)
+  {
+    var home = Studio.Parade.Archetype;
+    yield return Studio.Parade.LoadRun(f, true);
+    // A moment for the copies' animations and the camera to settle.
+    yield return new UnityEngine.WaitForSecondsRealtime(1f);
+    byte[]? png = null;
+    try
+    {
+      png = Studio.Photo.Png();
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning("Group shot: " + e.Message);
+    }
+    Studio.Parade.Clear();
+    Studio.Parade.ShowModel(true);
+    Studio.FreeCam.Off();
+    yield return Studio.Parade.Back(home);
+    Send(png);
+  }
+
+  /// <summary>The picture (taken here when <paramref name="png"/> is null) with the scheme's name, army and colours.</summary>
+  static void Send(byte[]? png)
+  {
     var (name, army, paints) = SharingHooks.Shown();
     Post(() =>
     {
-      SendShot(name, army, paints);
+      SendShot(name, army, paints, png);
       // The picture is taken: the run's earlier schemes can go from the Army Painter list.
       if (RunActive && Plugin.Cfg.RunCleanup.Value)
       {
@@ -358,10 +398,10 @@ internal static class BrowserPanel
     });
   }
 
-  static void SendShot(string name, string army, SharingHooks.Paint[] paints)
+  static void SendShot(string name, string army, SharingHooks.Paint[] paints, byte[]? group = null)
   {
     var r = Native.ShotRect();
-    if (r.IsEmpty)
+    if (r.IsEmpty && group == null)
     {
       return;
     }
@@ -375,7 +415,7 @@ internal static class BrowserPanel
     byte[] png;
     try
     {
-      png = GameShot.Capture(r);
+      png = group ?? GameShot.Capture(r);
     }
     finally
     {

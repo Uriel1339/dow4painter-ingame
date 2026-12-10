@@ -207,6 +207,10 @@ internal static partial class Studio
 
     // --- Loading ---
 
+    /// <summary>A saved diorama or built-in layout by its name ("Parade line" or "Layout: Parade line").</summary>
+    internal static File? Find(string name) =>
+      List.FirstOrDefault(e => e.Data.Name.Equals(name, StringComparison.OrdinalIgnoreCase) || e.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Data;
+
     internal static void Load(bool asLayout)
     {
       if (List.Count == 0 || Parade.Busy || Painter == null || Model == null)
@@ -306,55 +310,27 @@ internal static partial class Studio
         }
         else
         {
-          // Walk the army once; each unit takes the first free place of its kind (heroes, vehicles, infantry). Hero
-          // places left at the end go to infantry not used yet.
-          var free = units.ToList();
-          var seen = new HashSet<string>();
-          var spare = new List<(string Archetype, string SubModel)>();
-          for (var guard = 0; guard < 40 && free.Count > 0 && !_cancel && Painter != null; guard++)
+          // Only the units the places need, picked from the Painter's list (Andreas, Dec 8: walking the army loaded the
+          // Thunderhawk and the Drop Pod on the way).
+          var cast = Cast(units);
+          foreach (var (slot, unit) in cast)
           {
-            yield return Loaded();
-            var key = Painter.SelectedSubModel ?? "";
-            if (key == "" || !seen.Add(key))
+            if (_cancel)
             {
-              break;
+              yield break;
             }
-            var size = Model == null ? 0f : Bounds(Model);
-            var role = Diorama.IsHero(CurrentArchetype, key) ? "hero" : size > 4.5f ? "vehicle" : "infantry";
-            var slot = free.FirstOrDefault(p => p.Role == role);
-            if (slot == null && role == "infantry")
+            Activity = $"Filling the layout: {placed + 1} of {cast.Count}…";
+            yield return GoTo(unit.Archetype, null);
+            if (CurrentArchetype != unit.Archetype)
             {
-              spare.Add((CurrentArchetype, key));
+              continue;
             }
-            if (slot != null)
-            {
-              free.Remove(slot);
-              Activity = $"Filling the layout: {placed + 1} of {units.Count}…";
-              yield return Studio.Pose.EnsureLoaded();
-              var before = Statues.Count;
-              yield return Put(slot, slot.Pose, origin, toCam);
-              placed += Statues.Count - before;
-            }
-            Painter.NextUnit();
+            yield return Studio.Pose.EnsureLoaded();
+            var before = Statues.Count;
+            yield return Put(slot, slot.Pose, origin, toCam);
+            placed += Statues.Count - before;
           }
-          foreach (var slot in free.Where(p => p.Role == "hero").ToList())
-          {
-            if (_cancel || spare.Count == 0)
-            {
-              break;
-            }
-            var (arch, sub) = spare[0];
-            spare.RemoveAt(0);
-            yield return GoTo(arch, sub);
-            if (CurrentArchetype == arch && Painter?.SelectedSubModel == sub)
-            {
-              free.Remove(slot);
-              var before = Statues.Count;
-              yield return Put(slot, slot.Pose, origin, toCam);
-              placed += Statues.Count - before;
-            }
-          }
-          skipped = free.Count;
+          skipped = units.Count - placed;
         }
         foreach (var p in f.Pieces.Where(x => x.Kind == "effect"))
         {
@@ -389,14 +365,38 @@ internal static partial class Studio
       }
     }
 
-    static float Bounds(Transform model)
+    /// <summary>The Painter's framing distance past which a unit counts as a vehicle (infantry and heroes 16, walkers
+    /// 32, tanks about 50).</summary>
+    const float VehicleDistance = 24f;
+
+    /// <summary>A unit's kind in a layout, from the Painter's list: hero, vehicle, infantry, or "" for none (structures:
+    /// the Thunderhawk, the Drop Pod).</summary>
+    internal static string RoleOf(Entry e) =>
+      e.Structure ? ""
+      : Diorama.IsHero(e.Archetype, e.Shown) ? "hero"
+      : e.Distance > VehicleDistance ? "vehicle" : "infantry";
+
+    /// <summary>Which unit takes each place of a layout: heroes, vehicles and infantry in the Painter's order, each unit
+    /// once; hero places left over go to infantry not used yet.</summary>
+    static List<(Diorama.Piece Place, Entry Unit)> Cast(List<Diorama.Piece> places)
     {
-      var b = new Bounds(model.position, Vector3.zero);
-      foreach (var c in model.GetComponentsInChildren(Il2CppInterop.Runtime.Il2CppType.Of<Renderer>(), false))
+      var pools = Roster().GroupBy(RoleOf).ToDictionary(g => g.Key, g => new Queue<Entry>(g));
+      var cast = new List<(Diorama.Piece Place, Entry Unit)>();
+      foreach (var p in places)
       {
-        b.Encapsulate(c.Cast<Renderer>().bounds);
+        if (pools.TryGetValue(p.Role, out var pool) && pool.Count > 0)
+        {
+          cast.Add((p, pool.Dequeue()));
+        }
       }
-      return Mathf.Max(b.size.x, b.size.z);
+      foreach (var p in places.Where(p => p.Role == "hero" && cast.All(c => c.Place != p)))
+      {
+        if (pools.TryGetValue("infantry", out var pool) && pool.Count > 0)
+        {
+          cast.Add((p, pool.Dequeue()));
+        }
+      }
+      return cast;
     }
 
     /// <summary>The model on show, in the piece's animation, copied to the piece's place.</summary>

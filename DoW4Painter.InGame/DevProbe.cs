@@ -178,6 +178,28 @@ internal static class DevProbe
 [HarmonyPatch]
 internal static class SetupProbe
 {
+  // The Painter's scene loading, as the game calls it (when it preloads, shows, hides and unloads its scene).
+  static void Log(string what, Assets.Code.ArmyPainter.ArmyPainterSceneManager m, string arg = "") =>
+    Plugin.Logger.LogInfo($"Probe scene: {what}({arg}) loaded {m.IsSceneLoaded} preview {m._previewSceneName} sub {m._subsceneName} at {Time.realtimeSinceStartup:0.0}");
+
+  [HarmonyPrefix, HarmonyPatch(typeof(Assets.Code.ArmyPainter.ArmyPainterSceneManager), nameof(Assets.Code.ArmyPainter.ArmyPainterSceneManager.PreloadArmyPainterScene))]
+  static void Preload(Assets.Code.ArmyPainter.ArmyPainterSceneManager __instance, string sceneName) => Log("Preload", __instance, sceneName);
+
+  [HarmonyPrefix, HarmonyPatch(typeof(Assets.Code.ArmyPainter.ArmyPainterSceneManager), nameof(Assets.Code.ArmyPainter.ArmyPainterSceneManager.LoadArmyPainterScene))]
+  static void LoadScene(Assets.Code.ArmyPainter.ArmyPainterSceneManager __instance, string sceneName) => Log("Load", __instance, sceneName);
+
+  [HarmonyPrefix, HarmonyPatch(typeof(Assets.Code.ArmyPainter.ArmyPainterSceneManager), nameof(Assets.Code.ArmyPainter.ArmyPainterSceneManager.UnloadArmyPainterScene))]
+  static void Unload(Assets.Code.ArmyPainter.ArmyPainterSceneManager __instance) => Log("Unload", __instance);
+
+  [HarmonyPrefix, HarmonyPatch(typeof(Assets.Code.ArmyPainter.ArmyPainterSceneManager), nameof(Assets.Code.ArmyPainter.ArmyPainterSceneManager.ShowArmyPainterScene))]
+  static void Show(Assets.Code.ArmyPainter.ArmyPainterSceneManager __instance) => Log("Show", __instance);
+
+  [HarmonyPrefix, HarmonyPatch(typeof(Assets.Code.ArmyPainter.ArmyPainterSceneManager), nameof(Assets.Code.ArmyPainter.ArmyPainterSceneManager.HideArmyPainterScene))]
+  static void Hide(Assets.Code.ArmyPainter.ArmyPainterSceneManager __instance) => Log("Hide", __instance);
+
+  [HarmonyPrefix, HarmonyPatch(typeof(Assets.Code.ArmyPainter.ArmyPainterSceneManager), nameof(Assets.Code.ArmyPainter.ArmyPainterSceneManager.ResetForReload))]
+  static void Reset(Assets.Code.ArmyPainter.ArmyPainterSceneManager __instance) => Log("ResetForReload", __instance);
+
   [HarmonyPostfix, HarmonyPatch(typeof(Assets.Code.UI.com.kingart.dow.ui.Party.PlayerSlotViewModel), nameof(Assets.Code.UI.com.kingart.dow.ui.Party.PlayerSlotViewModel.RefreshAvailableColors))]
   static void Colors(Assets.Code.UI.com.kingart.dow.ui.Party.PlayerSlotViewModel __instance)
   {

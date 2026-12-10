@@ -9,7 +9,7 @@ namespace DoW4Painter.Updater;
 /// It never stops the game from starting: a failure is logged and the installed version runs.
 /// Settings: BepInEx/config/com.dow4painter.updater.cfg.
 /// </summary>
-[PatcherPluginInfo("com.dow4painter.updater", "DoW4 Painter Updater", "0.6.0")]
+[PatcherPluginInfo("com.dow4painter.updater", "DoW4 Painter Updater", "0.7.0")]
 public class Updater : BasePatcher
 {
   public override void Initialize()

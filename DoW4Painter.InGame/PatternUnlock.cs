@@ -45,7 +45,11 @@ internal static class PatternUnlock
 
   /// <summary>The pattern picker, for PatternTiles to label its tiles.</summary>
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterPatternPickerProperty), nameof(ArmyPainterPatternPickerProperty.SetArmyPainterMaterial))]
-  static void Picker(ArmyPainterPatternPickerProperty __instance) => PatternTiles.Picker = __instance;
+  static void Picker(ArmyPainterPatternPickerProperty __instance)
+  {
+    PatternTiles.Picker = __instance;
+    PatternSize.Filter(__instance);
+  }
 
   /// <summary>After the editor lists its surface types: "Pattern" too, mapped to the Pattern type.</summary>
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedMaterialPropertiesViewModel), nameof(ArmyPainterAdvancedMaterialPropertiesViewModel.RefreshMaterialOptions))]

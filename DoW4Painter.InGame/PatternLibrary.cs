@@ -10,19 +10,82 @@ namespace DoW4Painter.InGame;
 /// stripes like Iron Warriors"): the game's four are "default" (no texture), leather, metal and painted metal detail
 /// maps. These are drawn here and added to every army's pattern list under their own names. A style stores its pattern
 /// by name, so a player without the mod who redeems a scheme using one sees the game's fallback pattern instead.
+/// Sharpness (Andreas, Dec 8: "why are the patterns so fuzzy/low-res looking"): the Painter bakes the pattern into the
+/// model's own texture, so a pattern texel must not be bigger than a pixel of that bake; the designs are drawn at
+/// 2048 px (0.6.0: 512) and compressed. Size ("making the checkers smaller/larger, while still filling the whole
+/// area"): a style stores only the pattern's name, so each size is a pattern of its own (sharing its design's
+/// texture), and the size travels with the scheme.
 /// </summary>
 internal static class PatternLibrary
 {
-  const int Size = 512;
+  const int Size = 2048;
   const string Prefix = "dow4p_";
 
-  // name, tiling (the game's own patterns tile 4 times per texture)
-  static readonly (string Name, float Scale)[] Designs =
+  internal static readonly string[] DesignNames = { "checks", "hazard", "stripes", "dots", "diamonds", "camo" };
+
+  /// <summary>Name suffix, label and tiling of each size; "" and "_small" are 0.6.0's two.</summary>
+  internal static readonly (string Suffix, string Label, float Scale)[] Sizes =
   {
-    ("checks", 1f), ("checks_small", 2f), ("hazard", 1f), ("stripes", 1f), ("dots", 1f), ("diamonds", 1f), ("camo", 1f),
+    ("_large", "XL", 0.5f), ("", "L", 1f), ("_small", "M", 2f), ("_tiny", "S", 4f),
   };
 
+  static IEnumerable<(string Name, string Design, float Scale)> Patterns() =>
+    DesignNames.SelectMany(d => Sizes.Select(s => (d + s.Suffix, d, s.Scale)));
+
   static readonly Dictionary<string, Texture2D> Made = new();
+
+  /// <summary>The design and tiling of one of the mod's pattern names: the four sizes ("dow4p_checks_small") or a free
+  /// size ("dow4p_checks@1.37", PatternSize). Null for anything else.</summary>
+  internal static (string Design, float Scale)? Parse(string? key)
+  {
+    if (key == null || !key.StartsWith(Prefix))
+    {
+      return null;
+    }
+    var at = key.IndexOf('@');
+    if (at > 0)
+    {
+      var design = key.Substring(Prefix.Length, at - Prefix.Length);
+      return DesignNames.Contains(design) && float.TryParse(key.Substring(at + 1), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s) && s >= 0.1f && s <= 20f
+        ? (design, s) : null;
+    }
+    var (name, d, scale) = Patterns().FirstOrDefault(p => Prefix + p.Name == key);
+    return name == null ? null : (d, scale);
+  }
+
+  internal static string FreeName(string design, float scale) => $"{Prefix}{design}@{PatternSize.Invariant(scale)}";
+
+  /// <summary>A free size added to every resource library that doesn't have it yet (the first time anything asks).</summary>
+  internal static void Ensure(string? key)
+  {
+    if (key == null || key.IndexOf('@') < 0 || !Plugin.Cfg.PatternSurface.Value || Parse(key) is not { } p)
+    {
+      return;
+    }
+    foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<ArmyPainterResourceLibrary>()))
+    {
+      var lib = o.Cast<ArmyPainterResourceLibrary>();
+      var old = lib._textures;
+      var lookup = lib._textureLookupTable;
+      if (old == null || lookup == null || lookup.ContainsKey(key) || !lookup.ContainsKey(Prefix + DesignNames[0]))
+      {
+        continue;
+      }
+      var list = new Il2CppReferenceArray<ArmyPainterResourceLibrary.TexturePattern>(old.Length + 1);
+      for (var i = 0; i < old.Length; i++)
+      {
+        list[i] = old[i];
+      }
+      var t = new ArmyPainterResourceLibrary.TexturePattern();
+      t.name = key;
+      t.texture = Texture(p.Design);
+      t.scale = new Vector2(p.Scale, p.Scale);
+      t.offset = Vector2.zero;
+      list[old.Length] = t;
+      lookup[key] = old.Length;
+      lib._textures = list;
+    }
+  }
   /// <summary>Adds the patterns to every resource library that doesn't have them yet.</summary>
   internal static void Install()
   {
@@ -48,65 +111,115 @@ internal static class PatternLibrary
   {
     var old = lib._textures;
     var lookup = lib._textureLookupTable;
-    if (old == null || lookup == null || lookup.ContainsKey(Prefix + Designs[0].Name))
+    if (old == null || lookup == null || lookup.ContainsKey(Prefix + DesignNames[0]))
     {
       return;
     }
-    var list = new Il2CppReferenceArray<ArmyPainterResourceLibrary.TexturePattern>(old.Length + Designs.Length);
+    var patterns = Patterns().ToList();
+    var list = new Il2CppReferenceArray<ArmyPainterResourceLibrary.TexturePattern>(old.Length + patterns.Count);
     for (var i = 0; i < old.Length; i++)
     {
       list[i] = old[i];
     }
-    for (var d = 0; d < Designs.Length; d++)
+    for (var d = 0; d < patterns.Count; d++)
     {
-      var (name, scale) = Designs[d];
+      var (name, design, scale) = patterns[d];
       var p = new ArmyPainterResourceLibrary.TexturePattern();
       p.name = Prefix + name;
-      p.texture = Texture(name);
+      p.texture = Texture(design);
       p.scale = new Vector2(scale, scale);
       p.offset = Vector2.zero;
       list[old.Length + d] = p;
       lookup[p.name] = old.Length + d;
     }
     lib._textures = list;
-    Plugin.Logger.LogInfo($"Patterns: {Designs.Length} added to {lib.name} ({list.Length} in all)");
+    Plugin.Logger.LogInfo($"Patterns: {patterns.Count} added to {lib.name} ({list.Length} in all)");
   }
 
-  static Texture2D Texture(string name)
+  /// <summary>A tile picture for a pattern without a photo: its design as it repeats at that size, so the sizes read
+  /// apart (XL 2 cells across, L 4, M 8, S 16). Null for other patterns.</summary>
+  internal static Texture2D? Tile(string key)
+  {
+    var (name, design, scale) = Patterns().FirstOrDefault(p => Prefix + p.Name == key);
+    if (name == null)
+    {
+      return null;
+    }
+    const int px = 128;
+    // The tile shows this share of the texture (8 cells across), wrapping past 1.
+    var share = 4f * scale / 8f;
+    var camo = design == "camo" ? Camo() : null;
+    var pixels = new Color32[px * px];
+    Color32 off = new(25, 25, 25, 255), on = new(235, 235, 235, 255);
+    // From the first spot that shows both colours (a big camo blotch can fill a whole XL tile).
+    for (var start = 0; start < 8; start++)
+    {
+      var lit = 0;
+      var origin = start * Size / 8;
+      for (var y = 0; y < px; y++)
+      {
+        for (var x = 0; x < px; x++)
+        {
+          var tx = (origin + (int)(x * share * Size / px)) % Size;
+          var ty = (origin + (int)(y * share * Size / px)) % Size;
+          var hit = On(design, tx, ty, camo);
+          lit += hit ? 1 : 0;
+          pixels[y * px + x] = hit ? on : off;
+        }
+      }
+      if (lit > px * px / 5 && lit < px * px * 4 / 5)
+      {
+        break;
+      }
+    }
+    var tex = new Texture2D(px, px, TextureFormat.RGBA32, false) { name = "DoW4Painter_" + key, filterMode = FilterMode.Bilinear };
+    tex.SetPixels32((Il2CppStructArray<Color32>)pixels);
+    tex.Apply(false, true);
+    UnityEngine.Object.DontDestroyOnLoad(tex);
+    return tex;
+  }
+
+  internal static Texture2D Texture(string name)
   {
     if (Made.TryGetValue(name, out var made) && made != null && !made.WasCollected)
     {
       return made;
     }
     var pixels = new Color32[Size * Size];
-    var noise = name == "camo" ? Camo() : null;
+    var camo = name == "camo" ? Camo() : null;
+    // The game's shader blends the two colours by the texture's value (every channel the same). Two colours made once:
+    // a Color32 made per pixel is a call into the game 4 million times.
+    Color32 off = new(0, 0, 0, 0), on = new(255, 255, 255, 255);
     for (var y = 0; y < Size; y++)
     {
       for (var x = 0; x < Size; x++)
       {
-        var v = Value(name, x, y, noise);
-        // The game's shader blends the two colours by the texture's value (every channel the same).
-        pixels[y * Size + x] = new Color32(v, v, v, v);
+        pixels[y * Size + x] = On(name, x, y, camo) ? on : off;
       }
     }
     var tex = new Texture2D(Size, Size, TextureFormat.RGBA32, true, true) { name = Prefix + name, wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
-    // The top level only: Apply builds the mipmaps (raw data would have to hold them all).
+    // Full size even when the game's texture quality drops the top mip levels.
+    tex.ignoreMipmapLimit = true;
+    // The top level only: Apply builds the mipmaps (raw data would have to hold them all). Compressed (like the game's
+    // own patterns) to a quarter of the memory; two-tone blocks lose nothing.
     tex.SetPixels32((Il2CppStructArray<Color32>)pixels);
-    tex.Apply(true, true);
+    tex.Apply(true, false);
+    tex.Compress(false);
+    tex.Apply(false, true);
     UnityEngine.Object.DontDestroyOnLoad(tex);
     Made[name] = tex;
     return tex;
   }
 
-  /// <summary>0 (first colour) or 255 (second colour) at a pixel of a design; the textures repeat seamlessly.</summary>
-  static byte Value(string name, int x, int y, float[]? noise)
+  /// <summary>Whether a pixel of a design takes the second colour; the textures repeat seamlessly. Plain .NET maths
+  /// only (Unity's Mathf is a call into the game).</summary>
+  static bool On(string name, int x, int y, Func<float, float, float>? camo)
   {
     const int cell = Size / 8;
     bool on;
     switch (name)
     {
       case "checks":
-      case "checks_small":
         on = (x / cell + y / cell) % 2 == 1;
         break;
       case "hazard":
@@ -126,23 +239,24 @@ internal static class PatternLibrary
         // Harlequin: diamonds on a square lattice, every other one coloured.
         var cx = x % cell - cell / 2f;
         var cy = y % cell - cell / 2f;
-        var inside = Mathf.Abs(cx) + Mathf.Abs(cy) < cell / 2f;
+        var inside = MathF.Abs(cx) + MathF.Abs(cy) < cell / 2f;
         var odd = (x / cell + y / cell) % 2 == 1;
         on = inside == odd;
         break;
       }
       case "camo":
-        on = noise![y * Size + x] > 0.52f;
+        on = camo!((float)x / Size, (float)y / Size) > 0.52f;
         break;
       default:
         on = false;
         break;
     }
-    return on ? (byte)255 : (byte)0;
+    return on;
   }
 
-  /// <summary>Seamless blotchy noise: value noise on a wrapping lattice, two octaves.</summary>
-  static float[] Camo()
+  /// <summary>Seamless blotchy noise over the texture (u, v in 0..1): value noise on a wrapping lattice, two octaves.
+  /// The same seed every time, so tiles match the texture.</summary>
+  static Func<float, float, float> Camo()
   {
     var rng = new System.Random(4040);
     float[] Lattice(int n)
@@ -161,20 +275,13 @@ internal static class PatternLibrary
       var fx = u * n;
       var fy = v * n;
       int x0 = (int)fx % n, y0 = (int)fy % n, x1 = (x0 + 1) % n, y1 = (y0 + 1) % n;
-      float tx = Mathf.SmoothStep(0, 1, fx - Mathf.Floor(fx)), ty = Mathf.SmoothStep(0, 1, fy - Mathf.Floor(fy));
-      var a = Mathf.Lerp(l[y0 * n + x0], l[y0 * n + x1], tx);
-      var b = Mathf.Lerp(l[y1 * n + x0], l[y1 * n + x1], tx);
-      return Mathf.Lerp(a, b, ty);
+      float Smooth(float t) => t * t * (3 - 2 * t);
+      float Lerp(float a, float b, float t) => a + (b - a) * t;
+      float tx = Smooth(fx - MathF.Floor(fx)), ty = Smooth(fy - MathF.Floor(fy));
+      var a = Lerp(l[y0 * n + x0], l[y0 * n + x1], tx);
+      var b = Lerp(l[y1 * n + x0], l[y1 * n + x1], tx);
+      return Lerp(a, b, ty);
     }
-    var result = new float[Size * Size];
-    for (var y = 0; y < Size; y++)
-    {
-      for (var x = 0; x < Size; x++)
-      {
-        float u = (float)x / Size, v = (float)y / Size;
-        result[y * Size + x] = Sample(coarse, 6, u, v) * 0.7f + Sample(fine, 14, u, v) * 0.3f;
-      }
-    }
-    return result;
+    return (u, v) => Sample(coarse, 6, u, v) * 0.7f + Sample(fine, 14, u, v) * 0.3f;
   }
 }

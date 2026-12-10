@@ -47,6 +47,11 @@ internal static class NativePanel
       Build();
     }
     _root!.SetActive(true);
+    // One anonymous count per opening for the site's daily totals (site 0.50.7; no device token).
+    if (!_visible)
+    {
+      SiteApi.Opened();
+    }
     _visible = true;
     Place();
     // Opens on the army the Painter shows; again after the player switched armies.

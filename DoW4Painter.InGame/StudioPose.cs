@@ -452,7 +452,7 @@ internal static partial class Studio
     /// <summary>Every frame while the Painter is open: the Studio clip moves on (and loops) unless paused.</summary>
     internal static void Tick()
     {
-      if (_playing == null || Animator == null)
+      if (TPose.On || _playing == null || Animator == null)
       {
         return;
       }

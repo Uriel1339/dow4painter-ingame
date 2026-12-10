@@ -3,8 +3,11 @@
 # The build needs the BepInEx interop assemblies of an installed game, so releases are built on a PC, not in CI.
 #   .\package.ps1            version from the csproj
 #   .\package.ps1 -Notes changes.md   prepend a changelog to the release notes
+# Freehand painting (0.7.0) ships as its own DLL, verified in game and copied to dow4-mods\Freehand\release beforehand.
+# Run .\sync-freehand.ps1 first, so DoW4Painter.Freehand holds the source of that DLL.
 param(
-  [string]$Notes = ""
+  [string]$Notes = "",
+  [string]$Freehand = (Join-Path $PSScriptRoot "..\..\dow4-mods\Freehand\release\DoW4Painter.Freehand.dll")
 )
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
@@ -31,6 +34,9 @@ $target = Join-Path $stage "BepInEx\plugins\DoW4Painter"
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item (Join-Path $out "DoW4Painter.InGame.dll"), (Join-Path $out "Microsoft.Web.WebView2.Core.dll"), (Join-Path $out "runtimes\win-x64\native\WebView2Loader.dll") $target
+if (-not (Test-Path $Freehand)) { throw "no Freehand DLL at $Freehand (copy the verified build to dow4-mods\Freehand\release first)" }
+Write-Host "Freehand DLL: $((Get-Item $Freehand).LastWriteTime)"
+Copy-Item $Freehand $target
 Copy-Item (Join-Path $root "package\LICENSE-WebView2.txt"), (Join-Path $root "package\NOTICE-WebView2.txt") $target
 (Get-Content (Join-Path $root "package\README.txt") -Raw).Replace("{{VERSION}}", $version) | Set-Content (Join-Path $target "README.txt") -NoNewline
 $patchers = Join-Path $stage "BepInEx\patchers\DoW4Painter"
@@ -42,6 +48,7 @@ Remove-Item $zip -Force -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $stage "BepInEx") -DestinationPath $zip
 $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 $dllHash = (Get-FileHash (Join-Path $target "DoW4Painter.InGame.dll") -Algorithm SHA256).Hash.ToLower()
+$freehandHash = (Get-FileHash (Join-Path $target "DoW4Painter.Freehand.dll") -Algorithm SHA256).Hash.ToLower()
 Remove-Item $stage -Recurse -Force
 
 $body = ""
@@ -56,6 +63,7 @@ $body += @"
 **SHA-256**
 - ``DoW4Painter-InGame-$version.zip``: ``$zipHash``
 - ``BepInEx/plugins/DoW4Painter/DoW4Painter.InGame.dll``: ``$dllHash``
+- ``BepInEx/plugins/DoW4Painter/DoW4Painter.Freehand.dll``: ``$freehandHash``
 
 Check a download in PowerShell with ``Get-FileHash <file>``.
 "@

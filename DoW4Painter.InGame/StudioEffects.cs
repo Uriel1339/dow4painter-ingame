@@ -143,10 +143,11 @@ internal static partial class Studio
             Add(group, $"{Pretty(c.name)} · {e.EffectType}{(string.IsNullOrEmpty(e.Name) ? "" : " · " + e.Name)}", e.VisualEffect);
           }
         }
-        foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<KingArt.Data.WeaponSharedData>()))
+        // Weapon effects: from the weapons loaded now, and those read in battle earlier (WeaponsFile), by their keys.
+        WeaponRefs((path, r) => Add(Groups[2], path, r));
+        foreach (var (name, key) in Weapons())
         {
-          var w = o.Cast<KingArt.Data.WeaponSharedData>();
-          Walk(w, Pretty(w.name), 0, new HashSet<IntPtr>(), (path, r) => Add(Groups[2], path, r));
+          Add(Groups[2], name, new AssetReferenceGameObject(key));
         }
       }
       catch (Exception e)
@@ -155,6 +156,90 @@ internal static partial class Studio
       }
       Catalog.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
       Plugin.Logger.LogInfo($"Studio: {Catalog.Count} effects ({string.Join(", ", Groups.Select(g => $"{g} {Catalog.Count(e => e.Group == g)}"))})");
+    }
+
+    static readonly string WeaponsFile = Path.Combine(BepInEx.Paths.ConfigPath, "DoW4Painter", "weapon-effects.json");
+
+    /// <summary>Weapon effects read in battle: shipped with the mod (Resources/weapon-effects.json), plus any read since.</summary>
+    static IEnumerable<(string Name, string Key)> Weapons()
+    {
+      var all = new Dictionary<string, string>();
+      void Read(Func<Stream?> open)
+      {
+        try
+        {
+          using var s = open();
+          if (s != null && System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(s) is { } d)
+          {
+            foreach (var (k, v) in d)
+            {
+              all[k] = v;
+            }
+          }
+        }
+        catch (Exception e)
+        {
+          Plugin.Logger.LogInfo("Studio: weapon effects: " + e.Message);
+        }
+      }
+      Read(() => Assembly.GetExecutingAssembly().GetManifestResourceStream("weapon-effects.json"));
+      Read(() => System.IO.File.Exists(WeaponsFile) ? System.IO.File.OpenRead(WeaponsFile) : null);
+      return all.Select(kv => (kv.Key, kv.Value));
+    }
+
+    /// <summary>The effect references of the weapons loaded now: their visual weapons (muzzle flashes, tracers, beams)
+    /// and projectiles.</summary>
+    static void WeaponRefs(Action<string, AssetReferenceGameObject> found)
+    {
+      foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<KingArt.VisualWeapon.AbstractVisualWeapon>()))
+      {
+        var w = o.Cast<KingArt.VisualWeapon.AbstractVisualWeapon>();
+        foreach (var list in new[] { w.ShurikenWeaponEffectConfigs, w.VFXGraphWeaponEffectConfigs })
+        {
+          for (var i = 0; list != null && i < list.Length; i++)
+          {
+            if (list[i]?.EffectReference is { } r)
+            {
+              found($"{Pretty(w.name)} · {list[i].WeaponEffectType}", r);
+            }
+          }
+        }
+      }
+      foreach (var p in KingArt.Data.AbstractScriptableData<KingArt.Data.ProjectileData>.AllEntries())
+      {
+        if (p?.PuppetPrefab != null)
+        {
+          found(Pretty(p.name) + " · Projectile", p.PuppetPrefab);
+        }
+      }
+    }
+
+    /// <summary>In battle: the effects of every weapon loaded, by name and key, for the Painter's list.</summary>
+    internal static string SaveWeapons()
+    {
+      var found = new Dictionary<string, string>();
+      WeaponRefs((path, r) =>
+      {
+        var key = r.RuntimeKeyIsValid() ? r.RuntimeKey?.ToString() ?? "" : "";
+        if (key != "")
+        {
+          found[path] = key;
+        }
+      });
+      if (found.Count == 0)
+      {
+        return "No weapon data loaded (start a battle first).";
+      }
+      var all = Weapons().ToDictionary(x => x.Name, x => x.Key);
+      foreach (var (k, v) in found)
+      {
+        all[k] = v;
+      }
+      Directory.CreateDirectory(Path.GetDirectoryName(WeaponsFile)!);
+      System.IO.File.WriteAllText(WeaponsFile, System.Text.Json.JsonSerializer.Serialize(all.OrderBy(kv => kv.Key).ToDictionary(kv => kv.Key, kv => kv.Value), new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+      _scanned = false;
+      Catalog.Clear();
+      return $"{found.Count} weapon effects read, {all.Count} saved to {WeaponsFile}";
     }
 
     /// <summary>Every effect reference in a piece of game data, named by where it sits.</summary>
@@ -342,6 +427,7 @@ internal static partial class Studio
       {
         _origin = at;
       }
+      Ground(s);
       Statues.Add(s);
       Replay(s);
       if (_effectsFrozen || !playing)
@@ -349,6 +435,28 @@ internal static partial class Studio
         Freeze(s, true);
       }
       StudioPanel.Say($"Effect placed: {name}. Arrange moves it; Remove takes it away.");
+    }
+
+    /// <summary>Particles that go off when they hit something (artillery shells bursting on landing) get a ground to
+    /// land on at the effect's foot: the Painter's stage has nothing for them to hit. A real collider, because the
+    /// game leaves only the on/off switch of particle collision in reach.</summary>
+    static void Ground(Statue s)
+    {
+      var collides = false;
+      foreach (var c in s.Root.GetComponentsInChildren(Il2CppType.Of<ParticleSystem>(), true))
+      {
+        collides |= c.Cast<ParticleSystem>().collision.enabled;
+      }
+      if (!collides)
+      {
+        return;
+      }
+      var ground = new GameObject("DoW4Painter_Ground");
+      var layer = LayerMask.NameToLayer("Floor");
+      ground.layer = layer >= 0 ? layer : 0;
+      ground.transform.SetParent(s.Root.transform, false);
+      ground.AddComponent<BoxCollider>().size = new Vector3(200f, 0.1f, 200f);
+      ground.transform.localPosition = new Vector3(0, -0.05f, 0);
     }
 
     /// <summary>How long an effect runs: its longest particle system's duration and particle life (at most 10 s).</summary>
@@ -464,7 +572,7 @@ internal static partial class Studio
         {
           var p = c.Cast<ParticleSystem>();
           var r = p.GetComponent(Il2CppType.Of<ParticleSystemRenderer>())?.Cast<ParticleSystemRenderer>();
-          lines.Add($"  {p.name}: particles {p.particleCount} size {p.main.startSizeMultiplier:0.###} scale {p.transform.lossyScale} space {p.main.simulationSpace} renderer {(r == null ? "none" : $"on {r.enabled} layer {r.gameObject.layer} mode {r.renderMode} shader {r.sharedMaterial?.shader?.name} bounds {r.bounds.size}")}");
+          lines.Add($"  {p.name}: particles {p.particleCount} collision {p.collision.enabled} subs {p.subEmitters.subEmittersCount} speed {p.main.startSpeedMultiplier:0.#} gravity {p.main.gravityModifierMultiplier:0.#} size {p.main.startSizeMultiplier:0.###} scale {p.transform.lossyScale} space {p.main.simulationSpace} renderer {(r == null ? "none" : $"on {r.enabled} layer {r.gameObject.layer} mode {r.renderMode} shader {r.sharedMaterial?.shader?.name} bounds {r.bounds.size}")}");
         }
         lines.Add($"{s.Unit} at {s.Root.transform.position} active {s.Root.activeInHierarchy}: particle systems {ps.Length} (playing {playing}, particles {particles}), vfx graphs {vfx.Length} (alive {vfxAlive}), renderers {renderers.Length}; scripts {string.Join(", ", comps)}");
       }

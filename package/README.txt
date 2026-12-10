@@ -37,11 +37,31 @@ MORE FOR THE PAINTER (0.6.0)
   then pick the scheme in an AI player's colour list in the skirmish lobby.
 
 
+NEW IN 0.7.0
+
+- Freehand painting: F10 (or "Brush off (F10)" on the bar at the bottom middle of the Painter) turns
+  the brush on. Left mouse paints; right mouse and the wheel still turn and zoom.
+  Colour picker, keys 1-8 for recent colours, Alt+click to pick a colour from the model.
+  Techniques: Base coat, Layer, Shade, Contrast, Drybrush, Edge highlight, Glaze, Stipple, Airbrush, Gloss.
+  Shade, Contrast and Glaze tint what is under them. F fills a part or the unit; Ctrl+Y redoes.
+  Detail and Dot for eyes and rivets, L steadies the stroke, M mirrors it, Paints lists the paints used.
+  Size [ ], Opacity - =, Eraser E, Undo Ctrl+Z, Shift+click for a straight line.
+  In part keeps paint inside the selected parts; Protect never paints over other colours.
+  Primer: grey, black, white, zenithal or slapchop to paint on. Paint is saved per scheme and unit.
+- Patterns in four sizes (S, M, L, XL) and a Pattern size slider in the Studio.
+- Decals (Studio, in an advanced scheme you're editing): move, resize, turn, hide, reset, and add
+  the decal places other armies have on the same unit.
+- Select all parts (Shift+A): every part of the unit selected at once.
+- Riders (Studio, Pose): lift or hide the riders of mounted units to paint rider and mount separately.
+- Battle lights from real maps and light sliders; backdrops change when you leave the Painter.
+- Weapon effects in the Effects list; artillery goes off on the ground.
+
+
 STUDIO (right side of the Painter; each section folds)
 
 - Camera: free camera (F8: WASD, Q/E, right mouse to look, Shift faster), Battlefield view.
 - Pose: the unit's own animations (vehicles and buildings too), speed, pause, frame by frame, timeline.
-- Light: Painter, Daylight, Cloudy, Dusk, Night. Scene: Highland, Iceland or Wasteland (next start).
+- Light: Painter, Daylight, Cloudy, Dusk, Night. Battle lights. Scene: Highland, Iceland or Wasteland (loads when you leave the Painter).
 - Parade: animated copies of the model; Every unit, Variants, formations, Repaint, Hide model.
   Arrange: drag, turn (Ctrl+drag), raise (Height), pose, freeze or replace each copy.
 - Effects: the game's explosions and impacts, looping or held at any moment.
@@ -122,9 +142,10 @@ Steam sign-in shares your Steam ID with dow4painter.com, as Steam's sign-in page
 
 WHAT IT DOESN'T TOUCH
 
-The mod runs only while the Army Painter is open. It changes nothing in battles, multiplayer,
-units or save files, and doesn't talk to the game's servers. My Palette only adds styles to the
-scheme open in the Painter.
+The mod works in the Army Painter and the skirmish lobby. It changes no units, rules, multiplayer
+or save files, and doesn't talk to the game's servers. The only change in a battle is the scheme a
+skirmish AI army wears, when you picked one for it. My Palette only adds styles to the scheme open
+in the Painter.
 Modding is not allowed by the game's EULA. That applies to every BepInEx mod. Use at your own risk.
 A game update can break the mod until a new version is out.
 

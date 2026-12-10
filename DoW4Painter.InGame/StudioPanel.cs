@@ -16,6 +16,9 @@ internal static class StudioPanel
   static GameObject? _root;
   static RectTransform? _panel;
   static GameObject? _body;
+  // The scroll area around the sections and what it scrolls (Andreas, Dec 9: "make the diorama/camera menu scrollable
+  // not just usable by collapsing all the other unused stuff").
+  static RectTransform? _scrollRow, _content;
   static GameObject? _head;
   static bool _open = true;
   static TextMeshProUGUI? _freeLabel;
@@ -23,6 +26,7 @@ internal static class StudioPanel
   static TextMeshProUGUI? _poseLabel;
   static TextMeshProUGUI? _pauseLabel;
   static TextMeshProUGUI? _poseSpeed;
+  static TextMeshProUGUI? _ridersLabel;
   static TextMeshProUGUI? _removeLabel;
   static TextMeshProUGUI? _arrangeLabel;
   static TextMeshProUGUI? _pickedLabel;
@@ -36,6 +40,11 @@ internal static class StudioPanel
   static TextMeshProUGUI? _timeLabel;
   static bool _settingTimeline;
   static TextMeshProUGUI? _sceneLabel;
+  static TextMeshProUGUI? _decalLabel;
+  static Slider? _patternSizeSlider;
+  static TextMeshProUGUI? _patternSizeLabel;
+  static TextMeshProUGUI? _decalToggleLabel;
+  static TextMeshProUGUI? _decalAddLabel;
   static TextMeshProUGUI? _playLabel;
   static TextMeshProUGUI? _heightLabel;
   static TextMeshProUGUI? _effectGroupLabel;
@@ -44,6 +53,12 @@ internal static class StudioPanel
   static TextMeshProUGUI? _dioramaLabel;
   static GameObject? _busy;
   static readonly Dictionary<string, Image> LightButtons = new();
+  static Image? _battleButton;
+  static TextMeshProUGUI? _battleLabel;
+  static int _battleIndex;
+  static string? _battleFor;
+  static bool _settingTuners;
+  static readonly List<(Slider Slider, TextMeshProUGUI Value, Func<float> Position, Func<string> Text)> Tuners = new();
   static float _sayUntil;
 
   /// <summary>No text fields in the Studio: the free camera's keys never type anywhere.</summary>
@@ -69,6 +84,7 @@ internal static class StudioPanel
     Place();
     // A new model: its own animations; a hidden model stays hidden when the Painter loads another one.
     Studio.Pose.Refresh();
+    Studio.DecalStore.Tick();
     if (Studio.Parade.ModelHidden)
     {
       Studio.Parade.ShowModel(false);
@@ -147,8 +163,46 @@ internal static class StudioPanel
       _body?.SetActive(_open);
     }, 28, Look.Link);
 
-    var body = Column(_panel, "Body");
-    _body = body.gameObject;
+    // The sections scroll inside a masked viewport, as tall as they are but no further than the screen's bottom.
+    var scrollRow = Row(_panel, 100);
+    scrollRow.GetComponent<HorizontalLayoutGroup>().spacing = 4;
+    _scrollRow = scrollRow;
+    _body = scrollRow.gameObject;
+    var viewport = Node("Viewport", scrollRow);
+    Flex(viewport.gameObject, true);
+    Add<Image>(viewport.gameObject).color = Clear;
+    Add<RectMask2D>(viewport.gameObject);
+    var body = Column(viewport, "Body");
+    body.anchorMin = new Vector2(0, 1);
+    body.anchorMax = new Vector2(1, 1);
+    body.pivot = new Vector2(0.5f, 1);
+    body.anchoredPosition = Vector2.zero;
+    body.sizeDelta = Vector2.zero;
+    Add<ContentSizeFitter>(body.gameObject).verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+    _content = body;
+    var scroll = Add<ScrollRect>(viewport.gameObject);
+    scroll.content = body;
+    scroll.viewport = viewport;
+    scroll.horizontal = false;
+    scroll.vertical = true;
+    scroll.movementType = ScrollRect.MovementType.Clamped;
+    scroll.inertia = false;
+    scroll.scrollSensitivity = 40;
+    var track = Node("Scrollbar", scrollRow);
+    Width(track.gameObject, 6);
+    Add<Image>(track.gameObject).color = new Color(1, 1, 1, 0.06f);
+    var slide = Node("Sliding Area", track);
+    Stretch(slide, 0);
+    var handle = Node("Handle", slide);
+    Stretch(handle, 0);
+    var handleImage = Add<Image>(handle.gameObject);
+    handleImage.color = new Color(Gold.r, Gold.g, Gold.b, 0.7f);
+    var bar = Add<Scrollbar>(track.gameObject);
+    bar.handleRect = handle;
+    bar.targetGraphic = handleImage;
+    bar.direction = Scrollbar.Direction.BottomToTop;
+    scroll.verticalScrollbar = bar;
+    scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
 
     var camera = Section(body, "Camera", true);
     var cam = Row(camera, 28);
@@ -180,6 +234,11 @@ internal static class StudioPanel
     Flex(_poseSpeed.gameObject, true);
     Btn(speedRow, "+", () => Studio.Pose.ChangeSpeed(1.5f), 30, Look.Normal);
     Btn(speedRow, "Default", Studio.Pose.Default, 80, Look.Normal);
+    // FentaRino's requests (Dec 9): every part selected at once, and riders apart from their rides (lifted or hidden; a
+    // T-pose didn't help: the models' bind poses keep riders seated and infantry crouched).
+    var partsRow = Row(poseSection, 26);
+    Btn(partsRow, "Select all (Shift+A)", () => Say(Studio.Parts.SelectAll()), 0, Look.Normal);
+    _ridersLabel = Btn(partsRow, "Riders: seated", Studio.Riders.Cycle, 0, Look.Normal).label;
     // The timeline: drag to the exact moment of the clip (the model, or the picked copy).
     var timeRow = Row(poseSection, 20);
     _timeline = Slide(timeRow, f =>
@@ -216,6 +275,29 @@ internal static class StudioPanel
     _sceneLabel = Label(scene, "", 13, TextColor, TextAlignmentOptions.Center);
     Flex(_sceneLabel.gameObject, true);
     Btn(scene, ">", () => Studio.Scenes.Next(1), 30, Look.Normal);
+    // A battle's light (Cinder's Pit ships with the mod): picked with the arrows, used at once.
+    var battle = Row(light, 26);
+    Btn(battle, "<", () => BattleBy(-1), 30, Look.Normal);
+    (_battleButton, _battleLabel) = Btn(battle, "", () => BattleBy(0), 0, Look.Normal);
+    Btn(battle, ">", () => BattleBy(1), 30, Look.Normal);
+
+    Line(body);
+    var adjust = Section(body, "Adjust light", false);
+    Tuner(adjust, "Brightness", f => Studio.Lighting.Brightness = (f - 0.5f) * 4f, true,
+      () => Studio.Lighting.Brightness / 4f + 0.5f, () => Studio.Lighting.Brightness == 0 ? "0" : $"{Studio.Lighting.Brightness:+0.0;-0.0}");
+    Tuner(adjust, "Colour", f => Studio.Lighting.Saturation = (f - 0.5f) * 100f, true,
+      () => Studio.Lighting.Saturation / 100f + 0.5f, () => $"{Studio.Lighting.Saturation:+0;-0;0}");
+    Tuner(adjust, "Warmth", f => Studio.Lighting.Warmth = (f - 0.5f) * 80f, true,
+      () => Studio.Lighting.Warmth / 80f + 0.5f, () => $"{Studio.Lighting.Warmth:+0;-0;0}");
+    // Sun strength from a quarter to four times, the middle as the light has it.
+    Tuner(adjust, "Sun", f => Studio.Lighting.SunStrength = Mathf.Pow(4f, (f - 0.5f) * 2f), false,
+      () => Mathf.Log(Studio.Lighting.SunStrength, 4f) / 2f + 0.5f, () => $"x{Studio.Lighting.SunStrength:0.0#}");
+    Tuner(adjust, "Sun height", f => Studio.Lighting.SunHeight = 5f + f * 85f, false,
+      () => (Studio.Lighting.SunAngles.Height - 5f) / 85f, () => $"{Studio.Lighting.SunAngles.Height:0}°");
+    Tuner(adjust, "Sun turn", f => Studio.Lighting.SunTurn = (f - 0.5f) * 360f, false,
+      () => Studio.Lighting.SunAngles.Turn / 360f + 0.5f, () => $"{Studio.Lighting.SunAngles.Turn:0}°");
+    var resetRow = Row(adjust, 24);
+    Btn(resetRow, "Reset", Studio.Lighting.ResetSliders, 0, Look.Normal);
 
     Line(body);
     var parade = Section(body, "Parade", true);
@@ -285,6 +367,60 @@ internal static class StudioPanel
     var dioramaHint = Label(diorama, "Load: the same units again. Fill layout: the army open now in the saved places.", 12, Muted);
     dioramaHint.enableWordWrapping = true;
     Height(dioramaHint.gameObject, 30);
+
+    Line(body);
+    // Any size for the mod's patterns, on the style being edited (PatternSize).
+    var patternSize = Section(body, "Pattern size", false);
+    var sizeRow = Row(patternSize, 20);
+    _patternSizeSlider = Slide(sizeRow, f =>
+    {
+      if (!_settingTuners)
+      {
+        PatternSize.Set(f);
+      }
+    });
+    var sizeButtons = Row(patternSize, 24);
+    foreach (var (label, scale) in new[] { ("S", 4f), ("M", 2f), ("L", 1f), ("XL", 0.5f) })
+    {
+      Btn(sizeButtons, label, () => PatternSize.SetScale(scale), 0, Look.Normal);
+    }
+    _patternSizeLabel = Label(patternSize, "", 12, Muted, TextAlignmentOptions.Center);
+    Height(_patternSizeLabel.gameObject, 18);
+
+    Line(body);
+    // The unit's own decals: move, resize, turn, hide (Andreas, Dec 8). Saved with the scheme like any other edit.
+    var decals = Section(body, "Decals", false);
+    var decalPick = Row(decals, 26);
+    Btn(decalPick, "<", () => Studio.Decals.Pick(-1), 30, Look.Normal);
+    _decalLabel = Label(decalPick, "", 12, TextColor, TextAlignmentOptions.Center);
+    _decalLabel.enableWordWrapping = false;
+    _decalLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Flex(_decalLabel.gameObject, true);
+    Btn(decalPick, ">", () => Studio.Decals.Pick(1), 30, Look.Normal);
+    var decalMove = Row(decals, 26);
+    Btn(decalMove, "Left", () => Studio.Decals.Nudge(Vector2.left), 0, Look.Normal);
+    Btn(decalMove, "Up", () => Studio.Decals.Nudge(Vector2.up), 0, Look.Normal);
+    Btn(decalMove, "Down", () => Studio.Decals.Nudge(Vector2.down), 0, Look.Normal);
+    Btn(decalMove, "Right", () => Studio.Decals.Nudge(Vector2.right), 0, Look.Normal);
+    var decalSize = Row(decals, 26);
+    Btn(decalSize, "Smaller", () => Studio.Decals.Act(i => Studio.Decals.Resize(i, 1 / 1.15f)), 0, Look.Normal);
+    Btn(decalSize, "Bigger", () => Studio.Decals.Act(i => Studio.Decals.Resize(i, 1.15f)), 0, Look.Normal);
+    Btn(decalSize, "-15°", () => Studio.Decals.Act(i => Studio.Decals.Turn(i, -15)), 44, Look.Normal);
+    Btn(decalSize, "+15°", () => Studio.Decals.Act(i => Studio.Decals.Turn(i, 15)), 44, Look.Normal);
+    var decalShow = Row(decals, 26);
+    _decalToggleLabel = Btn(decalShow, "Hide", () => Studio.Decals.Act(Studio.Decals.Toggle), 0, Look.Normal).label;
+    Btn(decalShow, "Reset", () => Studio.Decals.Act(Studio.Decals.Reset), 0, Look.Normal);
+    var decalAdd = Row(decals, 26);
+    Btn(decalAdd, "<", () => Studio.Decals.AddPickBy(-1), 30, Look.Normal);
+    _decalAddLabel = Label(decalAdd, "", 12, TextColor, TextAlignmentOptions.Center);
+    _decalAddLabel.enableWordWrapping = false;
+    _decalAddLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Flex(_decalAddLabel.gameObject, true);
+    Btn(decalAdd, ">", () => Studio.Decals.AddPickBy(1), 30, Look.Normal);
+    Btn(decalAdd, "Add", () => Say(Studio.Decals.AddPlace()), 44, Look.Normal);
+    var decalHint = Label(decals, "Changes go into the scheme you're editing; save it to keep them.", 12, Muted);
+    decalHint.enableWordWrapping = true;
+    Height(decalHint.gameObject, 30);
 
     Line(body);
     var photo = Row(body, 30);
@@ -397,6 +533,24 @@ internal static class StudioPanel
     return true;
   }
 
+  /// <summary>Every frame: the scroll area as tall as the sections, at most down to the bottom of the screen (the canvas is
+  /// 1080 units high; the panel's top sits at StudioTop, under it the header and the panel's padding).</summary>
+  internal static void FitScroll()
+  {
+    if (_scrollRow == null || _scrollRow.WasCollected || _content == null || !_open)
+    {
+      return;
+    }
+    var max = 1080f * (1f - Plugin.Cfg.StudioTop.Value) - 26 - 6 - 16 - 24;
+    var h = Mathf.Clamp(_content.rect.height, 40, Mathf.Max(120, max));
+    var l = _scrollRow.GetComponent<LayoutElement>();
+    if (l != null && Mathf.Abs(l.preferredHeight - h) > 0.5f)
+    {
+      l.preferredHeight = h;
+      l.minHeight = h;
+    }
+  }
+
   /// <summary>Just left of the Painter's right-hand column (Studio settings).</summary>
   static void Place()
   {
@@ -425,6 +579,7 @@ internal static class StudioPanel
     _speedLabel!.text = $"Speed {Studio.FreeCam.Speed:0.#} m/s";
     _poseLabel!.text = Studio.Parade.HasPicked ? "Copy: " + Studio.Parade.PickedPose.Split(" · ").Last() : Studio.Pose.Name;
     _pauseLabel!.text = Studio.Pose.Paused ? "Play" : "Pause";
+    _ridersLabel!.text = Studio.Riders.Label;
     _poseSpeed!.text = $"Speed {Studio.Pose.Speed:0.##}x";
     _formationLabel!.text = Studio.Parade.Formation + (Studio.Parade.Count > 0 ? $" ({Studio.Parade.Count})" : "");
     _arrangeLabel!.text = Studio.Parade.Arranging ? "Arranging" : "Arrange";
@@ -443,6 +598,14 @@ internal static class StudioPanel
     _effectLabel!.text = Studio.Effects.Current;
     _freezeEffectsLabel!.text = Studio.Parade.EffectsFrozen ? "Play all" : "Freeze all";
     _dioramaLabel!.text = Studio.Diorama.Current;
+    _decalLabel!.text = Studio.Decals.PickedName;
+    _decalAddLabel!.text = Studio.Decals.AddName;
+    PatternSize.Tick();
+    _patternSizeLabel!.text = PatternSize.Text;
+    _settingTuners = true;
+    _patternSizeSlider!.SetValueWithoutNotify(PatternSize.Position);
+    _settingTuners = false;
+    _decalToggleLabel!.text = Studio.Decals.Blocked == "" && Studio.Decals.Hidden(Studio.Decals.Picked) ? "Show" : "Hide";
     var (t, length) = Studio.Parade.HasPicked && Studio.Parade.PickedIsLive ? Studio.Parade.PickedProgress : Studio.Pose.Progress;
     _settingTimeline = true;
     var fraction = length > 0 ? (float)(t / length) : 0f;
@@ -453,6 +616,27 @@ internal static class StudioPanel
     {
       img.color = name == Studio.Lighting.Current ? new Color(0.35f, 0.28f, 0.12f, 1f) : ButtonColor;
     }
+    var battles = Studio.BattleLight.List;
+    // A new backdrop: the battle light of its biome comes up first (Andreas, Dec 9: one for each scene).
+    if (Studio.Scenes.Loaded != _battleFor)
+    {
+      _battleFor = Studio.Scenes.Loaded;
+      var match = battles.FindIndex(f => f.Backdrop() == _battleFor);
+      if (match >= 0)
+      {
+        _battleIndex = match;
+      }
+    }
+    var battleName = battles.Count == 0 ? "" : Studio.BattleLight.Prefix + battles[Math.Clamp(_battleIndex, 0, battles.Count - 1)].Name;
+    _battleLabel!.text = battles.Count == 0 ? "No battle lights" : battleName;
+    _battleButton!.color = battleName != "" && battleName == Studio.Lighting.Current ? new Color(0.35f, 0.28f, 0.12f, 1f) : ButtonColor;
+    _settingTuners = true;
+    foreach (var (slider, value, position, text) in Tuners)
+    {
+      slider.SetValueWithoutNotify(Mathf.Clamp01(position()));
+      value.text = text();
+    }
+    _settingTuners = false;
     // A running job shows what it's doing (after any message), with its Stop button.
     _busy?.SetActive(Studio.Parade.Busy);
     if (_status != null && (_sayUntil == 0 || Time.unscaledTime > _sayUntil))
@@ -460,6 +644,39 @@ internal static class StudioPanel
       _sayUntil = 0;
       _status.text = Studio.Parade.Busy ? Studio.Parade.Activity : "";
     }
+  }
+
+  /// <summary>A light slider: its name, the slider and its value.</summary>
+  static void Tuner(RectTransform parent, string name, Action<float> set, bool picture, Func<float> position, Func<string> text)
+  {
+    var row = Row(parent, 20);
+    var label = Label(row, name, 12, Muted, TextAlignmentOptions.MidlineLeft);
+    Width(label.gameObject, 76);
+    var slider = Slide(row, f =>
+    {
+      if (_settingTuners)
+      {
+        return;
+      }
+      set(f);
+      Studio.Lighting.Adjusted(picture);
+    });
+    var value = Label(row, "", 12, Muted, TextAlignmentOptions.MidlineRight);
+    Width(value.gameObject, 44);
+    Tuners.Add((slider, value, position, text));
+  }
+
+  /// <summary>The next battle light (<paramref name="by"/> = ±1), or the one shown (0), used at once.</summary>
+  static void BattleBy(int by)
+  {
+    var list = Studio.BattleLight.List;
+    if (list.Count == 0)
+    {
+      Say("No battle lights yet.");
+      return;
+    }
+    _battleIndex = ((_battleIndex + by) % list.Count + list.Count) % list.Count;
+    Studio.Lighting.Apply(Studio.BattleLight.Prefix + list[_battleIndex].Name);
   }
 
   /// <summary>The game's font, from any label on screen.</summary>

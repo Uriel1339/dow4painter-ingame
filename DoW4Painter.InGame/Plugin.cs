@@ -17,7 +17,7 @@ namespace DoW4Painter.InGame;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.6.0";
+  public const string Version = "0.7.0";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -53,6 +53,7 @@ public class Plugin : BasePlugin
     try
     {
       harmony.PatchAll(typeof(PatternUnlock));
+      harmony.PatchAll(typeof(PatternSize));
     }
     catch (Exception e)
     {
@@ -85,6 +86,17 @@ public class Plugin : BasePlugin
     {
       // Optional: without it, the Painter keeps its own scene.
       Logger.LogWarning("Backdrop hook unavailable: " + e.Message);
+    }
+    try
+    {
+      harmony.PatchAll(typeof(Bake));
+      harmony.PatchAll(typeof(Studio.Parts));
+      harmony.PatchAll(typeof(Studio.DecalStore));
+    }
+    catch (Exception e)
+    {
+      // Optional: without it, the Painter bakes at the game's size.
+      Logger.LogWarning("Close-up detail hook unavailable: " + e.Message);
     }
     try
     {
@@ -138,6 +150,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<float> StudioTop;
   internal readonly ConfigEntry<float> StudioWidth;
   internal readonly ConfigEntry<int> ParadeMemoryMb;
+  internal readonly ConfigEntry<float> CloseUpDetail;
   internal readonly ConfigEntry<string> Backdrop;
   internal readonly ConfigEntry<int> FreeCamVk;
   internal readonly ConfigEntry<int> HideUiVk;
@@ -171,6 +184,7 @@ internal sealed class Settings
     StudioTop = c.Bind("Studio", "Top", 0.27f, "");
     StudioWidth = c.Bind("Studio", "Width", 0.155f, "");
     Backdrop = c.Bind("Studio", "Backdrop", "Highland", new ConfigDescription("The Painter's scene, loaded when the game starts: Highland (the game's), Iceland or Wasteland.", new AcceptableValueList<string>("Highland", "Iceland", "Wasteland")));
+    CloseUpDetail = c.Bind("Studio", "CloseUpDetail", 1f, new ConfigDescription("Texture size of the unit on show in the Painter, times the game's (1 = the game's 4096 x 2048). 2 is an experiment: it bakes at 8192 x 4096 but currently breaks the textures (faceted shading, blotches), so leave it at 1.", new AcceptableValueRange<float>(1f, 2f)));
     ParadeMemoryMb = c.Bind("Studio", "ParadeMemoryMB", 0, "Graphics memory the parade's copies may use, in MB (each copy has full-size textures, about 50 to 250 MB). 0: a quarter of the graphics card's memory.");
     FreeCamVk = c.Bind("Studio", "FreeCameraKey", 0x77, "Virtual-key code that turns the free camera on and off (0x77 = F8).");
     HideUiVk = c.Bind("Studio", "PictureKey", 0x76, "Virtual-key code that saves a picture without the UI to Pictures\\DoW4 Painter (0x76 = F7).");
