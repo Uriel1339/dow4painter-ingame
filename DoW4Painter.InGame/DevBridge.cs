@@ -265,6 +265,63 @@ internal static class DevBridge
         return Studio.Riders.Label;
       case "bones": return Studio.TPose.DescribeBones(arg == "" ? 6 : int.Parse(arg));
       case "decalconfig": return Studio.Decals.DescribeConfig();
+      case "decalcheck": return Studio.DecalPlace.Check(Studio.Decals.Places());
+      case "decalfree":
+      {
+        // decalfree <x> <y> [move]: place a decal (or move the picked one) where the screen point (from the top left, as
+        // click takes it) meets the model
+        var xy = arg.Split(' ');
+        var at = new Vector2(float.Parse(xy[0]), Screen.height - float.Parse(xy[1]));
+        return Studio.DecalPlace.At(at, xy.Length > 2 && xy[2] == "move") + "\n" + Studio.Decals.Describe();
+      }
+      case "redeem":
+        // redeem <code>: the code in the game's Redeem box and Redeem pressed (as the panel's Copy with AutoRedeem)
+        if (SharingHooks.Live is not { } sharing)
+        {
+          return "no sharing module (open the Painter)";
+        }
+        sharing.SwitchToRedeemCode();
+        sharing.CodeToRedeem = arg;
+        sharing.TryRedeemCode();
+        return "redeeming " + arg;
+      case "extrasput":
+      case "extrasget":
+      {
+        // extrasput|extrasget <code>: the shown scheme's decals to the site under a code, or the code's decals onto it
+        var id = Studio.Painter?.SelectedPreset?.SchemeData?.Identifier ?? "";
+        if (action == "extrasput")
+        {
+          Studio.DecalShare.Created(arg, id);
+          return $"uploading {id} as {arg} (record {(Studio.DecalStore.Export(id) != null ? "yes" : "none")})";
+        }
+        Studio.DecalShare.Fetch(arg, id);
+        return $"asking the site for {arg} onto {id}";
+      }
+      case "decalsymbol":
+      {
+        // decalsymbol <steps>: the picked decal's symbol moved along the list (as the panel's Symbol arrows)
+        Studio.Decals.Act(i => Studio.Decals.SymbolBy(i, int.Parse(arg)));
+        var p = Studio.Decals.Places();
+        var t = p != null && Studio.Decals.Picked < p.Count ? p[Studio.Decals.Picked] : null;
+        return $"{Studio.Decals.SymbolName} (stencil '{t?.CustomStencilPattern}', {Studio.Decals.Symbols().Count} symbols, sprite {Studio.Decals.SymbolSprite != null})";
+      }
+      case "decalpick":
+        Studio.Decals.Picked = int.Parse(arg);
+        return Studio.Decals.PickedName;
+      case "decalopt":
+      {
+        // decalopt <id|-> <all|template|part>: dev tests of a new place's id and masks
+        var o = arg.Split(' ');
+        Studio.DecalPlace.DevId = o[0] == "-" ? null : o[0];
+        Studio.DecalPlace.DevMask = o.Length > 1 ? o[1] : "all";
+        return $"id {Studio.DecalPlace.DevId ?? "FreeSlotN"} mask {Studio.DecalPlace.DevMask}";
+      }
+      case "decalflip":
+        Studio.DecalPlace.Flip = !Studio.DecalPlace.Flip;
+        return "flip " + Studio.DecalPlace.Flip;
+      case "decalstyle":
+        Studio.DecalPlace.StylePick += arg == "" ? 1 : int.Parse(arg);
+        return Studio.DecalPlace.StyleName;
       case "schemeid":
       {
         var d = Studio.Painter?.SelectedPreset?.SchemeData;

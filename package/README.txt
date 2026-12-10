@@ -49,8 +49,9 @@ NEW IN 0.7.0
   In part keeps paint inside the selected parts; Protect never paints over other colours.
   Primer: grey, black, white, zenithal or slapchop to paint on. Paint is saved per scheme and unit.
 - Patterns in four sizes (S, M, L, XL) and a Pattern size slider in the Studio.
-- Decals (Studio, in an advanced scheme you're editing): move, resize, turn, hide, reset, and add
-  the decal places other armies have on the same unit.
+- Decals (Studio, in an advanced scheme you're editing): + New decal and click the model to place one
+  anywhere; Symbol gives each decal its own symbol; move, resize, turn, hide, delete in fine steps
+  (Shift: bigger). Scheme codes you create carry your decals for players with the mod.
 - Select all parts (Shift+A): every part of the unit selected at once.
 - Riders (Studio, Pose): lift or hide the riders of mounted units to paint rider and mount separately.
 - Battle lights from real maps and light sliders; backdrops change when you leave the Painter.

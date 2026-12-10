@@ -92,6 +92,34 @@ internal static class SiteApi
     });
   }
 
+  /// <summary>Uploads a scheme code's extras (POST /extras: code, owner key, kind, data), without the device token.
+  /// Returns the status code and the site's answer.</summary>
+  internal static async Task<string> PutExtras(string code, string key, string kind, string dataJson)
+  {
+    var body = "{\"code\":" + JsonSerializer.Serialize(code) + ",\"key\":" + JsonSerializer.Serialize(key)
+      + ",\"kind\":" + JsonSerializer.Serialize(kind) + ",\"version\":1,\"data\":" + dataJson + "}";
+    using var r = new HttpRequestMessage(HttpMethod.Post, Api("extras"))
+    {
+      Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+    };
+    using var res = await Http.SendAsync(r).ConfigureAwait(false);
+    var text = await res.Content.ReadAsStringAsync().ConfigureAwait(false);
+    return $"{(int)res.StatusCode} {text}";
+  }
+
+  /// <summary>A scheme code's extras (GET /extras/&lt;code&gt;), or null when the site has none.</summary>
+  internal static async Task<string?> GetExtras(string code)
+  {
+    using var r = new HttpRequestMessage(HttpMethod.Get, Api("extras/" + Uri.EscapeDataString(code)));
+    using var res = await Http.SendAsync(r).ConfigureAwait(false);
+    if (res.StatusCode == HttpStatusCode.NotFound)
+    {
+      return null;
+    }
+    res.EnsureSuccessStatusCode();
+    return await res.Content.ReadAsStringAsync().ConfigureAwait(false);
+  }
+
   /// <summary>A GET's body as text (path under /wp-json/dow4/v1); throws on an HTTP error.</summary>
   internal static async Task<string> Get(string path)
   {

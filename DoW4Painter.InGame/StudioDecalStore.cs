@@ -4,6 +4,7 @@ using Assets.Code.ArmyPainter.Serialization;
 using Assets.Code.UI.com.kingart.dow.ui.ViewModels;
 using Assets.Code.UI.Ingame.Config;
 using HarmonyLib;
+using KingArt.Dow.ArmyPainter;
 using UnityEngine;
 
 namespace DoW4Painter.InGame;
@@ -32,6 +33,11 @@ internal static partial class Studio
       public float[] Rot { get; set; } = { 0, 0, 0, 1 };
       public float BendX { get; set; }
       public float BendY { get; set; }
+      // The parts the place skips (absent in records written before free placement).
+      public int? Body { get; set; }
+      public int? Material { get; set; }
+      // The place's own symbol (the stencil texture; "" = its type's army-wide symbol; absent in older records).
+      public string? Stencil { get; set; }
     }
 
     static readonly string FilePath = Path.Combine(BepInEx.Paths.ConfigPath, "DoW4Painter", "decals.json");
@@ -87,6 +93,7 @@ internal static partial class Studio
     static readonly HashSet<string> Touched = new();
     static readonly Dictionary<string, string> AddedFrom = new();
     static IntPtr _editing;
+    static ArmyPainterSchemeData? _editingScheme;
     static bool _saving;
 
     /// <summary>A change to a unit type's decals in the scheme being edited.</summary>
@@ -95,6 +102,7 @@ internal static partial class Studio
       if (working.Pointer != _editing)
       {
         _editing = working.Pointer;
+        _editingScheme = working;
         Touched.Clear();
         AddedFrom.Clear();
       }
@@ -111,9 +119,38 @@ internal static partial class Studio
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.SaveSchemeAsync))]
     static void SavingAsync() => _saving = true;
 
+    /// <summary>A scheme's record as JSON (unit -> places), for the site; null when there is none.</summary>
+    internal static string? Export(string schemeId) =>
+      All.TryGetValue(schemeId, out var units) && units.Count > 0 ? JsonSerializer.Serialize(units) : null;
+
+    /// <summary>A record from the site for a scheme (a redeemed code): kept, and laid on the scheme if it's loaded.</summary>
+    internal static int Import(string schemeId, string json)
+    {
+      var units = JsonSerializer.Deserialize<Dictionary<string, List<Place>>>(json);
+      if (units == null || units.Count == 0)
+      {
+        return 0;
+      }
+      All[schemeId] = units;
+      Write();
+      if (Painter?.ArmyPainterSchemeService?.GetCustomScheme(schemeId) is { } scheme)
+      {
+        Lay(scheme);
+      }
+      // The Painter draws from its working copy of the scheme on show.
+      if (Painter?._workingScheme is { } working && working.Identifier == schemeId)
+      {
+        Lay(working);
+      }
+      Painter?.SetPreviewDirty();
+      Plugin.Logger.LogInfo($"Decals: {units.Count} unit type(s) from the site for {schemeId}");
+      return units.Count;
+    }
+
     /// <summary>Twice a second while the Painter is open: once editing is over, a save puts the changes on record.</summary>
     internal static void Tick()
     {
+      DecalShare.Tick();
       var p = Painter;
       if (p == null || p.InEditMode)
       {
@@ -128,6 +165,7 @@ internal static partial class Studio
       {
         // Saved or discarded: the next edit starts afresh.
         _editing = IntPtr.Zero;
+        _editingScheme = null;
         Touched.Clear();
         AddedFrom.Clear();
       }
@@ -163,28 +201,33 @@ internal static partial class Studio
     static void Commit(ArmyPainterViewModel p)
     {
       var data = p.SelectedPreset?.SchemeData;
-      if (data == null || data.IsRoot || data.DecalValues == null)
+      // Only the player's own schemes (a scheme just saved can report IsRoot, Dec 9; official ones aren't custom).
+      if (data == null || data.DecalValues == null || string.IsNullOrEmpty(data.Identifier)
+        || p.ArmyPainterSchemeService?.GetCustomScheme(data.Identifier) == null)
       {
+        Plugin.Logger.LogInfo($"Decals: not kept for '{data?.Title}' ({data?.Identifier}): not one of your schemes");
         return;
       }
       var id = data.Identifier;
-      if (!All.TryGetValue(id, out var scheme))
-      {
-        All[id] = scheme = new();
-      }
+      // The edited copy has the changes; the scheme just saved may not have its units' decal data loaded yet (Dec 9).
+      var source = _editingScheme is { WasCollected: false } edited && edited.DecalValues != null ? edited.DecalValues : data.DecalValues;
+      var found = new Dictionary<string, List<Place>>();
+      All.TryGetValue(id, out var scheme);
       foreach (var archetype in Touched)
       {
-        if (!data.DecalValues.TryGetArchetypeDecalData(archetype, out var ad) || ad?._decalTargets?.Writable is not { } list)
+        if (!source.TryGetArchetypeDecalData(archetype, out var ad) || ad?._decalTargets?.Writable is not { } list)
         {
           continue;
         }
-        scheme.TryGetValue(archetype, out var before);
+        List<Place>? before = null;
+        scheme?.TryGetValue(archetype, out before);
         var places = new List<Place>();
         for (var i = 0; i < list.Count; i++)
         {
           var t = list[i];
           var key = $"{archetype}|{t.TargetIdentifier}|{t.DecalStyleIdentifier}";
-          var army = AddedFrom.TryGetValue(key, out var a) ? a
+          var army = t.TargetIdentifier.StartsWith(DecalPlace.FreePrefix) ? "free"
+            : AddedFrom.TryGetValue(key, out var a) ? a
             : before?.FirstOrDefault(b => b.Target == t.TargetIdentifier && b.Style == t.DecalStyleIdentifier)?.Army ?? "";
           var r = t.Rotation;
           places.Add(new Place
@@ -197,8 +240,24 @@ internal static partial class Studio
             Rot = new[] { r.x, r.y, r.z, r.w },
             BendX = t.BendX,
             BendY = t.BendY,
+            Body = (int)t.BodyPartMask,
+            Material = (int)t.MaterialTypeMask,
+            Stencil = t.CustomStencilPattern ?? "",
           });
         }
+        found[archetype] = places;
+      }
+      if (found.Count == 0)
+      {
+        Plugin.Logger.LogInfo($"Decals: nothing to keep for '{data.Title}' ({id})");
+        return;
+      }
+      if (scheme == null)
+      {
+        All[id] = scheme = new();
+      }
+      foreach (var (archetype, places) in found)
+      {
         scheme[archetype] = places;
       }
       Write();
@@ -242,8 +301,16 @@ internal static partial class Studio
     {
       try
       {
-        if (All.Count == 0 || Editing(__instance) || !SchemeOf.TryGetValue(__instance.Pointer, out var id)
-          || !All.TryGetValue(id, out var units) || !units.TryGetValue(archetype, out var places))
+        if (All.Count == 0 || Editing(__instance))
+        {
+          return;
+        }
+        // The Painter's working copy carries its scheme's id without having been seen loading.
+        if (!SchemeOf.TryGetValue(__instance.Pointer, out var id) && Painter?._workingScheme is { } w && w.DecalValues?.Pointer == __instance.Pointer)
+        {
+          id = w.Identifier;
+        }
+        if (id == null || !All.TryGetValue(id, out var units) || !units.TryGetValue(archetype, out var places))
         {
           return;
         }
@@ -274,6 +341,11 @@ internal static partial class Studio
       }
       foreach (var p in places)
       {
+        // A symbol of its own: the scheme gets that symbol's type first (a scheme loaded again doesn't keep it).
+        if (p.Style.StartsWith(Decals.SymbolPrefix))
+        {
+          Decals.SymbolStyle(values, p.Style[Decals.SymbolPrefix.Length..]);
+        }
         ArmyPainterSerializedDecalTarget? t = null;
         for (var i = 0; i < list.Count && t == null; i++)
         {
@@ -284,7 +356,10 @@ internal static partial class Studio
         }
         if (t == null)
         {
-          if (p.Army == "" || Decals.MakePlace(values, p.Army, archetype, p.Target, p.Style) is not { } made)
+          var made = p.Army == "free" ? Decals.Free(values, list, archetype, p.Style, p.Target)
+            : p.Army == "" ? null
+            : Decals.MakePlace(values, p.Army, archetype, p.Target, p.Style);
+          if (made == null)
           {
             continue;
           }
@@ -296,6 +371,15 @@ internal static partial class Studio
         t.Rotation = new Quaternion(p.Rot[0], p.Rot[1], p.Rot[2], p.Rot[3]);
         t.BendX = p.BendX;
         t.BendY = p.BendY;
+        if (p.Stencil != null)
+        {
+          t.CustomStencilPattern = p.Stencil;
+        }
+        if (p.Body is { } body && p.Material is { } material)
+        {
+          t.BodyPartMask = (MaskFlag32)body;
+          t.MaterialTypeMask = (MaskFlag32)material;
+        }
       }
     }
   }

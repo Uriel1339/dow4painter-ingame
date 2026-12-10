@@ -112,6 +112,44 @@ internal static partial class Studio
       return found;
     }
 
+    // Region masks as read (RGBA32 bytes and width, height), for PartAt.
+    static readonly Dictionary<string, (byte[] Raw, int W, int H)> Masks = new();
+
+    /// <summary>The body part bits and material type bits of every part the unit's LOD0 model has.</summary>
+    internal static (int Bodies, int Materials) PresentBits()
+    {
+      int bodies = 0, materials = 0;
+      foreach (var md in ModelDatas())
+      {
+        foreach (var k in Of(md))
+        {
+          bodies |= 1 << k.x;
+          materials |= 1 << k.y;
+        }
+      }
+      return (bodies, materials);
+    }
+
+    /// <summary>The part (the region mask's two indices) at a UV of the unit's LOD0 model.</summary>
+    internal static Vector2Int? PartAt(Vector2 uv)
+    {
+      foreach (var md in ModelDatas())
+      {
+        Of(md);
+        if (Masks.TryGetValue(md.name, out var m))
+        {
+          var x = Mathf.Clamp((int)((uv.x - Mathf.Floor(uv.x)) * m.W), 0, m.W - 1);
+          var y = Mathf.Clamp((int)((uv.y - Mathf.Floor(uv.y)) * m.H), 0, m.H - 1);
+          var o = (y * m.W + x) * 4;
+          if (o + 3 < m.Raw.Length && m.Raw[o + 3] >= 128)
+          {
+            return new Vector2Int((m.Raw[o] * 31 + 127) / 255, (m.Raw[o + 1] * 31 + 127) / 255);
+          }
+        }
+      }
+      return null;
+    }
+
     static List<Vector2Int> Of(ArmyPainterModelData md)
     {
       var key = md.name;
@@ -136,6 +174,12 @@ internal static partial class Studio
         read.ReadPixels(new Rect(0, 0, tex.width, tex.height), 0, 0, false);
         read.Apply(false);
         var raw = read.GetRawTextureData();
+        var copy = new byte[raw.Length];
+        for (var i = 0; i < copy.Length; i++)
+        {
+          copy[i] = raw[i];
+        }
+        Masks[key] = (copy, tex.width, tex.height);
         var seen = new bool[32 * 32];
         for (var o = 0; o + 3 < raw.Length; o += 4)
         {

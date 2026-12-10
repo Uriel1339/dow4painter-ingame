@@ -213,6 +213,13 @@ internal class Driver : MonoBehaviour
         Guard(() => Palette.SaveSelected(null));
       }
       _saveHeld = save;
+      // Placing a decal: the next click on the model (DecalPlace), the right button cancels.
+      if (_painterOpen)
+      {
+        var leftDown = Native.KeyHeld(0x01);
+        var rightDown = Native.KeyHeld(0x02);
+        Guard(() => Studio.DecalPlace.Pointer(leftDown, rightDown, Native.CursorInGame()));
+      }
       // Shift+A: every part of the unit (not while the free camera uses A, nor while a text field takes the key).
       var all = _painterOpen && Native.KeyHeld(0x10) && Native.KeyHeld(0x41) && !Native.KeyHeld(0x11) && !Studio.FreeCam.On && !Typing();
       if (all && !_selectAllHeld)
@@ -272,6 +279,18 @@ internal class Driver : MonoBehaviour
       return;
     }
     _lastCode = code;
+    // A code made just now: the scheme's decal changes go with it to the site.
+    if (code.Length >= 4 && SharingHooks.GenerateClicked)
+    {
+      Guard(() =>
+      {
+        var scheme = vm._getScheme?.Invoke() ?? SharingHooks.Painter?.SelectedPreset?.SchemeData;
+        if (scheme != null)
+        {
+          Studio.DecalShare.Created(code, scheme.Identifier);
+        }
+      });
+    }
     if (code.Length >= 4 && SharingHooks.GenerateClicked && Plugin.Cfg.OpenUploadOnNewCode.Value)
     {
       SharingHooks.GenerateClicked = false;

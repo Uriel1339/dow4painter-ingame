@@ -44,7 +44,8 @@ internal static class StudioPanel
   static Slider? _patternSizeSlider;
   static TextMeshProUGUI? _patternSizeLabel;
   static TextMeshProUGUI? _decalToggleLabel;
-  static TextMeshProUGUI? _decalAddLabel;
+  static TextMeshProUGUI? _decalResetLabel, _decalMoveLabel, _decalPlaceLabel, _decalSymbolLabel, _decalHint;
+  static Image? _decalSymbol;
   static TextMeshProUGUI? _playLabel;
   static TextMeshProUGUI? _heightLabel;
   static TextMeshProUGUI? _effectGroupLabel;
@@ -388,8 +389,11 @@ internal static class StudioPanel
     Height(_patternSizeLabel.gameObject, 18);
 
     Line(body);
-    // The unit's own decals: move, resize, turn, hide (Andreas, Dec 8). Saved with the scheme like any other edit.
+    // Decals (Andreas, Dec 8-9): the unit's decals, each with its own symbol, moved in fine steps, new ones placed by a
+    // click. Saved with the scheme (and by the mod, as the game rebuilds decal places when a scheme loads).
     var decals = Section(body, "Decals", false);
+    var newRow = Row(decals, 30);
+    _decalPlaceLabel = Btn(newRow, "+ New decal", () => Studio.DecalPlace.Arm("add"), 0, Look.Primary).label;
     var decalPick = Row(decals, 26);
     Btn(decalPick, "<", () => Studio.Decals.Pick(-1), 30, Look.Normal);
     _decalLabel = Label(decalPick, "", 12, TextColor, TextAlignmentOptions.Center);
@@ -397,30 +401,34 @@ internal static class StudioPanel
     _decalLabel.overflowMode = TextOverflowModes.Ellipsis;
     Flex(_decalLabel.gameObject, true);
     Btn(decalPick, ">", () => Studio.Decals.Pick(1), 30, Look.Normal);
+    var symbolRow = Row(decals, 30);
+    var thumb = Node("Symbol", symbolRow);
+    Width(thumb.gameObject, 28);
+    _decalSymbol = Add<Image>(thumb.gameObject);
+    _decalSymbol.preserveAspect = true;
+    Btn(symbolRow, "<", () => Studio.Decals.Act(i => Studio.Decals.SymbolBy(i, -1)), 30, Look.Normal);
+    _decalSymbolLabel = Label(symbolRow, "", 12, TextColor, TextAlignmentOptions.Center);
+    _decalSymbolLabel.enableWordWrapping = false;
+    _decalSymbolLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Flex(_decalSymbolLabel.gameObject, true);
+    Btn(symbolRow, ">", () => Studio.Decals.Act(i => Studio.Decals.SymbolBy(i, 1)), 30, Look.Normal);
     var decalMove = Row(decals, 26);
     Btn(decalMove, "Left", () => Studio.Decals.Nudge(Vector2.left), 0, Look.Normal);
     Btn(decalMove, "Up", () => Studio.Decals.Nudge(Vector2.up), 0, Look.Normal);
     Btn(decalMove, "Down", () => Studio.Decals.Nudge(Vector2.down), 0, Look.Normal);
     Btn(decalMove, "Right", () => Studio.Decals.Nudge(Vector2.right), 0, Look.Normal);
     var decalSize = Row(decals, 26);
-    Btn(decalSize, "Smaller", () => Studio.Decals.Act(i => Studio.Decals.Resize(i, 1 / 1.15f)), 0, Look.Normal);
-    Btn(decalSize, "Bigger", () => Studio.Decals.Act(i => Studio.Decals.Resize(i, 1.15f)), 0, Look.Normal);
-    Btn(decalSize, "-15°", () => Studio.Decals.Act(i => Studio.Decals.Turn(i, -15)), 44, Look.Normal);
-    Btn(decalSize, "+15°", () => Studio.Decals.Act(i => Studio.Decals.Turn(i, 15)), 44, Look.Normal);
+    Btn(decalSize, "Smaller", () => Studio.Decals.Act(i => Studio.Decals.Resize(i, 1 / Studio.Decals.SizeStep)), 0, Look.Normal);
+    Btn(decalSize, "Bigger", () => Studio.Decals.Act(i => Studio.Decals.Resize(i, Studio.Decals.SizeStep)), 0, Look.Normal);
+    Btn(decalSize, "-5°", () => Studio.Decals.Act(i => Studio.Decals.Turn(i, -Studio.Decals.TurnStep)), 40, Look.Normal);
+    Btn(decalSize, "+5°", () => Studio.Decals.Act(i => Studio.Decals.Turn(i, Studio.Decals.TurnStep)), 40, Look.Normal);
     var decalShow = Row(decals, 26);
     _decalToggleLabel = Btn(decalShow, "Hide", () => Studio.Decals.Act(Studio.Decals.Toggle), 0, Look.Normal).label;
-    Btn(decalShow, "Reset", () => Studio.Decals.Act(Studio.Decals.Reset), 0, Look.Normal);
-    var decalAdd = Row(decals, 26);
-    Btn(decalAdd, "<", () => Studio.Decals.AddPickBy(-1), 30, Look.Normal);
-    _decalAddLabel = Label(decalAdd, "", 12, TextColor, TextAlignmentOptions.Center);
-    _decalAddLabel.enableWordWrapping = false;
-    _decalAddLabel.overflowMode = TextOverflowModes.Ellipsis;
-    Flex(_decalAddLabel.gameObject, true);
-    Btn(decalAdd, ">", () => Studio.Decals.AddPickBy(1), 30, Look.Normal);
-    Btn(decalAdd, "Add", () => Say(Studio.Decals.AddPlace()), 44, Look.Normal);
-    var decalHint = Label(decals, "Changes go into the scheme you're editing; save it to keep them.", 12, Muted);
-    decalHint.enableWordWrapping = true;
-    Height(decalHint.gameObject, 30);
+    _decalResetLabel = Btn(decalShow, "Reset", () => Studio.Decals.Act(Studio.Decals.Reset), 0, Look.Normal).label;
+    _decalMoveLabel = Btn(decalShow, "Move to click", () => Studio.DecalPlace.Arm("move"), 0, Look.Normal).label;
+    _decalHint = Label(decals, "", 12, Muted);
+    _decalHint.enableWordWrapping = true;
+    Height(_decalHint.gameObject, 58);
 
     Line(body);
     var photo = Row(body, 30);
@@ -599,7 +607,15 @@ internal static class StudioPanel
     _freezeEffectsLabel!.text = Studio.Parade.EffectsFrozen ? "Play all" : "Freeze all";
     _dioramaLabel!.text = Studio.Diorama.Current;
     _decalLabel!.text = Studio.Decals.PickedName;
-    _decalAddLabel!.text = Studio.Decals.AddName;
+    _decalResetLabel!.text = Studio.Decals.PickedIsFree ? "Delete" : "Reset";
+    _decalSymbolLabel!.text = Studio.Decals.SymbolName;
+    var sprite = Studio.Decals.SymbolSprite;
+    _decalSymbol!.sprite = sprite;
+    _decalSymbol.enabled = sprite != null;
+    _decalPlaceLabel!.text = Studio.DecalPlace.Armed == "add" ? "Click the model (right-click cancels)" : "+ New decal";
+    _decalHint!.text = Studio.Decals.Hint;
+    _decalMoveLabel!.text = Studio.DecalPlace.Armed == "move" ? "Click the model…" : "Move to click";
+    _decalMoveLabel.color = Studio.DecalPlace.Armed == "move" ? Gold : TextColor;
     PatternSize.Tick();
     _patternSizeLabel!.text = PatternSize.Text;
     _settingTuners = true;
