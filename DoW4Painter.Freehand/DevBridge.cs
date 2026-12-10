@@ -103,6 +103,10 @@ internal static class DevBridge
         return "ok";
       case "status":
         return Status();
+      case "ontop":
+        // ontop: the decals-over-paint counters (decals moved behind the paint, paint drawn inside the stack) and the
+        // stack of the last Painter bake
+        return $"decals moved {BakeHook.DecalsMoved}, drawn in stack {BakeHook.DrawnInStack}, layer renders {BakeHook.LayerRenders} ({BakeHook.InCallback} while moved), setting {Plugin.Cfg.DecalsOnTop.Value}\n{BakeHook.LastStack}";
       case "where":
       {
         var (min, max) = ModelBox();

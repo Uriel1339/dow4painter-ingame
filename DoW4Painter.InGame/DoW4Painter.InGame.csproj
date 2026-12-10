@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>DoW4Painter.InGame</AssemblyName>
-    <Version>0.7.1</Version>
+    <Version>0.7.2</Version>
     <Product>DoW4 Painter In-Game</Product>
     <Company>dow4painter.com</Company>
     <RootNamespace>DoW4Painter.InGame</RootNamespace>

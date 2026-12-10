@@ -308,6 +308,55 @@ internal static class DevBridge
       case "decalpick":
         Studio.Decals.Picked = int.Parse(arg);
         return Studio.Decals.PickedName;
+      case "decalset":
+        // decalset <index>: the picked decal shows symbol <index> (-1: the army's own), as a click in the symbol grid
+        Studio.Decals.SetSymbol(Studio.Decals.Picked, int.Parse(arg));
+        return Studio.Decals.SymbolName;
+      case "decalsyms":
+      {
+        // decalsyms: every symbol's index, name, stencil and whether it has a picture
+        var list = Studio.Decals.Symbols();
+        return string.Join("\n", list.Select((d, i) => $"{i}: {Studio.Decals.SymbolLabel(i)} | {d.TexturePattern} | {d.IconType} | sprite {Studio.Decals.SpriteFor(d.TexturePattern ?? "") != null}"));
+      }
+      case "uimats":
+      {
+        // uimats: materials with decal colour slots (the Painter's decal pictures), and the images using them
+        var lines = new List<string>();
+        foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppInterop.Runtime.Il2CppType.Of<Material>()))
+        {
+          var m = o.Cast<Material>();
+          if (m.HasProperty("_ColorR") || m.shader?.name?.Contains("Decal", StringComparison.OrdinalIgnoreCase) == true)
+          {
+            var names = m.shader != null ? string.Join(",", Enumerable.Range(0, m.shader.GetPropertyCount()).Select(i => m.shader.GetPropertyName(i))) : "";
+            lines.Add($"{m.name} | shader {m.shader?.name} | {names}");
+          }
+        }
+        foreach (var o in UnityEngine.Object.FindObjectsByType(Il2CppInterop.Runtime.Il2CppType.Of<UnityEngine.UI.Image>(), FindObjectsSortMode.None))
+        {
+          var img = o.Cast<UnityEngine.UI.Image>();
+          if (img.material != null && img.material.HasProperty("_ColorR") && lines.Count < 60)
+          {
+            lines.Add($"image {img.name} in {img.transform.parent?.name}: material {img.material.name}, sprite {img.sprite?.name}");
+          }
+        }
+        return lines.Count == 0 ? "none" : string.Join("\n", lines.Distinct());
+      }
+      case "decalsprite":
+        // decalsprite <stencil>: where the picture of a stencil comes from
+        return Studio.Decals.DescribeSprite(arg);
+      case "decaldepth":
+      {
+        // decaldepth: where the picked decal sits against the surface it projects onto, and its marker on screen
+        if (Studio.Decals.PickedPlace is not { } t)
+        {
+          return "no decal picked";
+        }
+        var m = Studio.DecalPlace.Marker(t);
+        return $"{Studio.Decals.PickedName}: scale {t.Scale}, centre {Studio.DecalPlace.SpotDepth * 100:0.0} cm in front of the surface, marker {m}";
+      }
+      case "decalin":
+        Studio.Decals.Sink(int.Parse(arg));
+        return $"depth now {(Studio.Decals.PickedPlace is { } p2 && Studio.DecalPlace.Marker(p2) != null ? Studio.DecalPlace.SpotDepth * 100 : float.NaN):0.0} cm";
       case "decalopt":
       {
         // decalopt <id|-> <all|template|part>: dev tests of a new place's id and masks

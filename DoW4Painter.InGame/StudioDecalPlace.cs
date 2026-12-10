@@ -206,6 +206,111 @@ internal static partial class Studio
       }
     }
 
+    // The picked place's spot for the gold ring (Andreas, Dec 10: "a highlight if the decal menu is open and one
+    // selected"): the triangle under it as modelled and the point in it, followed on the posed model as it animates.
+    static SkinnedMeshRenderer? _spotOn;
+    static IntPtr _spotFor;
+    static Vector3 _spotPos;
+    static Quaternion _spotRot;
+    static int _spotTri = -1;
+    static float _spotU, _spotV;
+    /// <summary>How far the picked place's centre sits in front of (+) or behind (-) the surface it projects onto.</summary>
+    internal static float SpotDepth;
+    static Transform? _bindFor;
+    static readonly Dictionary<IntPtr, (V3[] Verts, int[] Tris)> Binds = new();
+    static Mesh? _posed;
+
+    /// <summary>The picked decal on screen: centre (screen pixels from the bottom left) and radius in pixels; null when it
+    /// can't be found or is behind the camera.</summary>
+    internal static (Vector2 At, float Radius)? Marker(ArmyPainterSerializedDecalTarget t)
+    {
+      var cam = Cam;
+      var model = Model;
+      if (cam == null || model == null)
+      {
+        return null;
+      }
+      if (_bindFor != model)
+      {
+        Binds.Clear();
+        _spotOn = null;
+        _spotFor = IntPtr.Zero;
+        _bindFor = model;
+      }
+      if (_spotFor != t.Pointer || _spotPos != t.Position || _spotRot != t.Rotation)
+      {
+        _spotFor = t.Pointer;
+        _spotPos = t.Position;
+        _spotRot = t.Rotation;
+        Locate(model, t);
+      }
+      if (_spotOn == null || _spotOn.WasCollected || _spotTri < 0)
+      {
+        return null;
+      }
+      _posed ??= new Mesh();
+      _spotOn.BakeMesh(_posed, true);
+      var verts = _posed.vertices;
+      var tris = _posed.triangles;
+      if (_spotTri + 2 >= tris.Length)
+      {
+        return null;
+      }
+      var local = verts[tris[_spotTri]] * (1 - _spotU - _spotV) + verts[tris[_spotTri + 1]] * _spotU + verts[tris[_spotTri + 2]] * _spotV;
+      var tr = _spotOn.transform;
+      var world = tr.rotation * local + tr.position;
+      var radius = 0.5f * Mathf.Max(Mathf.Abs(t.Scale.x), Mathf.Abs(t.Scale.y), 0.02f) * tr.lossyScale.x;
+      var a = cam.WorldToScreenPoint(world);
+      if (a.z <= 0)
+      {
+        return null;
+      }
+      var b = cam.WorldToScreenPoint(world + cam.transform.right * radius);
+      return (new Vector2(a.x, a.y), Vector2.Distance(new Vector2(a.x, a.y), new Vector2(b.x, b.y)));
+    }
+
+    /// <summary>The triangle the picked place projects onto: a ray along its facing through its centre, against each
+    /// renderer's mesh as modelled; the hit nearest the centre wins.</summary>
+    static void Locate(Transform model, ArmyPainterSerializedDecalTarget t)
+    {
+      _spotOn = null;
+      _spotTri = -1;
+      var fw = t.Rotation * Vector3.forward;
+      var dir = V3.Normalize(new V3(fw.x, fw.y, fw.z));
+      var centre = new V3(t.Position.x, t.Position.y, t.Position.z);
+      const float back = 0.5f;
+      var origin = centre - dir * back;
+      var best = float.MaxValue;
+      foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
+      {
+        var smr = c.Cast<SkinnedMeshRenderer>();
+        if (!smr.enabled || !smr.gameObject.activeInHierarchy || smr.sharedMesh == null)
+        {
+          continue;
+        }
+        if (!Binds.TryGetValue(smr.Pointer, out var bind))
+        {
+          var m = BakeBindPose(smr);
+          bind = (Copy(m.vertices, v => v), m.triangles.ToArray());
+          UnityEngine.Object.Destroy(m);
+          Binds[smr.Pointer] = bind;
+        }
+        var (bv, bt) = bind;
+        for (var i = 0; i + 2 < bt.Length; i += 3)
+        {
+          if (Ray3(origin, dir, bv[bt[i]], bv[bt[i + 1]], bv[bt[i + 2]], out var d, out var u, out var v) && MathF.Abs(d - back) < best)
+          {
+            best = MathF.Abs(d - back);
+            SpotDepth = d - back;
+            _spotOn = smr;
+            _spotTri = i;
+            _spotU = u;
+            _spotV = v;
+          }
+        }
+      }
+    }
+
     /// <summary>For the dev bridge: how far each of the game's decal places sits from the mesh as modelled (a check that
     /// both use one space: a few centimetres means yes).</summary>
     internal static string Check(Il2CppSystem.Collections.Generic.List<ArmyPainterSerializedDecalTarget>? places)

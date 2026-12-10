@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Assets.Code.ArmyPainter;
 using Assets.Code.ArmyPainter.Serialization;
+using Assets.Code.UI.com.kingart.dow.ui.DataBindingItems.ArmyPainter;
 using Assets.Code.UI.com.kingart.dow.ui.ViewModels;
 using Assets.Code.UI.Ingame.Config;
 using HarmonyLib;
@@ -38,6 +39,12 @@ internal static partial class Studio
       public int? Material { get; set; }
       // The place's own symbol (the stencil texture; "" = its type's army-wide symbol; absent in older records).
       public string? Stencil { get; set; }
+      // A place with a symbol of its own (Style "DoW4PSym_<target>", 0.7.2): the pickable decal it shows and its colours
+      // as the Painter's decal slot set them (mask, RRGGBBAA x4, advanced override).
+      public string? Symbol { get; set; }
+      public int? ColorMask { get; set; }
+      public string? Colors { get; set; }
+      public bool? Override { get; set; }
     }
 
     static readonly string FilePath = Path.Combine(BepInEx.Paths.ConfigPath, "DoW4Painter", "decals.json");
@@ -244,6 +251,15 @@ internal static partial class Studio
             Material = (int)t.MaterialTypeMask,
             Stencil = t.CustomStencilPattern ?? "",
           });
+          if (t.DecalStyleIdentifier.StartsWith(Decals.SymbolPrefix) && source._definedDecals is { } defined
+            && defined.TryGetValue(t.DecalStyleIdentifier, out var own) && own != null)
+          {
+            var last = places[^1];
+            last.Symbol = own.PickableDecalId;
+            last.ColorMask = own.ColorOverrideMask;
+            last.Colors = Decals.ColorsText(own.OverrideColors);
+            last.Override = own.AdvancedOverride;
+          }
         }
         found[archetype] = places;
       }
@@ -269,6 +285,117 @@ internal static partial class Studio
 
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeData), nameof(ArmyPainterSchemeData.Deserialize))]
     static void Read(ArmyPainterSchemeData __instance) => Lay(__instance);
+
+    // The Painter's decal slots (Army-wide decals tab: Current model decal slots). A decal with its own symbol has its own
+    // type, so the Painter lists it there with its symbol grid and colours (Dec 10).
+    static AdvancedDecalModule? _module;
+
+    /// <summary>When a slot was last picked in the Painter's list (the gold ring shows a moment after).</summary>
+    internal static float SlotPickedAt = -100;
+
+    [HarmonyPostfix, HarmonyPatch(typeof(AdvancedDecalModule), nameof(AdvancedDecalModule.PopulateDecalSlots))]
+    static void Populated(AdvancedDecalModule __instance) => _module = __instance;
+
+    /// <summary>The Painter's list again, after a decal or its own type came or went here.</summary>
+    internal static void RefreshSlots()
+    {
+      try
+      {
+        if (_module != null && !_module.WasCollected && _module._workingScheme != null)
+        {
+          // The list picks its first slot as it's made: that's not the player picking a decal.
+          _refreshing = true;
+          _module.PopulateDecalSlots();
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Decals: slots: " + e.Message);
+      }
+      finally
+      {
+        _refreshing = false;
+      }
+    }
+
+    static bool _refreshing;
+
+    [HarmonyPostfix, HarmonyPatch(typeof(AdvancedDecalModule), nameof(AdvancedDecalModule.OnSelectModifiableSlot))]
+    static void SlotPicked(AdvancedDecalSlot __0)
+    {
+      if (_refreshing)
+      {
+        return;
+      }
+      try
+      {
+        var id = __0?.DecalStyle?.Identifier;
+        var list = Decals.Places();
+        for (var i = 0; id != null && list != null && i < list.Count; i++)
+        {
+          if (list[i].DecalStyleIdentifier == id)
+          {
+            Decals.Picked = i;
+            SlotPickedAt = Time.unscaledTime;
+            return;
+          }
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Decals: slot: " + e.Message);
+      }
+    }
+
+    /// <summary>A symbol or colour picked in the Painter for a decal's own type: the unit's decals go on record at the save.</summary>
+    static void EditedInPainter(SerializedBaseDecalStyle? style)
+    {
+      if (style?.Identifier?.StartsWith(Decals.SymbolPrefix) == true && Painter?._workingScheme is { } w && Scene?._archetype?.Identifier is { Length: > 0 } archetype)
+      {
+        Touch(w, archetype);
+      }
+    }
+
+    [HarmonyPostfix, HarmonyPatch(typeof(AdvancedDecalModule), nameof(AdvancedDecalModule.OnChangePattern))]
+    static void PatternPicked(AdvancedDecalModule __instance) => EditedInPainter(__instance._selectedSlot?.DecalStyle);
+
+    [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedDecalProperties), nameof(ArmyPainterAdvancedDecalProperties.OnFinishAndSaveEdit))]
+    static void ColoursSaved(ArmyPainterAdvancedDecalProperties __instance) => EditedInPainter(__instance._selectedSlot?.DecalStyle);
+
+    // A scheme saved by 0.7.1 with a symbol of its own holds copies of the army-wide type that kept its identifier: the
+    // game found "ChapterIcon" twice and stopped reading the scheme's decals (Dec 10). Each copy gets its own identifier
+    // back as it's read, before the game files it.
+    static ArmyPainterSchemeDecalValues? _reading;
+
+    [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeDecalValues), nameof(ArmyPainterSchemeDecalValues.DeSerialize))]
+    static void ReadingDecals(ArmyPainterSchemeDecalValues __instance) => _reading = __instance;
+
+    [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeDecalValues), nameof(ArmyPainterSchemeDecalValues.DeSerialize))]
+    static void ReadDecals() => _reading = null;
+
+    [HarmonyPostfix, HarmonyPatch(typeof(SerializedBaseDecalStyle), nameof(SerializedBaseDecalStyle.DeSerialize))]
+    static void ReadStyle(SerializedBaseDecalStyle __instance)
+    {
+      try
+      {
+        var defined = _reading?._definedDecals;
+        var id = __instance.Identifier;
+        if (defined == null || string.IsNullOrEmpty(id) || !defined.ContainsKey(id) || string.IsNullOrEmpty(__instance.PickableDecalId))
+        {
+          return;
+        }
+        var key = Decals.SymbolPrefix + __instance.PickableDecalId;
+        if (!defined.ContainsKey(key))
+        {
+          __instance.Identifier = key;
+          Plugin.Logger.LogInfo($"Decals: repaired a symbol type of a scheme saved by 0.7.1 ({id} -> {key})");
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Decals: " + e.Message);
+      }
+    }
 
     /// <summary>Every recorded unit type of a scheme laid over it.</summary>
     static void Lay(ArmyPainterSchemeData scheme)
@@ -341,8 +468,25 @@ internal static partial class Studio
       }
       foreach (var p in places)
       {
-        // A symbol of its own: the scheme gets that symbol's type first (a scheme loaded again doesn't keep it).
-        if (p.Style.StartsWith(Decals.SymbolPrefix))
+        // A symbol of its own: the scheme gets the place's own type first (a scheme loaded again may lack it); 0.7.1's
+        // records name a type per symbol.
+        var own = p.Style.StartsWith(Decals.SymbolPrefix);
+        if (own && p.Symbol is { Length: > 0 } symbol)
+        {
+          if (Decals.OwnStyle(values, p.Style, symbol) != null && values._definedDecals.TryGetValue(p.Style, out var style))
+          {
+            if (p.ColorMask is { } mask && Decals.ColorsOf(p.Colors) is { } colors)
+            {
+              style.ColorOverrideMask = mask;
+              style.OverrideColors = colors;
+            }
+            if (p.Override is { } over)
+            {
+              style.AdvancedOverride = over;
+            }
+          }
+        }
+        else if (own)
         {
           Decals.SymbolStyle(values, p.Style[Decals.SymbolPrefix.Length..]);
         }
@@ -352,6 +496,16 @@ internal static partial class Studio
           if (list[i].TargetIdentifier == p.Target && list[i].DecalStyleIdentifier == p.Style)
           {
             t = list[i];
+          }
+        }
+        // One of the game's places with a symbol of its own: the game rebuilt it with its usual type.
+        for (var i = 0; own && p.Army == "" && i < list.Count && t == null; i++)
+        {
+          if (list[i].TargetIdentifier == p.Target && !list[i].DecalStyleIdentifier.StartsWith(Decals.SymbolPrefix))
+          {
+            t = list[i];
+            t.DecalStyleIdentifier = p.Style;
+            t.CustomStencilPattern = "";
           }
         }
         if (t == null)
@@ -367,7 +521,9 @@ internal static partial class Studio
           t = made;
         }
         t.Position = new Vector3(p.Pos[0], p.Pos[1], p.Pos[2]);
-        t.Scale = new Vector3(p.Scale[0], p.Scale[1], p.Scale[2]);
+        var size = new Vector3(p.Scale[0], p.Scale[1], p.Scale[2]);
+        // Places of yours as deep as the game's (0.7.1 made them shallow; hidden ones stay at zero).
+        t.Scale = p.Army == "free" && size.x > 0 ? new Vector3(size.x, size.y, Decals.Depth(size)) : size;
         t.Rotation = new Quaternion(p.Rot[0], p.Rot[1], p.Rot[2], p.Rot[3]);
         t.BendX = p.BendX;
         t.BendY = p.BendY;

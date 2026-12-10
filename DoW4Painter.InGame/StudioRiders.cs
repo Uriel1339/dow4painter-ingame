@@ -21,6 +21,7 @@ internal static partial class Studio
 
     static Transform? _model;
     static float _lift;
+    static int? _torn;
     static readonly List<Transform> Roots = new();
     static readonly Dictionary<IntPtr, (Vector3 Set, Vector3 Offset, Vector3 Scale)> Applied = new();
 
@@ -52,6 +53,14 @@ internal static partial class Studio
         }
       }
       Current = Current switch { Mode.Seated => Mode.Lifted, Mode.Lifted => Mode.Hidden, _ => Mode.Seated };
+      // A rider built into its mount tears it when lifted (Andreas, Dec 10: the Invictor's pilot pulled the cockpit up
+      // into long strands); such riders go straight to hidden.
+      if (Current == Mode.Lifted && (_torn ??= Torn()) > 30)
+      {
+        Current = Mode.Hidden;
+        StudioPanel.Say("This rider is built into its mount, so it can't be lifted: hidden instead");
+        return;
+      }
       StudioPanel.Say(Current switch
       {
         Mode.Lifted => $"{Roots.Count} rider(s) lifted off the mount",
@@ -90,6 +99,55 @@ internal static partial class Studio
       Plugin.Logger.LogInfo($"Riders: {string.Join(", ", Roots.Select(r => r.name))} on {_model.name}, lift {_lift:0.0} m");
     }
 
+    /// <summary>Points of the model that would follow a lifted rider only partly (skinned to the rider and the mount),
+    /// counted by baking the model seated and lifted.</summary>
+    static int Torn()
+    {
+      var torn = 0;
+      var lift = _model!.up * _lift;
+      var a = new Mesh();
+      var b = new Mesh();
+      try
+      {
+        foreach (var c in _model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
+        {
+          var smr = c.Cast<SkinnedMeshRenderer>();
+          if (!smr.enabled || smr.sharedMesh == null)
+          {
+            continue;
+          }
+          smr.BakeMesh(a, true);
+          foreach (var t in Roots)
+          {
+            t.position += lift;
+          }
+          smr.BakeMesh(b, true);
+          foreach (var t in Roots)
+          {
+            t.position -= lift;
+          }
+          var va = a.vertices;
+          var vb = b.vertices;
+          var full = _lift / Mathf.Max(1e-4f, smr.transform.lossyScale.y);
+          for (var i = 0; i < va.Length && i < vb.Length; i++)
+          {
+            var r = Vector3.Distance(va[i], vb[i]) / full;
+            if (r > 0.1f && r < 0.9f)
+            {
+              torn++;
+            }
+          }
+        }
+      }
+      finally
+      {
+        UnityEngine.Object.Destroy(a);
+        UnityEngine.Object.Destroy(b);
+      }
+      Plugin.Logger.LogInfo($"Riders: {torn} points of {_model.name} would tear when lifted");
+      return torn;
+    }
+
     static bool HasHip(Transform t)
     {
       for (var i = 0; i < t.childCount; i++)
@@ -115,6 +173,7 @@ internal static partial class Studio
       }
       Roots.Clear();
       Applied.Clear();
+      _torn = null;
       Current = Mode.Seated;
       _model = null;
     }

@@ -53,6 +53,10 @@ internal static class Overlay
   internal static string ShaderName = "";
   internal static bool FlipV;
   internal static string Last = "";
+  /// <summary>What Draw draws: everything (after the stack), the colour inside the stack before the decals, or the mask
+  /// map after the stack for paint whose colour went in before the decals.</summary>
+  internal enum Part { All, ColourInStack, MaskOnly }
+  internal static Part Drawing = Part.All;
 
   static readonly string[] Shaders = { "UI/Default", "Sprites/Default", "Unlit/Transparent" };
 
@@ -172,7 +176,14 @@ internal static class Overlay
       return false;
     }
     // The colour target only (the stack had all of them bound), with clip space = the target.
-    cmd.SetRenderTarget(targets[0]);
+    // Inside the bake's stack (decals on top) the colour goes into the targets the stack has bound: binding others there
+    // left the decals after it undrawn (Dec 10). The mask map follows after the stack (MaskOnly).
+    var colour = Drawing != Part.MaskOnly;
+    var mask = Drawing != Part.ColourInStack;
+    if (Drawing != Part.ColourInStack)
+    {
+      cmd.SetRenderTarget(targets[0]);
+    }
     cmd.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.identity);
     void Quad(Material m, Texture t, Color c)
     {
@@ -181,7 +192,7 @@ internal static class Overlay
       _props.SetColor("_Color", c);
       cmd.DrawMesh(_quad!, Matrix4x4.identity, m, 0, 0, _props);
     }
-    if (primer is { } pc)
+    if (colour && primer is { } pc)
     {
       // The primer over the whole scheme (styles, decals, effects); the paint goes on top.
       Quad(_material!, Texture2D.whiteTexture, pc);
@@ -199,7 +210,7 @@ internal static class Overlay
       // Unity's == also says null for a destroyed texture: from here on it is a plain null.
       primerShades = null;
     }
-    foreach (var l in layers)
+    foreach (var l in colour ? layers : new List<Coat>())
     {
       switch (l.Kind)
       {
@@ -219,7 +230,7 @@ internal static class Overlay
           break;
       }
     }
-    if (MaskTarget < targets.Length && _metal != null && _gloss != null)
+    if (mask && MaskTarget < targets.Length && _metal != null && _gloss != null)
     {
       // Mask map: metallic (plastic and acrylic paint aren't metal, metallic paints are) and smoothness (each coat has
       // its own sheen; gloss varnish makes it shiny). Tints change neither.
@@ -243,7 +254,10 @@ internal static class Overlay
       }
     }
     // Every target bound again for whatever the bake does next.
-    cmd.SetRenderTarget(targets, new RenderTargetIdentifier(BuiltinRenderTextureType.None));
+    if (Drawing != Part.ColourInStack)
+    {
+      cmd.SetRenderTarget(targets, new RenderTargetIdentifier(BuiltinRenderTextureType.None));
+    }
     Last = $"{layers.Count} layers ({tints} tint, {glosses} gloss) drawn with {ShaderName} on {targets.Length} targets{(primer != null ? ", primer" : "")}";
     return true;
   }

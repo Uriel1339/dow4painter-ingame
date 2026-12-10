@@ -242,12 +242,21 @@ internal static class Hud
     Setting("edge", () => Brush.Hardness = MathF.Max(0f, MathF.Round(Brush.Hardness - 0.1f, 2)), () => Brush.Hardness = MathF.Min(1f, MathF.Round(Brush.Hardness + 0.1f, 2)));
     Setting("opacity", () => Brush.Opacity = MathF.Max(0.05f, MathF.Round(Brush.Opacity - 0.1f, 2)), () => Brush.Opacity = MathF.Min(1f, MathF.Round(Brush.Opacity + 0.1f, 2)));
     Setting("flow", () => Brush.Flow = MathF.Max(0.05f, MathF.Round(Brush.Flow - 0.1f, 2)), () => Brush.Flow = MathF.Min(1f, MathF.Round(Brush.Flow + 0.1f, 2)));
-    var tw = (W - x - Gap - 2 * 4) / 3;
+    // The short words get less room than the primer and decal settings.
+    var room = W - x - Gap - 3 * 4;
+    float tw = room * 0.2f, tl = room * 0.3f;
     Btn(_bar, "part", x, y, tw, "In part", () => Brush.StayInPart = !Brush.StayInPart);
     x += tw + 4;
     Btn(_bar, "protect", x, y, tw, "Protect", () => Brush.Protect = !Brush.Protect);
     x += tw + 4;
-    Btn(_bar, "primer", x, y, tw, "Primer: off", () => Brush.NextPrimer());
+    Btn(_bar, "primer", x, y, tl, "Primer: off", () => Brush.NextPrimer());
+    x += tl + 4;
+    // Decals over the paint, or under it to paint over or around them (Andreas, Dec 10).
+    Btn(_bar, "decals", x, y, tl, "Decals: top", () =>
+    {
+      Plugin.Cfg.DecalsOnTop.Value = !Plugin.Cfg.DecalsOnTop.Value;
+      Game.Rebake();
+    });
 
     // Row 4: status, and the stabiliser, symmetry and paints-used list.
     y += Row + Gap;
@@ -669,6 +678,8 @@ internal static class Hud
       Light("protect", Brush.Protect);
       var primer = Brush.PrimerShown;
       Light("primer", primer != "");
+      Light("decals", Plugin.Cfg.DecalsOnTop.Value);
+      Say("decals", Plugin.Cfg.DecalsOnTop.Value ? "Decals: top" : "Decals: under");
       Say("primer", "Primer: " + (primer == "" ? "off" : primer));
       var painted = Store.InMemory.Count(m => m.Scheme == Game.SchemeId && !m.Empty);
       var mode = Brush.Picking ? " · click the model to pick its colour" : Brush.Filling ? " · click a part to fill it (Shift: the whole unit)" : "";

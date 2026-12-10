@@ -40,8 +40,8 @@ internal static partial class Studio
 
     /// <summary>The section's two lines of help, or why it can't be used.</summary>
     internal static string Hint => AddBlocked is { Length: > 0 } why ? why
-      : "Pick a decal with < >, then move, resize, turn it or change its Symbol (Shift: bigger steps). Game decals can be hidden or reset, yours deleted. "
-        + "The Army-wide decals tab sets a symbol for the whole army; Symbol here changes one decal. Save the scheme to keep changes.";
+      : "Pick a decal with < > or in the Painter's decal slots (a gold ring marks it). Shift: bigger steps. "
+        + "In/Out if it looks cut off. Your decals' colours: Army-wide decals tab. Save the scheme to keep changes.";
 
     // The game's symbols the scheme's army can pick (icons and images), for Symbol.
     static List<ArmyPainterPickableDecalDefinition>? _symbols;
@@ -122,36 +122,137 @@ internal static partial class Studio
     /// <summary>The next or previous symbol for a decal; before the first comes the army's own (its type's symbol).</summary>
     internal static void SymbolBy(int index, int by)
     {
-      if (Changing(index) is not { } t)
+      if (At(index) is not { } t)
+      {
+        return;
+      }
+      var n = Symbols().Count + 1;
+      SetSymbol(index, ((PickedSymbol(t) + 1 + by) % n + n) % n - 1);
+    }
+
+    /// <summary>The picked decal's symbol as an index into Symbols() (-1: the army's own).</summary>
+    internal static int PickedSymbol() => At(Picked) is { } t ? PickedSymbol(t) : -1;
+
+    static int PickedSymbol(ArmyPainterSerializedDecalTarget t) =>
+      OwnSymbol(t) is { } own ? Symbols().FindIndex(d => d.Identifier == own) : -1;
+
+    /// <summary>A decal shows Symbols()[symbol], or its army's own for -1 (the symbol grid, Symbol < >).</summary>
+    internal static void SetSymbol(int index, int symbol)
+    {
+      if (Blocked != "" || Changing(index) is not { } t)
       {
         return;
       }
       var list = Symbols();
-      var own = OwnSymbol(t);
-      var at = own == null ? -1 : list.FindIndex(d => d.Identifier == own);
-      var n = list.Count + 1;
-      var next = ((at + 1 + by) % n + n) % n - 1;
+      var next = symbol >= 0 && symbol < list.Count ? symbol : -1;
       if (next < 0)
       {
+        var own = t.DecalStyleIdentifier;
         t.DecalStyleIdentifier = OriginalStyle(t);
         t.CustomStencilPattern = OriginalStencil(t);
+        if (own.StartsWith(SymbolPrefix) && Working?.DecalValues?._definedDecals is { } defined && !UsedElsewhere(own))
+        {
+          defined.Remove(own);
+        }
       }
-      else if (Working?.DecalValues is { } values && SymbolStyle(values, list[next].Identifier) is { } style)
+      else if (Working?.DecalValues is { } values && OwnStyle(values, StyleKey(t.TargetIdentifier), list[next].Identifier) is { } style)
       {
         // Army-wide types draw their pickable decal and ignore a place's stencil; battle role types take the place's
-        // stencil but their colours per slot (a new place stayed invisible). So each symbol gets a copy of the scheme's
-        // army-wide type with that pickable decal (Dec 9 tests).
+        // stencil but their colours per slot (a new place stayed invisible). So the decal gets its own copy of the
+        // scheme's army-wide type with that pickable decal (Dec 9 tests), which the Painter lists as a slot of the
+        // current model, with its symbol grid and colours (Dec 10).
         t.DecalStyleIdentifier = style;
         t.CustomStencilPattern = "";
       }
       Rebake();
+      DecalStore.RefreshSlots();
+    }
+
+    /// <summary>Another place of the unit uses the type too.</summary>
+    static bool UsedElsewhere(string style)
+    {
+      var list = Current().Targets;
+      var n = 0;
+      for (var i = 0; list != null && i < list.Count; i++)
+      {
+        n += list[i].DecalStyleIdentifier == style ? 1 : 0;
+      }
+      return n > 0;
+    }
+
+    /// <summary>The type id of a decal's own symbol: one per place ("DoW4PSym_FreeSlot1").</summary>
+    internal static string StyleKey(string target) =>
+      SymbolPrefix + new string(target.Where(c => char.IsLetterOrDigit(c) || c == '_').ToArray());
+
+    /// <summary>A place's own type: a copy of the scheme's army-wide type (the chapter icon) with its identifier and the
+    /// pickable decal it shows, made when missing.</summary>
+    internal static string? OwnStyle(ArmyPainterSchemeDecalValues values, string key, string pickableId)
+    {
+      var defined = values._definedDecals;
+      if (defined == null || string.IsNullOrEmpty(pickableId) || key.Length > 64)
+      {
+        return null;
+      }
+      if (!defined.TryGetValue(key, out var style))
+      {
+        SerializedBaseDecalStyle? army = null;
+        foreach (var kv in defined)
+        {
+          if (kv.Value?.DecalType == ArmyPainterDecalType.Changeable && !kv.Key.StartsWith(SymbolPrefix))
+          {
+            army = kv.Value;
+            break;
+          }
+        }
+        if (army == null)
+        {
+          return null;
+        }
+        style = new SerializedBaseDecalStyle();
+        style.CopyOther(army);
+        defined[key] = style;
+      }
+      style.Identifier = key;
+      style.PickableDecalId = pickableId;
+      return key;
+    }
+
+    /// <summary>A place's own type's colours as the record keeps them: the four colours as RRGGBBAA, comma separated.</summary>
+    internal static string ColorsText(ArmyPainterDecalColors c) =>
+      string.Join(",", new[] { c.ColorR, c.ColorG, c.ColorB, c.ColorA }.Select(ColorUtility.ToHtmlStringRGBA));
+
+    internal static ArmyPainterDecalColors? ColorsOf(string? text)
+    {
+      var parts = text?.Split(',');
+      if (parts is not { Length: 4 })
+      {
+        return null;
+      }
+      var cs = new Color[4];
+      for (var i = 0; i < 4; i++)
+      {
+        if (!ColorUtility.TryParseHtmlString("#" + parts[i], out cs[i]))
+        {
+          return null;
+        }
+      }
+      return new ArmyPainterDecalColors { ColorR = cs[0], ColorG = cs[1], ColorB = cs[2], ColorA = cs[3] };
     }
 
     internal const string SymbolPrefix = "DoW4PSym_";
 
     /// <summary>The pickable decal id of a decal's own symbol, null when it shows its type's (army-wide) symbol.</summary>
-    static string? OwnSymbol(ArmyPainterSerializedDecalTarget t) =>
-      t.DecalStyleIdentifier?.StartsWith(SymbolPrefix) == true ? t.DecalStyleIdentifier[SymbolPrefix.Length..] : null;
+    static string? OwnSymbol(ArmyPainterSerializedDecalTarget t)
+    {
+      var id = t.DecalStyleIdentifier;
+      if (id?.StartsWith(SymbolPrefix) != true)
+      {
+        return null;
+      }
+      // Its own type says (the Painter's symbol grid may have changed it); 0.7.1's types were named after the symbol.
+      return Working?.DecalValues?._definedDecals is { } d && d.TryGetValue(id, out var s) && !string.IsNullOrEmpty(s.PickableDecalId)
+        ? s.PickableDecalId : id[SymbolPrefix.Length..];
+    }
 
     /// <summary>The scheme's type for a symbol of its own: a copy of its army-wide type (the chapter icon) showing that
     /// pickable decal, made once per scheme and symbol.</summary>
@@ -168,8 +269,11 @@ internal static partial class Studio
       {
         return null;
       }
-      if (defined.ContainsKey(key))
+      if (defined.TryGetValue(key, out var have))
       {
+        // 0.7.1's copies kept the army-wide type's identifier, and the game read "ChapterIcon" twice from the saved
+        // scheme (Dec 10).
+        have.Identifier = key;
         return key;
       }
       SerializedBaseDecalStyle? army = null;
@@ -187,6 +291,7 @@ internal static partial class Studio
       }
       var style = new SerializedBaseDecalStyle();
       style.CopyOther(army);
+      style.Identifier = key;
       style.PickableDecalId = pickableId;
       defined[key] = style;
       return key;
@@ -227,42 +332,87 @@ internal static partial class Studio
         {
           return "";
         }
-        if (OwnSymbol(t) is not { } own)
-        {
-          return "Symbol: army's own";
-        }
-        var d = Symbols().FirstOrDefault(s => s.Identifier == own);
-        return "Symbol: " + SymbolWords(d?.TexturePattern ?? own);
+        var at = PickedSymbol(t);
+        return at < 0 ? "Symbol: army's own" : "Symbol: " + SymbolLabel(at);
       }
     }
 
-    /// <summary>"Blood Angels grail" from "spm_bloodangels_symbol_grail01_rgb": the texture name without army prefixes,
-    /// channel suffixes and numbers.</summary>
-    internal static string SymbolWords(string stencil)
+    // Each symbol's name, numbered where names repeat ("Font comp. 1", "Font comp. 2"; Andreas, Dec 10).
+    static List<string>? _labels;
+    static List<ArmyPainterPickableDecalDefinition>? _labelsFor;
+
+    internal static string SymbolLabel(int index)
+    {
+      var list = Symbols();
+      if (_labels == null || _labelsFor != list)
+      {
+        var plain = list.Select(d => SymbolWords(d.TexturePattern ?? d.Identifier, false)).ToList();
+        _labels = list.Select((d, i) => plain.Count(p => p == plain[i]) > 1 ? SymbolWords(d.TexturePattern ?? d.Identifier, true) : plain[i]).ToList();
+        _labelsFor = list;
+      }
+      return index >= 0 && index < _labels.Count ? _labels[index] : "";
+    }
+
+    /// <summary>"Blood Angels grail" from "spm_bloodangels_symbol_grail01_rgb": the texture name without army prefixes and
+    /// channel suffixes; with <paramref name="numbered"/>, its number too ("Font comp. 2").</summary>
+    internal static string SymbolWords(string stencil, bool numbered = true)
     {
       var words = stencil.ToLowerInvariant().Split('_', StringSplitOptions.RemoveEmptyEntries).ToList();
       var drop = new HashSet<string> { "pd", "spm", "ork", "orks", "adm", "nec", "shared", "common", "symbol", "icon", "decal", "rgb", "rg", "r", "a", "tex" };
       var kept = new List<string>();
+      var number = "";
       foreach (var w in words)
       {
         var t = w.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+        if (w.Length > t.Length)
+        {
+          number = w[t.Length..].TrimStart('0') is { Length: > 0 } n ? n : "0";
+        }
         if (t.Length == 0 || drop.Contains(t))
         {
           continue;
         }
-        kept.Add(Armies.TryGetValue(t, out var army) ? army : t);
+        if (Roman(t) is { } split)
+        {
+          kept.Add(Short.TryGetValue(split.Word, out var sw) ? sw : split.Word);
+          kept.Add(split.Numeral);
+          continue;
+        }
+        kept.Add(Armies.TryGetValue(t, out var army) ? army : Short.TryGetValue(t, out var s) ? s : t);
       }
       if (kept.Count == 0)
       {
         return stencil;
       }
+      if (numbered && number != "")
+      {
+        kept.Add(number);
+      }
       var text = string.Join(" ", kept);
       return char.ToUpperInvariant(text[0]) + text[1..];
     }
 
-    static readonly Dictionary<string, Sprite?> Sprites = new();
+    /// <summary>"companyiii" -> ("company", "III"): a word the game's symbols number in Roman numerals.</summary>
+    static (string Word, string Numeral)? Roman(string w)
+    {
+      foreach (var b in new[] { "company", "cross", "main" })
+      {
+        if (w.Length > b.Length && w.StartsWith(b) && w[b.Length..].All(c => c is 'i' or 'v' or 'x'))
+        {
+          return (b, w[b.Length..].ToUpperInvariant());
+        }
+      }
+      return null;
+    }
 
-    /// <summary>A picture of the picked decal's symbol (the library's sprite of its stencil).</summary>
+    // Long words shortened in symbol names.
+    static readonly Dictionary<string, string> Short = new() { ["company"] = "comp.", ["tactical"] = "tact.", ["veteran"] = "vet." };
+
+    static readonly Dictionary<string, Sprite?> Sprites = new();
+    static List<KingArt.Dow.ArmyPainter.ArmyPainterResourceLibrary>? _libraries;
+    static float _librariesAt = -100;
+
+    /// <summary>The picked decal's symbol as a picture.</summary>
     internal static Sprite? SymbolSprite
     {
       get
@@ -271,50 +421,183 @@ internal static partial class Studio
         {
           return null;
         }
-        var stencil = t.CustomStencilPattern ?? "";
-        if (OwnSymbol(t) is { } own && Painter?.ArmyPainterSchemeService is { } service && service.TryGetPickableDecal(own, out var picked) && picked != null)
+        var at = PickedSymbol(t);
+        if (at >= 0)
         {
-          stencil = picked.TexturePattern ?? "";
+          return ThumbFor(Symbols()[at]);
         }
-        if (stencil == "" && Working?.DecalValues?._definedDecals is { } defined && defined.TryGetValue(t.DecalStyleIdentifier, out var style)
+        if (Working?.DecalValues?._definedDecals is { } defined && defined.TryGetValue(t.DecalStyleIdentifier, out var style)
           && Painter?.ArmyPainterSchemeService is { } svc && svc.TryGetPickableDecal(style.PickableDecalId ?? "", out var pick) && pick != null)
         {
-          stencil = pick.TexturePattern ?? "";
+          return ThumbFor(pick);
         }
-        if (stencil == "")
-        {
-          return null;
-        }
-        if (Sprites.TryGetValue(stencil, out var cached) && (cached == null || !cached.WasCollected))
-        {
-          return cached;
-        }
-        // Straight from the library's table (TryFindPatternData hands its struct out through an out parameter, which
-        // closed the game, Dec 9), then a sprite of our own.
-        Sprite? sprite = null;
+        return SpriteFor(t.CustomStencilPattern ?? "");
+      }
+    }
+
+    /// <summary>A symbol's picture: the Painter library's own sprite of the stencil (as its decal grid shows), else a
+    /// sprite cut from the library's texture of it. TryFindPatternData hands its struct out through an out parameter,
+    /// which closed the game (Dec 9), so the tables are read directly.</summary>
+    internal static Sprite? SpriteFor(string stencil)
+    {
+      if (stencil == "")
+      {
+        return null;
+      }
+      if (Sprites.TryGetValue(stencil, out var cached) && (cached == null || !cached.WasCollected))
+      {
+        return cached;
+      }
+      if (_libraries == null || Time.unscaledTime - _librariesAt > 10)
+      {
+        _libraries = new();
         foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<KingArt.Dow.ArmyPainter.ArmyPainterResourceLibrary>()))
         {
-          if (sprite != null)
+          _libraries.Add(o.Cast<KingArt.Dow.ArmyPainter.ArmyPainterResourceLibrary>());
+        }
+        _librariesAt = Time.unscaledTime;
+      }
+      Sprite? sprite = null;
+      foreach (var lib in _libraries)
+      {
+        if (lib == null || lib.WasCollected)
+        {
+          continue;
+        }
+        if (lib._spriteLookupTable is { } names && lib._sprites is { } sprites && names.ContainsKey(stencil))
+        {
+          var i = names[stencil];
+          sprite = i >= 0 && i < sprites.Length ? sprites[i] : null;
+        }
+        if (sprite == null && lib._textureLookupTable is { } lookup && lib._textures is { } textures && lookup.ContainsKey(stencil))
+        {
+          var i = lookup[stencil];
+          if (i >= 0 && i < textures.Length && textures[i].texture is { } tex)
           {
-            break;
-          }
-          var lib = o.Cast<KingArt.Dow.ArmyPainter.ArmyPainterResourceLibrary>();
-          var lookup = lib?._textureLookupTable;
-          var textures = lib?._textures;
-          if (lookup == null || textures == null || !lookup.ContainsKey(stencil))
-          {
-            continue;
-          }
-          var index = lookup[stencil];
-          var tex = index >= 0 && index < textures.Length ? textures[index].texture : null;
-          if (tex != null)
-          {
-            sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
+            var p = textures[i];
+            var s = p.scale.x > 0 && p.scale.y > 0 ? p.scale : Vector2.one;
+            sprite = Sprite.Create(tex, new Rect(p.offset.x * tex.width, p.offset.y * tex.height, s.x * tex.width, s.y * tex.height), new Vector2(0.5f, 0.5f));
           }
         }
-        Sprites[stencil] = sprite;
-        return sprite;
+        if (sprite != null)
+        {
+          break;
+        }
       }
+      Sprites[stencil] = sprite;
+      return sprite;
+    }
+
+    static readonly Dictionary<string, Sprite?> Thumbs = new();
+
+    /// <summary>A symbol in its own colours, as the Painter's decal grid shows it: the library's sprite holds the symbol's
+    /// colour zones in its red, green and blue channels, so a small copy is read back and each zone painted with the
+    /// symbol's default colour (Dec 10: the plain sprites showed red, green and blue shapes).</summary>
+    internal static Sprite? ThumbFor(ArmyPainterPickableDecalDefinition? d)
+    {
+      var stencil = d?.TexturePattern ?? "";
+      if (d == null || stencil == "")
+      {
+        return null;
+      }
+      if (Thumbs.TryGetValue(stencil, out var cached) && (cached == null || !cached.WasCollected))
+      {
+        return cached;
+      }
+      Sprite? result = null;
+      try
+      {
+        result = Tint(SpriteFor(stencil), d.DefaultColors);
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo($"Decals: picture of {stencil}: {e.Message}");
+      }
+      Thumbs[stencil] = result;
+      return result;
+    }
+
+    static Sprite? Tint(Sprite? src, ArmyPainterDecalColors colors)
+    {
+      if (src == null || src.texture == null)
+      {
+        return null;
+      }
+      const int n = 64;
+      var tex = src.texture;
+      var r = src.textureRect;
+      var rt = RenderTexture.GetTemporary(n, n, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+      var before = RenderTexture.active;
+      Texture2D read;
+      try
+      {
+        Graphics.Blit(tex, rt, new Vector2(r.width / tex.width, r.height / tex.height), new Vector2(r.x / tex.width, r.y / tex.height));
+        RenderTexture.active = rt;
+        read = new Texture2D(n, n, TextureFormat.RGBA32, false) { name = "DoW4Painter_symbol", hideFlags = HideFlags.DontUnloadUnusedAsset };
+        read.ReadPixels(new Rect(0, 0, n, n), 0, 0);
+      }
+      finally
+      {
+        RenderTexture.active = before;
+        RenderTexture.ReleaseTemporary(rt);
+      }
+      var px = read.GetPixels();
+      var (cr, cg, cb) = (colors.ColorR, colors.ColorG, colors.ColorB);
+      for (var i = 0; i < px.Length; i++)
+      {
+        var c = px[i];
+        var sum = c.r + c.g + c.b;
+        var cover = Mathf.Max(c.r, Mathf.Max(c.g, c.b)) * c.a;
+        if (cover < 0.02f || sum <= 0)
+        {
+          px[i] = new Color(0, 0, 0, 0);
+          continue;
+        }
+        var mix = (cr * c.r + cg * c.g + cb * c.b) * (1f / sum);
+        px[i] = new Color(mix.r, mix.g, mix.b, cover);
+      }
+      read.SetPixels(px);
+      read.Apply(false, true);
+      var s = Sprite.Create(read, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f));
+      s.hideFlags = HideFlags.DontUnloadUnusedAsset;
+      return s;
+    }
+
+    /// <summary>For the dev bridge: where a stencil's picture comes from.</summary>
+    internal static string DescribeSprite(string stencil)
+    {
+      var lines = new List<string>();
+      foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<KingArt.Dow.ArmyPainter.ArmyPainterResourceLibrary>()))
+      {
+        var lib = o.Cast<KingArt.Dow.ArmyPainter.ArmyPainterResourceLibrary>();
+        var sn = lib._spriteLookupTable;
+        var tn = lib._textureLookupTable;
+        var line = $"{lib.name}: sprites {lib._sprites?.Length ?? -1} (table {sn?.Count ?? -1}), textures {lib._textures?.Length ?? -1} (table {tn?.Count ?? -1})";
+        if (sn != null && sn.ContainsKey(stencil))
+        {
+          var i = sn[stencil];
+          line += $"; sprite #{i} {(i < (lib._sprites?.Length ?? 0) ? lib._sprites![i]?.name : "out of range")}";
+        }
+        if (tn != null && tn.ContainsKey(stencil))
+        {
+          var i = tn[stencil];
+          var p = lib._textures![i];
+          line += $"; texture #{i} {p.texture?.name} {p.texture?.width}x{p.texture?.height} scale {p.scale} offset {p.offset}";
+        }
+        var some = new List<string>();
+        if (sn != null)
+        {
+          foreach (var kv in sn)
+          {
+            if (some.Count < 6)
+            {
+              some.Add(kv.Key);
+            }
+          }
+        }
+        lines.Add(line + "; e.g. " + string.Join(", ", some));
+      }
+      return lines.Count == 0 ? "no libraries" : string.Join("\n", lines);
     }
 
     internal static int Count => Current().Targets?.Count ?? 0;
@@ -431,7 +714,21 @@ internal static partial class Studio
     {
       if (!Hidden(index) && Changing(index) is { } t)
       {
-        t.Scale *= factor;
+        // Width and height only: the projection's depth stays, or a smaller decal lost its reach into the surface and
+        // faded or vanished on curved plates (Andreas, Dec 10: "smaller... seems to move the decal backwards").
+        var s = t.Scale;
+        t.Scale = new Vector3(s.x * factor, s.y * factor, s.z);
+        Rebake();
+      }
+    }
+
+    /// <summary>In and Out: the decal moves along its own facing, into or off the surface (Shift: bigger steps).</summary>
+    internal static void Sink(int direction)
+    {
+      if (Blocked == "" && Changing(Picked) is { } t)
+      {
+        var step = (Native.KeyHeld(0x10) ? 0.05f : 0.01f) * direction;
+        t.Position += t.Rotation * Vector3.forward * step;
         Rebake();
       }
     }
@@ -479,8 +776,13 @@ internal static partial class Studio
       {
         list.RemoveAt(index);
         Picked = Math.Max(0, Math.Min(Picked, list.Count - 1));
+        if (t.DecalStyleIdentifier.StartsWith(SymbolPrefix) && w.DecalValues?._definedDecals is { } defined && !UsedElsewhere(t.DecalStyleIdentifier))
+        {
+          defined.Remove(t.DecalStyleIdentifier);
+        }
         DecalStore.Touch(w, Scene?._archetype?.Identifier ?? "");
         Rebake();
+        DecalStore.RefreshSlots();
         return;
       }
       if (Before.TryGetValue(t.Pointer, out var b))
@@ -586,6 +888,8 @@ internal static partial class Studio
       ["bloodangels"] = "Blood Angels", ["whitescars"] = "White Scars", ["imperialfists"] = "Imperial Fists",
       ["ravenguard"] = "Raven Guard", ["spacewolves"] = "Space Wolves", ["evilsunz"] = "Evil Sunz",
       ["badmoons"] = "Bad Moons", ["bloodaxes"] = "Blood Axes", ["stygies8"] = "Stygies VIII",
+      ["darkangel"] = "Dark Angels", ["bloodraven"] = "Blood Ravens", ["ironhands"] = "Iron Hands",
+      ["honourmarking"] = "honour marking", ["clanemblem"] = "clan emblem", ["tyrannicwarveteran"] = "Tyrannic War veteran",
     };
 
     /// <summary>"Outrider raven wing icon" from "OutriderRavenWingIcon", "Chapter icon slot 1" from "ChapterIconSlot1".</summary>
@@ -619,6 +923,8 @@ internal static partial class Studio
     internal static string AddBlockedText => AddBlocked;
 
     internal static bool HasPicked => At(Picked) != null;
+
+    internal static ArmyPainterSerializedDecalTarget? PickedPlace => At(Picked);
 
     internal static bool PickedIsFree => At(Picked)?.TargetIdentifier?.StartsWith(DecalPlace.FreePrefix) == true;
 
@@ -663,6 +969,7 @@ internal static partial class Studio
       Picked = list.Count - 1;
       DecalStore.Touch(w, archetype);
       Rebake();
+      DecalStore.RefreshSlots();
       return $"Placed {Words(style)}; move, resize or turn it below";
     }
 
@@ -709,7 +1016,7 @@ internal static partial class Studio
         }
         id = taken ? null : candidate;
       }
-      var size = template.Scale.x > 0.01f ? template.Scale : new Vector3(0.4f, 0.4f, 0.3f);
+      var size = template.Scale.x > 0.01f ? template.Scale : new Vector3(0.4f, 0.4f, 0.6f);
       var same = template.DecalStyleIdentifier == style;
       return new ArmyPainterSerializedDecalTarget
       {
@@ -717,7 +1024,7 @@ internal static partial class Studio
         DecalStyleIdentifier = style,
         Position = template.Position,
         Rotation = template.Rotation,
-        Scale = new Vector3(size.x, size.y, Mathf.Min(Mathf.Max(size.z, 0.1f), 0.3f)),
+        Scale = new Vector3(size.x, size.y, Depth(size)),
         BendX = 0,
         BendY = 0,
         Tiling = template.Tiling,
@@ -734,6 +1041,10 @@ internal static partial class Studio
         BodyPartMask = DecalPlace.DevMask == "template" ? template.BodyPartMask : DecalPlace.OnlyClickedPart(),
       };
     }
+
+    /// <summary>How deep a place projects: as deep as the game's own (1.5 times their width, centred on the surface; 0.7.1
+    /// made new places 0.1 to 0.3 deep and symbols faded or vanished on curved plates, Dec 10).</summary>
+    internal static float Depth(Vector3 size) => Mathf.Max(size.z, 1.5f * Mathf.Max(Mathf.Abs(size.x), Mathf.Abs(size.y)), 0.3f);
 
     internal static string AddName => AddBlocked != "" ? "" : Adding() is { } a ? $"Add: {Words(a.Target.DecalStyle)} ({ArmyName(a.Army)})" : "No other decals for this unit";
 

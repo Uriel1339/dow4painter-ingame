@@ -18,7 +18,7 @@ namespace DoW4Painter.Freehand;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.uriel1339.dow4painter.freehand";
-  public const string Version = "0.4.1";
+  public const string Version = "0.4.2";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -78,6 +78,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> DevBridge;
   internal readonly ConfigEntry<bool> BattlePaint;
   internal readonly ConfigEntry<bool> BattleAi;
+  internal readonly ConfigEntry<bool> DecalsOnTop;
 
   internal Settings(ConfigFile c)
   {
@@ -95,6 +96,7 @@ internal sealed class Settings
     AutoSave = c.Bind("Paint", "AutoSave", true, "Save the paint to disk after every stroke.");
     RebakesPerSecond = c.Bind("Paint", "RebakesPerSecond", 10f, "Most re-bakes per second while a stroke is painted (one more when it ends).");
     BattlePaint = c.Bind("Battle", "Paint", true, "Show your paint on your units in single-player skirmish battles (never in multiplayer). Battles use each unit's far-view model with its own texture layout: the paint is carried over through the surface (LodMap).");
+    DecalsOnTop = c.Bind("Paint", "DecalsOnTop", true, "Decals go over your paint, as transfers go on after painting. false: the paint covers decals too, to paint over or around them by hand.");
     BattleAi = c.Bind("Battle", "AiArmies", false, "Also on AI armies that use one of your painted schemes.");
     DevBridge = c.Bind("Dev", "Bridge", false, "For testing: run commands from BepInEx/config/DoW4Painter.Freehand/dev-cmd.txt (see DevBridge.cs).");
     UvChannel = c.Bind("Dev", "UvChannel", 0, "Mesh UV channel the hit test reads (0 = uv0, the one the Painter's bake uses).");

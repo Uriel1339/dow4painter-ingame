@@ -248,6 +248,7 @@ internal class Driver : MonoBehaviour
       Guard(Studio.TPose.Hold);
       Guard(Studio.Riders.Hold);
       Guard(StudioPanel.FitScroll);
+      Guard(StudioPanel.Mark);
       Guard(Studio.Parade.Tick);
       Guard(Studio.FreeCam.LateUpdate);
       if (Studio.HideUi.On)

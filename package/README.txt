@@ -50,8 +50,10 @@ NEW IN 0.7.0
   Primer: grey, black, white, zenithal or slapchop to paint on. Paint is saved per scheme and unit.
 - Patterns in four sizes (S, M, L, XL) and a Pattern size slider in the Studio.
 - Decals (Studio, in an advanced scheme you're editing): + New decal and click the model to place one
-  anywhere; Symbol gives each decal its own symbol; move, resize, turn, hide, delete in fine steps
-  (Shift: bigger). Scheme codes you create carry your decals for players with the mod.
+  anywhere; Show all symbols gives each decal its own symbol (also in the Painter's own decal slots,
+  with colours); a gold ring marks the picked decal; move, resize, turn, In/Out, hide, delete in fine
+  steps (Shift: bigger). Scheme codes you create carry your decals for players with the mod.
+  Freehand paint goes under decals (brush bar: Decals: top / under).
 - Select all parts (Shift+A): every part of the unit selected at once.
 - Riders (Studio, Pose): lift or hide the riders of mounted units to paint rider and mount separately.
 - Battle lights from real maps and light sliders; backdrops change when you leave the Painter.

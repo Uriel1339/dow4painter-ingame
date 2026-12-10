@@ -46,6 +46,14 @@ internal static class StudioPanel
   static TextMeshProUGUI? _decalToggleLabel;
   static TextMeshProUGUI? _decalResetLabel, _decalMoveLabel, _decalPlaceLabel, _decalSymbolLabel, _decalHint;
   static Image? _decalSymbol;
+  static TextMeshProUGUI? _symbolGridLabel;
+  static RectTransform? _symbolGrid;
+  static GameObject? _decalsSection;
+  // The grid's cells (symbol index, -1 the army's own) and the symbol list they were made for.
+  static readonly List<(int Symbol, Image Back)> SymbolCells = new();
+  static object? _gridFor;
+  static RectTransform? _ring;
+  static Image? _ringImage;
   static TextMeshProUGUI? _playLabel;
   static TextMeshProUGUI? _heightLabel;
   static TextMeshProUGUI? _effectGroupLabel;
@@ -140,6 +148,15 @@ internal static class StudioPanel
     Add<Image>(blocker.gameObject).color = Clear;
     _blocker = blocker.gameObject;
     _blocker.SetActive(false);
+    // The gold ring over the picked decal (Mark), under the panel.
+    _ring = Node("DecalRing", _root.transform);
+    _ring.anchorMin = Vector2.zero;
+    _ring.anchorMax = Vector2.zero;
+    _ring.pivot = new Vector2(0.5f, 0.5f);
+    _ringImage = Add<Image>(_ring.gameObject);
+    _ringImage.sprite = RingSprite();
+    _ringImage.raycastTarget = false;
+    _ring.gameObject.SetActive(false);
     _panel = Node("Panel", _root.transform);
     Add<Image>(_panel.gameObject).color = PanelColor;
     Frame(_panel.gameObject, FrameColor);
@@ -412,6 +429,17 @@ internal static class StudioPanel
     _decalSymbolLabel.overflowMode = TextOverflowModes.Ellipsis;
     Flex(_decalSymbolLabel.gameObject, true);
     Btn(symbolRow, ">", () => Studio.Decals.Act(i => Studio.Decals.SymbolBy(i, 1)), 30, Look.Normal);
+    // Every symbol as a picture to click (Andreas, Dec 10: "an image selection like the 'all army decals' one").
+    var gridHead = Row(decals, 22);
+    _symbolGridLabel = Btn(gridHead, "Show all symbols", () => _symbolGrid?.gameObject.SetActive(!_symbolGrid.gameObject.activeSelf), 0, Look.Link).label;
+    _symbolGrid = Node("Symbols", decals);
+    var grid = Add<GridLayoutGroup>(_symbolGrid.gameObject);
+    grid.cellSize = new Vector2(38, 38);
+    grid.spacing = new Vector2(4, 4);
+    grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+    grid.constraintCount = 6;
+    _symbolGrid.gameObject.SetActive(false);
+    _decalsSection = decals.gameObject;
     var decalMove = Row(decals, 26);
     Btn(decalMove, "Left", () => Studio.Decals.Nudge(Vector2.left), 0, Look.Normal);
     Btn(decalMove, "Up", () => Studio.Decals.Nudge(Vector2.up), 0, Look.Normal);
@@ -423,9 +451,12 @@ internal static class StudioPanel
     Btn(decalSize, "-5°", () => Studio.Decals.Act(i => Studio.Decals.Turn(i, -Studio.Decals.TurnStep)), 40, Look.Normal);
     Btn(decalSize, "+5°", () => Studio.Decals.Act(i => Studio.Decals.Turn(i, Studio.Decals.TurnStep)), 40, Look.Normal);
     var decalShow = Row(decals, 26);
+    Btn(decalShow, "In", () => Studio.Decals.Sink(1), 0, Look.Normal);
+    Btn(decalShow, "Out", () => Studio.Decals.Sink(-1), 0, Look.Normal);
     _decalToggleLabel = Btn(decalShow, "Hide", () => Studio.Decals.Act(Studio.Decals.Toggle), 0, Look.Normal).label;
-    _decalResetLabel = Btn(decalShow, "Reset", () => Studio.Decals.Act(Studio.Decals.Reset), 0, Look.Normal).label;
-    _decalMoveLabel = Btn(decalShow, "Move to click", () => Studio.DecalPlace.Arm("move"), 0, Look.Normal).label;
+    var decalWhere = Row(decals, 26);
+    _decalResetLabel = Btn(decalWhere, "Reset", () => Studio.Decals.Act(Studio.Decals.Reset), 0, Look.Normal).label;
+    _decalMoveLabel = Btn(decalWhere, "Move to click", () => Studio.DecalPlace.Arm("move"), 0, Look.Normal).label;
     _decalHint = Label(decals, "", 12, Muted);
     _decalHint.enableWordWrapping = true;
     Height(_decalHint.gameObject, 58);
@@ -446,6 +477,126 @@ internal static class StudioPanel
     Height(_status.gameObject, 34);
     _root.SetActive(false);
     Plugin.Logger.LogInfo("Studio panel built");
+  }
+
+  /// <summary>The symbol grid's cells: the army's own first, then every symbol the army can pick; the picked decal's
+  /// symbol shows gold.</summary>
+  static void FillGrid()
+  {
+    var list = Studio.Decals.Symbols();
+    if (list.Count > 0 && _gridFor != list)
+    {
+      for (var i = _symbolGrid!.childCount - 1; i >= 0; i--)
+      {
+        Object.Destroy(_symbolGrid.GetChild(i).gameObject);
+      }
+      SymbolCells.Clear();
+      _gridFor = list;
+      SymbolCell(-1, null, "Army's own");
+      for (var i = 0; i < list.Count; i++)
+      {
+        SymbolCell(i, Studio.Decals.ThumbFor(list[i]), Studio.Decals.SymbolLabel(i));
+      }
+    }
+    var current = Studio.Decals.PickedSymbol();
+    foreach (var (symbol, back) in SymbolCells)
+    {
+      back.color = symbol == current ? new Color(0.62f, 0.5f, 0.22f, 1f) : SymbolBack;
+    }
+  }
+
+  static void SymbolCell(int symbol, Sprite? sprite, string name)
+  {
+    var r = Node("Symbol", _symbolGrid!);
+    var back = Add<Image>(r.gameObject);
+    back.color = SymbolBack;
+    Frame(r.gameObject, LineColor);
+    var b = Add<Button>(r.gameObject);
+    b.targetGraphic = back;
+    b.onClick.AddListener((UnityEngine.Events.UnityAction)(() =>
+    {
+      Studio.Decals.SetSymbol(Studio.Decals.Picked, symbol);
+      Say(Studio.Decals.Blocked is { Length: > 0 } why ? why : "Symbol: " + name);
+    }));
+    if (sprite != null)
+    {
+      var pic = Node("Picture", r);
+      Stretch(pic, 4);
+      var img = Add<Image>(pic.gameObject);
+      img.sprite = sprite;
+      img.preserveAspect = true;
+      img.raycastTarget = false;
+    }
+    else
+    {
+      var label = Label(r, name, 9, TextColor, TextAlignmentOptions.Center);
+      label.enableWordWrapping = true;
+      label.overflowMode = TextOverflowModes.Truncate;
+      Stretch(label.rectTransform, 2);
+    }
+    SymbolCells.Add((symbol, back));
+  }
+
+  // A mid grey behind the symbols, as the Painter's own decal grid has, so dark and light symbols both show.
+  static readonly Color SymbolBack = new(0.36f, 0.36f, 0.37f, 1f);
+
+  static (Vector2 At, float Radius)? _mark;
+
+  /// <summary>Every frame: a gold ring over the picked decal while the Decals section is open (the model is re-read every
+  /// third frame).</summary>
+  internal static void Mark()
+  {
+    if (_ring == null || _ring.WasCollected || _ringImage == null)
+    {
+      return;
+    }
+    var t = Studio.Decals.PickedPlace;
+    // While the Decals section is open, and a moment after a slot is picked in the Painter's own decal list.
+    var on = _open && _root != null && _root.activeSelf && _decalsSection != null && t != null
+      && (_decalsSection.activeInHierarchy || Time.unscaledTime - Studio.DecalStore.SlotPickedAt < 3f)
+      && Studio.Decals.Blocked == "";
+    if (!on)
+    {
+      _mark = null;
+      _ring.gameObject.SetActive(false);
+      return;
+    }
+    if (_mark == null || Time.frameCount % 3 == 0)
+    {
+      _mark = Studio.DecalPlace.Marker(t!);
+    }
+    if (_mark is not { } m)
+    {
+      _ring.gameObject.SetActive(false);
+      return;
+    }
+    var k = 1080f / Mathf.Max(1, Screen.height);
+    _ring.anchoredPosition = m.At * k;
+    var size = Mathf.Max(28f, (m.Radius * 2f + 12f) * k);
+    _ring.sizeDelta = new Vector2(size, size);
+    _ringImage.color = new Color(Gold.r, Gold.g, Gold.b, 0.7f + 0.3f * Mathf.Sin(Time.unscaledTime * 4f));
+    _ring.gameObject.SetActive(true);
+  }
+
+  /// <summary>A ring: gold in a thin dark rim, so it shows on light and dark paint.</summary>
+  static Sprite RingSprite()
+  {
+    const int n = 128;
+    var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { name = "DoW4Painter_ring", hideFlags = HideFlags.DontUnloadUnusedAsset };
+    for (var y = 0; y < n; y++)
+    {
+      for (var x = 0; x < n; x++)
+      {
+        var d = Mathf.Sqrt((x - 63.5f) * (x - 63.5f) + (y - 63.5f) * (y - 63.5f));
+        var gold = Mathf.Clamp01(2.5f - Mathf.Abs(d - 58f));
+        var rim = Mathf.Clamp01(4.5f - Mathf.Abs(d - 58f)) * 0.6f;
+        tex.SetPixel(x, y, gold > 0 ? new Color(1, 1, 1, gold) : new Color(0, 0, 0, rim));
+      }
+    }
+    tex.Apply(false, true);
+    var s = Sprite.Create(tex, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f));
+    s.hideFlags = HideFlags.DontUnloadUnusedAsset;
+    return s;
   }
 
   /// <summary>A section of the Studio: its caption folds and unfolds it (the panel outgrew the screen).</summary>
@@ -612,6 +763,12 @@ internal static class StudioPanel
     var sprite = Studio.Decals.SymbolSprite;
     _decalSymbol!.sprite = sprite;
     _decalSymbol.enabled = sprite != null;
+    var gridOpen = _symbolGrid != null && _symbolGrid.gameObject.activeSelf;
+    _symbolGridLabel!.text = gridOpen ? "Hide the symbols" : "Show all symbols";
+    if (gridOpen)
+    {
+      FillGrid();
+    }
     _decalPlaceLabel!.text = Studio.DecalPlace.Armed == "add" ? "Click the model (right-click cancels)" : "+ New decal";
     _decalHint!.text = Studio.Decals.Hint;
     _decalMoveLabel!.text = Studio.DecalPlace.Armed == "move" ? "Click the model…" : "Move to click";

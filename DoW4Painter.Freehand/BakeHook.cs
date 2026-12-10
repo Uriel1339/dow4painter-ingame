@@ -79,6 +79,16 @@ internal static class BakeHook
       {
         // Not the Painter's: a battle bake may carry the player's paint (BattlePaint).
         _battle = BattlePaint.Take(__instance);
+        if (_battle is { } b && (b.Lod != null || b.Paint != null) && LiftedOf(__instance._stack) is { } lifted)
+        {
+          lifted.Draw = cmd =>
+          {
+            if ((b.Lod != null && Overlay.Draw(cmd, b.Lod)) || (b.Paint != null && Overlay.Draw(cmd, b.Paint)))
+            {
+              BattlePaint.Drawn++;
+            }
+          };
+        }
         return;
       }
       Add(__instance, true);
@@ -94,21 +104,29 @@ internal static class BakeHook
     if (_battle is { } battle)
     {
       _battle = null;
+      var drew = LiftedOf(__instance._stack)?.Drew == true;
+      Overlay.Drawing = drew ? Overlay.Part.MaskOnly : Overlay.Part.All;
       Guarded(() =>
       {
-        if ((battle.Lod != null && Overlay.Draw(cmd, battle.Lod)) || (battle.Paint != null && Overlay.Draw(cmd, battle.Paint)))
+        if (((battle.Lod != null && Overlay.Draw(cmd, battle.Lod)) || (battle.Paint != null && Overlay.Draw(cmd, battle.Paint))) && !drew)
         {
           BattlePaint.Drawn++;
         }
       });
+      Overlay.Drawing = Overlay.Part.All;
+      Guarded(() => PutBack(__instance._stack));
       // Back in, so a later bake of this baker (the game re-bakes after unloading) finds it again.
       Guarded(() => __instance._stack?.Add(battle.Marker));
       return;
     }
     Guarded(() =>
     {
+      var drewInStack = LiftedOf(__instance._stack)?.Drew == true;
+      PutBack(__instance._stack);
       var removed = Remove(__instance._stack) > 0;
+      Overlay.Drawing = drewInStack ? Overlay.Part.MaskOnly : Overlay.Part.All;
       var drawn = _overlay != null && Overlay.Draw(cmd, _overlay.Value.Paint);
+      Overlay.Drawing = Overlay.Part.All;
       _overlay = null;
       if (removed || drawn)
       {
@@ -131,6 +149,7 @@ internal static class BakeHook
   static void BakeBefore(ArmyPainterModelBaker __instance)
   {
     BakeCalls++;
+    Guarded(() => LiftForBake(__instance));
     if (!_callbackSeen)
     {
       Guarded(() => Add(__instance, false));
@@ -141,6 +160,7 @@ internal static class BakeHook
   static void BakeBefore1(ArmyPainterModelBaker __instance)
   {
     BakeCalls++;
+    Guarded(() => LiftForBake(__instance));
     if (!_callbackSeen)
     {
       Guarded(() => Add(__instance, false));
@@ -191,7 +211,174 @@ internal static class BakeHook
     if (Show && Game.PainterOpen)
     {
       Inject(scope, stack);
+      if (_overlay is { } o && LiftedOf(stack) is { } lifted)
+      {
+        lifted.Draw = cmd => Overlay.Draw(cmd, o.Paint);
+      }
     }
+  }
+
+  // --- Decals over the paint ---
+
+  /// <summary>A layer at the stack's end that draws the paint instead of itself (LayerRender), so the decals moved behind
+  /// it land on the paint (Andreas, Dec 10: "in IRL painting the decal would come on top after you are done with all
+  /// the painting"). Effects stay under the paint as before. Should the game skip it, the paint is drawn after the stack
+  /// as before (decals under it).</summary>
+  sealed class Lifted
+  {
+    public readonly List<(int Index, IModelTextureModifier<ArmyPainterModelBaker> Entry)> Moved = new();
+    public ArmyPainterBrushLayer Marker = null!;
+    public Action<UnityEngine.Rendering.CommandBuffer>? Draw;
+    public bool Drew;
+  }
+
+  // Stacks with their decals moved behind a marker, by stack (a bake's RenderCallback may come after other bakes).
+  static readonly Dictionary<IntPtr, Lifted> LiftedStacks = new();
+  internal static int DecalsMoved, DrawnInStack, LayerRenders, InCallback;
+  internal static string LastStack = "";
+
+  /// <summary>The marker's colour 0: brush layers are structs, so Render sees a copy of the marker, not the marker (Dec 10:
+  /// matched by pointer, the twin drew as a second base coat over the effects).</summary>
+  static readonly Color Tag = new(0.0123f, 0.0456f, 0.0789f, 0.0004f);
+
+  static Lifted? LiftedOf(Il2CppSystem.Collections.Generic.List<IModelTextureModifier<ArmyPainterModelBaker>>? stack) =>
+    stack != null && LiftedStacks.TryGetValue(stack.Pointer, out var l) ? l : null;
+
+  static bool IsDecal(IModelTextureModifier<ArmyPainterModelBaker> e) =>
+    Il2CppInterop.Runtime.IL2CPP.il2cpp_object_get_class(e.Pointer) == Il2CppInterop.Runtime.Il2CppClassPointerStore<ArmyPainterBrushDecal>.NativeClassPtr;
+
+  /// <summary>Bake prefix: a bake that will carry paint (the Painter's with paint for its model, a battle bake with the
+  /// paint's marker) gets its decals moved behind the marker. The bake prepares what it draws before RenderCallback
+  /// (Dec 10: a marker added in RenderCallback was never drawn).</summary>
+  static void LiftForBake(ArmyPainterModelBaker baker)
+  {
+    var stack = baker._stack;
+    if (stack == null)
+    {
+      return;
+    }
+    PutBack(stack);
+    if (!Plugin.Cfg.DecalsOnTop.Value)
+    {
+      return;
+    }
+    if (Game.PainterBaker(baker) is { } scope)
+    {
+      var mp = TestPaint ?? Store.Get(Game.SchemeId, scope.AssetGUID ?? "", false);
+      if (!Show || !Game.PainterOpen || Route != "overlay" || mp == null || mp.Empty)
+      {
+        return;
+      }
+    }
+    else
+    {
+      var marked = false;
+      for (var i = 0; i < stack.Count && !marked; i++)
+      {
+        marked = BattlePaint.IsMarker(stack[i], out _);
+      }
+      if (!marked || !Plugin.Cfg.BattlePaint.Value)
+      {
+        return;
+      }
+    }
+    Lift(stack);
+  }
+
+  static void Lift(Il2CppSystem.Collections.Generic.List<IModelTextureModifier<ArmyPainterModelBaker>> stack)
+  {
+    var lifted = new Lifted();
+    for (var i = 0; i < stack.Count; i++)
+    {
+      if (stack[i] != null && IsDecal(stack[i]))
+      {
+        lifted.Moved.Add((i, stack[i]));
+      }
+    }
+    if (lifted.Moved.Count == 0)
+    {
+      return;
+    }
+    // A twin of the stack's first base layer (a layer made from scratch is skipped): every field the bake reads is set;
+    // LayerRender draws the paint instead of it.
+    ArmyPainterBrushLayer? template = null;
+    for (var i = 0; i < stack.Count && template == null; i++)
+    {
+      var l = stack[i]?.TryCast<ArmyPainterBrushLayer>();
+      if (l?._regions is { Count: > 0 })
+      {
+        template = l;
+      }
+    }
+    if (template == null)
+    {
+      return;
+    }
+    lifted.Marker = Copy(template);
+    lifted.Marker.color0 = Tag;
+    for (var k = lifted.Moved.Count - 1; k >= 0; k--)
+    {
+      stack.RemoveAt(lifted.Moved[k].Index);
+    }
+    stack.Add(new IModelTextureModifier<ArmyPainterModelBaker>(lifted.Marker.Pointer));
+    foreach (var (_, e) in lifted.Moved)
+    {
+      stack.Add(e);
+    }
+    LiftedStacks[stack.Pointer] = lifted;
+    DecalsMoved += lifted.Moved.Count;
+    var kinds = new List<string>();
+    for (var i = 0; i < stack.Count; i++)
+    {
+      var e = stack[i];
+      kinds.Add(e == null ? "null" : e.Pointer == lifted.Marker.Pointer ? "MARKER" : IsDecal(e) ? "decal" : e.TryCast<ArmyPainterBrushLayer>() != null ? "brush" : "other");
+    }
+    LastStack = string.Join(" ", kinds);
+  }
+
+  /// <summary>The stack as it was: the marker out, the decals back where they were.</summary>
+  static void PutBack(Il2CppSystem.Collections.Generic.List<IModelTextureModifier<ArmyPainterModelBaker>>? stack)
+  {
+    if (stack == null || !LiftedStacks.Remove(stack.Pointer, out var lifted))
+    {
+      return;
+    }
+    var ours = new HashSet<IntPtr>(lifted.Moved.Select(m => m.Entry.Pointer)) { lifted.Marker.Pointer };
+    for (var i = stack.Count - 1; i >= 0; i--)
+    {
+      if (stack[i] != null && ours.Contains(stack[i].Pointer))
+      {
+        stack.RemoveAt(i);
+      }
+    }
+    foreach (var (index, e) in lifted.Moved)
+    {
+      stack.Insert(Math.Min(index, stack.Count), e);
+    }
+  }
+
+  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterBrushLayer), nameof(ArmyPainterBrushLayer.Render))]
+  static bool LayerRender(ArmyPainterBrushLayer __instance, UnityEngine.Rendering.CommandBuffer cmd, ArmyPainterModelBaker context)
+  {
+    LayerRenders++;
+    if (LiftedStacks.Count == 0 || __instance.color0 != Tag)
+    {
+      return true;
+    }
+    InCallback++;
+    if (LiftedOf(context?._stack) is { Draw: { } draw } lifted)
+    {
+      Overlay.Drawing = Overlay.Part.ColourInStack;
+      Guarded(() =>
+      {
+        draw(cmd);
+        lifted.Drew = true;
+        DrawnInStack++;
+      });
+      Overlay.Drawing = Overlay.Part.All;
+    }
+    // The marker itself never draws.
+    return false;
   }
 
   static int Remove(Il2CppSystem.Collections.Generic.List<IModelTextureModifier<ArmyPainterModelBaker>>? stack)
