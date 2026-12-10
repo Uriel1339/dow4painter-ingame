@@ -459,7 +459,7 @@ internal sealed class LodPaint
         tex.LoadRawTextureData((IntPtr)o, buf.Length);
         tex.Apply(false, true);
         Keep.Asset(tex);
-        lp.Layers.Add(new Overlay.Coat(tex, new Color(l.R / 255f, l.G / 255f, l.B / 255f, 1f), l.Metal, l.Kind));
+        lp.Layers.Add(new Overlay.Coat(tex, new Color(l.R / 255f, l.G / 255f, l.B / 255f, 1f), l.Metal, l.Kind, l.OnDecal));
       }
     }
     return lp;

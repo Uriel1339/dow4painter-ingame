@@ -4,7 +4,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>DoW4Painter.Updater</AssemblyName>
-    <Version>0.7.2</Version>
+    <Version>0.8.0</Version>
     <Product>DoW4 Painter Updater</Product>
     <Company>dow4painter.com</Company>
     <RootNamespace>DoW4Painter.Updater</RootNamespace>

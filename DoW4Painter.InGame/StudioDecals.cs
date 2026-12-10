@@ -40,8 +40,8 @@ internal static partial class Studio
 
     /// <summary>The section's two lines of help, or why it can't be used.</summary>
     internal static string Hint => AddBlocked is { Length: > 0 } why ? why
-      : "Pick a decal with < > or in the Painter's decal slots (a gold ring marks it). Shift: bigger steps. "
-        + "In/Out if it looks cut off. Your decals' colours: Army-wide decals tab. Save the scheme to keep changes.";
+      : "Pick a decal with < > or in the Painter's decal slots (a gold ring marks it). Drag the ring over the model to move it, "
+        + "the wheel on it resizes (Ring: off hides it). Shift: bigger steps. In/Out if it looks cut off. Save the scheme to keep changes.";
 
     // The game's symbols the scheme's army can pick (icons and images), for Symbol.
     static List<ArmyPainterPickableDecalDefinition>? _symbols;
@@ -240,6 +240,115 @@ internal static partial class Studio
     }
 
     internal const string SymbolPrefix = "DoW4PSym_";
+
+    // Undo for decal changes (Andreas, Dec 10): the unit's decal places as they were before each change, with the
+    // decals' own types. A step belongs to one place list; another unit or scheme has its own steps.
+    sealed class Step
+    {
+      public Il2CppSystem.Collections.Generic.List<ArmyPainterSerializedDecalTarget> Targets = null!;
+      public readonly List<(ArmyPainterSerializedDecalTarget T, Vector3 P, Vector3 S, Quaternion R, float BendX, float BendY, string Style, string Stencil, MaskFlag32 Body, MaskFlag32 Material, Vector2 Tiling)> Places = new();
+      public readonly List<(string Key, SerializedBaseDecalStyle Style, string Pickable)> Own = new();
+      public int Picked;
+      // An army decal type the change added to the scheme (undone on every unit).
+      public string? ArmyStyle;
+    }
+
+    static readonly List<Step> Undos = new();
+    static bool _holding;
+
+    /// <summary>The unit's decals as they are now, as an undo step (skipped inside a drag, which is one step).</summary>
+    static void Snapshot()
+    {
+      if (_holding || Current().Targets is not { } list)
+      {
+        return;
+      }
+      var step = new Step { Targets = list, Picked = Picked };
+      for (var i = 0; i < list.Count; i++)
+      {
+        var t = list[i];
+        step.Places.Add((t, t.Position, t.Scale, t.Rotation, t.BendX, t.BendY, t.DecalStyleIdentifier, t.CustomStencilPattern ?? "", t.BodyPartMask, t.MaterialTypeMask, t.Tiling));
+      }
+      if (Working?.DecalValues?._definedDecals is { } defined)
+      {
+        foreach (var kv in defined)
+        {
+          if (kv.Key.StartsWith(SymbolPrefix) && kv.Value != null)
+          {
+            step.Own.Add((kv.Key, kv.Value, kv.Value.PickableDecalId ?? ""));
+          }
+        }
+      }
+      Undos.Add(step);
+      if (Undos.Count > 60)
+      {
+        Undos.RemoveAt(0);
+      }
+    }
+
+    /// <summary>A drag: one undo step for all its moves.</summary>
+    internal static void BeginHold()
+    {
+      _holding = false;
+      Snapshot();
+      _holding = true;
+    }
+
+    internal static void EndHold() => _holding = false;
+
+    internal static int UndoCount => Current().Targets is { } list ? Undos.Count(s => s.Targets.Pointer == list.Pointer) : 0;
+
+    /// <summary>The unit's decals back to how they were before the last change.</summary>
+    internal static string Undo()
+    {
+      if (Blocked != "" && AddBlocked != "" || Current().Targets is not { } list)
+      {
+        return "Nothing to undo";
+      }
+      var at = Undos.FindLastIndex(s => s.Targets.Pointer == list.Pointer);
+      if (at < 0)
+      {
+        return "Nothing to undo";
+      }
+      var step = Undos[at];
+      Undos.RemoveAt(at);
+      if (step.ArmyStyle != null && Working is { } added)
+      {
+        DecalStore.RemoveArmyType(added, step.ArmyStyle);
+      }
+      list.Clear();
+      foreach (var p in step.Places)
+      {
+        var t = p.T;
+        t.Position = p.P;
+        t.Scale = p.S;
+        t.Rotation = p.R;
+        t.BendX = p.BendX;
+        t.BendY = p.BendY;
+        t.DecalStyleIdentifier = p.Style;
+        t.CustomStencilPattern = p.Stencil;
+        t.BodyPartMask = p.Body;
+        t.MaterialTypeMask = p.Material;
+        t.Tiling = p.Tiling;
+        list.Add(t);
+      }
+      if (Working?.DecalValues?._definedDecals is { } defined)
+      {
+        foreach (var (key, style, pickable) in step.Own)
+        {
+          style.PickableDecalId = pickable;
+          defined[key] = style;
+        }
+      }
+      Picked = Math.Clamp(step.Picked, 0, Math.Max(0, list.Count - 1));
+      if (Working is { } w && Scene?._archetype?.Identifier is { Length: > 0 } archetype)
+      {
+        DecalStore.Touch(w, archetype);
+      }
+      Rebake();
+      DecalStore.RefreshSlots();
+      return $"Undone ({UndoCount} more)";
+    }
 
     /// <summary>The pickable decal id of a decal's own symbol, null when it shows its type's (army-wide) symbol.</summary>
     static string? OwnSymbol(ArmyPainterSerializedDecalTarget t)
@@ -690,6 +799,7 @@ internal static partial class Studio
       {
         return null;
       }
+      Snapshot();
       if (!Before.ContainsKey(t.Pointer))
       {
         Before[t.Pointer] = (t.Position, t.Scale, t.Rotation, t.BendX, t.BendY, OriginalStencilUnsaved(t));
@@ -723,6 +833,46 @@ internal static partial class Studio
     }
 
     /// <summary>In and Out: the decal moves along its own facing, into or off the surface (Shift: bigger steps).</summary>
+    /// <summary>One more or one fewer copy of the symbol across (x) or down (y) the picked decal (Andreas, Dec 10: "a
+    /// shoulder pauldron fill by making it small and then either only tile on x axis, y axis or x+y axis"). The game's
+    /// Tiling repeats the symbol that many times inside the place; 0 is a single copy, so the steps go 0, 2, 3 ... 12.</summary>
+    internal static string TileBy(int dx, int dy)
+    {
+      if (Blocked != "" || Changing(Picked) is not { } t)
+      {
+        return Blocked != "" ? Blocked : "Pick a decal first";
+      }
+      static float Step(float now, int by)
+      {
+        if (by == 0)
+        {
+          return now;
+        }
+        var n = Mathf.RoundToInt(now);
+        n = n <= 1 ? (by > 0 ? 2 : 0) : n + by;
+        return n < 2 ? 0 : Mathf.Min(n, 12);
+      }
+      t.Tiling = new Vector2(Step(t.Tiling.x, dx), Step(t.Tiling.y, dy));
+      Rebake();
+      return TilingText;
+    }
+
+    internal static string TilingText => PickedPlace is { } p
+      ? $"{(p.Tiling.x > 0 ? Mathf.RoundToInt(p.Tiling.x) : 1)} across, {(p.Tiling.y > 0 ? Mathf.RoundToInt(p.Tiling.y) : 1)} down"
+      : "Tiles";
+
+    /// <summary>The picked decal's tiling (the game's Tiling: 0 = once along that axis).</summary>
+    internal static string SetTiling(Vector2 tiling)
+    {
+      if (Blocked != "" || Changing(Picked) is not { } t)
+      {
+        return "no decal picked";
+      }
+      t.Tiling = tiling;
+      Rebake();
+      return $"tiling {t.Tiling}";
+    }
+
     internal static void Sink(int direction)
     {
       if (Blocked == "" && Changing(Picked) is { } t)
@@ -772,6 +922,7 @@ internal static partial class Studio
       {
         return;
       }
+      Snapshot();
       if (t.TargetIdentifier.StartsWith(DecalPlace.FreePrefix) && Current().Targets is { } list && Working is { } w)
       {
         list.RemoveAt(index);
@@ -963,6 +1114,7 @@ internal static partial class Studio
       {
         return "This unit has no decal to copy";
       }
+      Snapshot();
       made.Position = position;
       made.Rotation = rotation;
       list.Add(made);
@@ -1016,8 +1168,15 @@ internal static partial class Studio
         }
         id = taken ? null : candidate;
       }
-      var size = template.Scale.x > 0.01f ? template.Scale : new Vector3(0.4f, 0.4f, 0.6f);
       var same = template.DecalStyleIdentifier == style;
+      var size = template.Scale.x > 0.01f ? template.Scale : new Vector3(0.4f, 0.4f, 0.6f);
+      if (!same)
+      {
+        // Another type's place gives the size only, square: a stripe (Knight Castellan: 10.4 x 1.5, tiled twice) made
+        // every new symbol stretched and repeated (Andreas, Dec 10: "triples it and stretches it").
+        var side = Mathf.Min(Mathf.Abs(size.x), Mathf.Abs(size.y));
+        size = new Vector3(side, side, side);
+      }
       return new ArmyPainterSerializedDecalTarget
       {
         TargetIdentifier = id,
@@ -1027,7 +1186,7 @@ internal static partial class Studio
         Scale = new Vector3(size.x, size.y, Depth(size)),
         BendX = 0,
         BendY = 0,
-        Tiling = template.Tiling,
+        Tiling = same ? template.Tiling : Vector2.zero,
         ColorR = template.ColorR,
         ColorG = template.ColorG,
         ColorB = template.ColorB,
@@ -1045,6 +1204,160 @@ internal static partial class Studio
     /// <summary>How deep a place projects: as deep as the game's own (1.5 times their width, centred on the surface; 0.7.1
     /// made new places 0.1 to 0.3 deep and symbols faded or vanished on curved plates, Dec 10).</summary>
     internal static float Depth(Vector3 size) => Mathf.Max(size.z, 1.5f * Mathf.Max(Mathf.Abs(size.x), Mathf.Abs(size.y)), 0.3f);
+
+    // Another army's decal type on every unit (Discord, Dec 10: the Black Templars' cross on the knees of intercessors and
+    // terminators; Andreas: "use any decal of the faction for any scheme ... regardless of the base template"). Each army
+    // base brings decal types of its own with the game's places for them (Dark Angels: a knee icon, a double arrow); the
+    // type joins the scheme and its places go on every unit that has them (DecalStore lays them as each unit's decals are
+    // built). The Painter then lists it under All decal slots, where one symbol and colours serve every unit.
+    internal readonly record struct ArmyType(string Army, string Style, ArmyPainterDecalStyleDefinition Definition);
+
+    static List<ArmyType>? _armyTypes;
+    static string _armyTypesFor = "";
+    internal static int ArmyPick;
+
+    internal static List<ArmyType> ArmyTypes()
+    {
+      var w = Working;
+      var archetype = Scene?._archetype?.Identifier ?? "";
+      var faction = archetype.Contains('_') ? archetype[..(archetype.IndexOf('_') + 1)] : "";
+      var key = (w?.Identifier ?? "") + "|" + faction;
+      if (_armyTypes != null && _armyTypesFor == key)
+      {
+        return _armyTypes.Where(t => w?.DecalValues?._definedDecals?.ContainsKey(t.Style) != true).ToList();
+      }
+      var list = new List<ArmyType>();
+      var seen = new HashSet<string>();
+      foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<ArmyPainterRootSchemeData>()))
+      {
+        var root = o.Cast<ArmyPainterRootSchemeData>();
+        if (faction == "" || !root.name.StartsWith(faction))
+        {
+          continue;
+        }
+        var used = new HashSet<string>();
+        var configs = root.Configs;
+        for (var i = 0; configs != null && i < configs.Count; i++)
+        {
+          var targets = configs[i]?.BasicModeSetup?.DecalTargets;
+          for (var j = 0; targets != null && j < targets.Count; j++)
+          {
+            used.Add(targets[j]?.DecalStyle ?? "");
+          }
+        }
+        var types = root.DecalTypes;
+        for (var i = 0; types != null && i < types.Count; i++)
+        {
+          var d = types[i];
+          if (d == null || d.DecalType != ArmyPainterDecalType.StaticDecal || !used.Contains(d.Identifier) || !seen.Add(d.Identifier))
+          {
+            continue;
+          }
+          list.Add(new ArmyType(root.name, d.Identifier, d));
+        }
+      }
+      _armyTypes = list.OrderBy(t => t.Army).ThenBy(t => t.Style).ToList();
+      _armyTypesFor = key;
+      return _armyTypes.Where(t => w?.DecalValues?._definedDecals?.ContainsKey(t.Style) != true).ToList();
+    }
+
+    internal static string ArmyTypeName
+    {
+      get
+      {
+        if (AddBlocked != "")
+        {
+          return "";
+        }
+        var list = ArmyTypes();
+        if (list.Count == 0)
+        {
+          return "No other army decal types";
+        }
+        var t = list[(ArmyPick % list.Count + list.Count) % list.Count];
+        return $"{Words(t.Style)} ({ArmyName(t.Army)})";
+      }
+    }
+
+    internal static void ArmyPickBy(int by) => ArmyPick += by;
+
+    /// <summary>The Painter's names of units ("Assault Intercessor" for spm_asintercessor).</summary>
+    static string UnitNames(IEnumerable<string> archetypes)
+    {
+      var names = new Dictionary<string, string>();
+      if (Painter?._currentConfigDataDictionary is { } configs)
+      {
+        foreach (var kv in configs)
+        {
+          if (kv.Value?.Identifier is { } id)
+          {
+            names.TryAdd(id, kv.Key);
+          }
+        }
+      }
+      return string.Join(", ", archetypes.Select(a => names.TryGetValue(a, out var n) ? n : a));
+    }
+
+    /// <summary>The units (archetypes) the army base gives a place of the type.</summary>
+    internal static List<string> ArmyTypeUnits(ArmyType t)
+    {
+      var units = new List<string>();
+      foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<ArmyPainterRootSchemeData>()))
+      {
+        var root = o.Cast<ArmyPainterRootSchemeData>();
+        var configs = root.name == t.Army ? root.Configs : null;
+        for (var i = 0; configs != null && i < configs.Count; i++)
+        {
+          var targets = configs[i]?.BasicModeSetup?.DecalTargets;
+          for (var j = 0; targets != null && j < targets.Count; j++)
+          {
+            if (targets[j]?.DecalStyle == t.Style && configs[i].Archetype?.Identifier is { } a && !units.Contains(a))
+            {
+              units.Add(a);
+            }
+          }
+        }
+      }
+      return units;
+    }
+
+    /// <summary>The picked army decal type joins the scheme, its places go on the unit on show now and on every other
+    /// unit as its decals are built.</summary>
+    internal static string AddArmyType()
+    {
+      if (AddBlocked is { Length: > 0 } why)
+      {
+        return why;
+      }
+      var list = ArmyTypes();
+      if (list.Count == 0 || Working is not { } w || w.DecalValues is not { } values)
+      {
+        return "No other army decal types";
+      }
+      var t = list[(ArmyPick % list.Count + list.Count) % list.Count];
+      Snapshot();
+      if (Undos.Count > 0)
+      {
+        Undos[^1].ArmyStyle = t.Style;
+      }
+      var style = values.GetOrCreateDecalDefinition(t.Definition);
+      if (style != null)
+      {
+        // Editable in the Painter's own slot (symbol and colours for every unit at once).
+        style.AllowEdit = true;
+      }
+      DecalStore.AddArmyType(w, t.Army, t.Style);
+      var archetype = Scene?._archetype?.Identifier ?? "";
+      var added = Current().Targets is { } places ? DecalStore.LayArmyType(values, archetype, t.Army, t.Style, places) : 0;
+      // Marks the edit, so saving the scheme puts the type on record (Dec 10: a save with only a type added kept nothing).
+      if (archetype != "")
+      {
+        DecalStore.Touch(w, archetype);
+      }
+      Rebake();
+      DecalStore.RefreshSlots();
+      return $"{Words(t.Style)} of {ArmyName(t.Army)} added on {UnitNames(ArmyTypeUnits(t))} ({added} here); set its symbol and colours in the Army-wide decals tab";
+    }
 
     internal static string AddName => AddBlocked != "" ? "" : Adding() is { } a ? $"Add: {Words(a.Target.DecalStyle)} ({ArmyName(a.Army)})" : "No other decals for this unit";
 

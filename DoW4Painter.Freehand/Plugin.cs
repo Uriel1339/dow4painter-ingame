@@ -18,7 +18,7 @@ namespace DoW4Painter.Freehand;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.uriel1339.dow4painter.freehand";
-  public const string Version = "0.4.2";
+  public const string Version = "0.4.3";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -72,6 +72,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<string> Channel;
   internal readonly ConfigEntry<bool> AutoSave;
   internal readonly ConfigEntry<float> RebakesPerSecond;
+  internal readonly ConfigEntry<bool> PartBakes;
   internal readonly ConfigEntry<string> Rebake;
   internal readonly ConfigEntry<bool> Hud;
   internal readonly ConfigEntry<bool> Folded;
@@ -95,6 +96,7 @@ internal sealed class Settings
     MaskSize = c.Bind("Paint", "MaskSize", 2048, "Paint resolution per model (texels per side, 256 to 4096). Saved paint keeps the size it was made at.");
     AutoSave = c.Bind("Paint", "AutoSave", true, "Save the paint to disk after every stroke.");
     RebakesPerSecond = c.Bind("Paint", "RebakesPerSecond", 10f, "Most re-bakes per second while a stroke is painted (one more when it ends).");
+    PartBakes = c.Bind("Paint", "PartBakes", true, "On units of 4 or more parts (big vehicles, God Machines' Warlord Titan), only the parts under the brush bake again while a stroke is painted; the whole unit when it ends.");
     BattlePaint = c.Bind("Battle", "Paint", true, "Show your paint on your units in single-player skirmish battles (never in multiplayer). Battles use each unit's far-view model with its own texture layout: the paint is carried over through the surface (LodMap).");
     DecalsOnTop = c.Bind("Paint", "DecalsOnTop", true, "Decals go over your paint, as transfers go on after painting. false: the paint covers decals too, to paint over or around them by hand.");
     BattleAi = c.Bind("Battle", "AiArmies", false, "Also on AI armies that use one of your painted schemes.");

@@ -45,6 +45,8 @@ internal static partial class Studio
       public int? ColorMask { get; set; }
       public string? Colors { get; set; }
       public bool? Override { get; set; }
+      // How often the symbol repeats across and down the place (the game's Tiling; 0 = once; absent before 0.8.0).
+      public float[]? Tiling { get; set; }
     }
 
     static readonly string FilePath = Path.Combine(BepInEx.Paths.ConfigPath, "DoW4Painter", "decals.json");
@@ -170,7 +172,12 @@ internal static partial class Studio
       _saving = false;
       if (_editing != IntPtr.Zero)
       {
-        // Saved or discarded: the next edit starts afresh.
+        // Saved or discarded: the next edit starts afresh, without the types added to a discarded copy.
+        foreach (var k in PendingKeys(_editing))
+        {
+          Pending.Remove(k);
+          PendingOwner.Remove(k);
+        }
         _editing = IntPtr.Zero;
         _editingScheme = null;
         Touched.Clear();
@@ -250,6 +257,7 @@ internal static partial class Studio
             Body = (int)t.BodyPartMask,
             Material = (int)t.MaterialTypeMask,
             Stencil = t.CustomStencilPattern ?? "",
+            Tiling = new[] { t.Tiling.x, t.Tiling.y },
           });
           if (t.DecalStyleIdentifier.StartsWith(Decals.SymbolPrefix) && source._definedDecals is { } defined
             && defined.TryGetValue(t.DecalStyleIdentifier, out var own) && own != null)
@@ -262,6 +270,29 @@ internal static partial class Studio
           }
         }
         found[archetype] = places;
+      }
+      var editingId = _editingScheme is { WasCollected: false } ed ? ed.Identifier ?? "" : "";
+      var pendingKeys = PendingKeys(_editingScheme is { WasCollected: false } ep ? ep.Pointer : _editing, editingId, id);
+      if (pendingKeys.Count > 0)
+      {
+        var kept = new List<Place>();
+        if (scheme != null && scheme.TryGetValue(ArmyTypesKey, out var before2))
+        {
+          kept.AddRange(before2);
+        }
+        foreach (var (army, style) in pendingKeys.SelectMany(k => Pending[k]))
+        {
+          if (!kept.Any(k => k.Army == army && k.Style == style))
+          {
+            kept.Add(new Place { Target = style, Style = style, Army = army, Pos = new float[3], Scale = new float[3], Rot = new float[] { 0, 0, 0, 1 } });
+          }
+        }
+        found[ArmyTypesKey] = kept;
+        foreach (var k in pendingKeys)
+        {
+          Pending.Remove(k);
+          PendingOwner.Remove(k);
+        }
       }
       if (found.Count == 0)
       {
@@ -285,6 +316,153 @@ internal static partial class Studio
 
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeData), nameof(ArmyPainterSchemeData.Deserialize))]
     static void Read(ArmyPainterSchemeData __instance) => Lay(__instance);
+
+    // Army decal types added to a scheme (Decals.AddArmyType): kept in the record as the pseudo unit "_armytypes" (one place
+    // per type: Target and Style the type, Army its army base), laid on every unit as its decals are built.
+    internal const string ArmyTypesKey = "_armytypes";
+    // Types added while editing, for units shown before the save.
+    static readonly Dictionary<string, List<(string Army, string Style)>> Pending = new();
+    // The edited copy each pending list belongs to: a new scheme keeps its base's id until it's saved (Dec 10).
+    static readonly Dictionary<string, IntPtr> PendingOwner = new();
+
+    /// <summary>The pending lists of an edited copy, whatever id it had when the types were added.</summary>
+    static List<string> PendingKeys(IntPtr owner, params string[] ids) =>
+      Pending.Keys.Where(k => ids.Contains(k) || (owner != IntPtr.Zero && PendingOwner.TryGetValue(k, out var o) && o == owner)).ToList();
+
+    internal static void AddArmyType(ArmyPainterSchemeData working, string army, string style)
+    {
+      var id = working.Identifier ?? "";
+      if (!Pending.TryGetValue(id, out var list))
+      {
+        Pending[id] = list = new();
+      }
+      if (!list.Contains((army, style)))
+      {
+        list.Add((army, style));
+      }
+      PendingOwner[id] = working.Pointer;
+      _editingScheme = working;
+    }
+
+    /// <summary>An added army decal type out of the scheme again (undo): its places off every unit, its type undefined.</summary>
+    internal static void RemoveArmyType(ArmyPainterSchemeData working, string style)
+    {
+      if (Pending.TryGetValue(working.Identifier ?? "", out var list))
+      {
+        list.RemoveAll(p => p.Style == style);
+      }
+      if (working.DecalValues is not { } values)
+      {
+        return;
+      }
+      if (values._archetypeDecalTargets is { } units)
+      {
+        foreach (var kv in units)
+        {
+          if (kv.Value?._decalTargets?.Writable is not { } places)
+          {
+            continue;
+          }
+          for (var i = places.Count - 1; i >= 0; i--)
+          {
+            if (places[i]?.DecalStyleIdentifier == style)
+            {
+              places.RemoveAt(i);
+            }
+          }
+        }
+      }
+      values._definedDecals?.Remove(style);
+    }
+
+    /// <summary>The army type's places for one unit (the game's own setup of the army base's places), the missing ones
+    /// added. Returns how many were added.</summary>
+    internal static int LayArmyType(ArmyPainterSchemeDecalValues values, string archetype, string army, string style, Il2CppSystem.Collections.Generic.List<ArmyPainterSerializedDecalTarget> list)
+    {
+      var added = 0;
+      foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppInterop.Runtime.Il2CppType.Of<ArmyPainterRootSchemeData>()))
+      {
+        var root = o.Cast<ArmyPainterRootSchemeData>();
+        if (root.name != army)
+        {
+          continue;
+        }
+        var configs = root.Configs;
+        for (var i = 0; configs != null && i < configs.Count; i++)
+        {
+          if (configs[i]?.Archetype?.Identifier != archetype)
+          {
+            continue;
+          }
+          var targets = configs[i].BasicModeSetup?.DecalTargets;
+          for (var j = 0; targets != null && j < targets.Count; j++)
+          {
+            var t = targets[j];
+            if (t == null || t.DecalStyle != style)
+            {
+              continue;
+            }
+            var present = false;
+            for (var k = 0; k < list.Count && !present; k++)
+            {
+              present = list[k].TargetIdentifier == t.TargetIdentifier && list[k].DecalStyleIdentifier == style;
+            }
+            if (!present && Decals.MakePlace(values, army, archetype, t.TargetIdentifier, style) is { } made)
+            {
+              list.Add(made);
+              added++;
+            }
+          }
+        }
+      }
+      return added;
+    }
+
+    static IEnumerable<(string Army, string Style)> ArmyTypesOf(string schemeId)
+    {
+      if (All.TryGetValue(schemeId, out var units) && units.TryGetValue(ArmyTypesKey, out var places))
+      {
+        foreach (var p in places)
+        {
+          yield return (p.Army, p.Style);
+        }
+      }
+      if (Pending.TryGetValue(schemeId, out var pending))
+      {
+        foreach (var p in pending)
+        {
+          yield return p;
+        }
+      }
+    }
+
+    static void LayArmyTypes(ArmyPainterSchemeDecalValues values, string schemeId, string archetype)
+    {
+      var types = ArmyTypesOf(schemeId).Distinct().ToList();
+      if (types.Count == 0 || !values.TryGetArchetypeDecalData(archetype, out var data) || data?._decalTargets?.Writable is not { } list)
+      {
+        return;
+      }
+      foreach (var (army, style) in types)
+      {
+        if (values._definedDecals?.ContainsKey(style) != true)
+        {
+          // The scheme loaded without the type: defined again from the army base.
+          foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppInterop.Runtime.Il2CppType.Of<ArmyPainterRootSchemeData>()))
+          {
+            var root = o.Cast<ArmyPainterRootSchemeData>();
+            for (var i = 0; root.name == army && root.DecalTypes != null && i < root.DecalTypes.Count; i++)
+            {
+              if (root.DecalTypes[i]?.Identifier == style && values.GetOrCreateDecalDefinition(root.DecalTypes[i]) is { } s)
+              {
+                s.AllowEdit = true;
+              }
+            }
+          }
+        }
+        LayArmyType(values, archetype, army, style, list);
+      }
+    }
 
     // The Painter's decal slots (Army-wide decals tab: Current model decal slots). A decal with its own symbol has its own
     // type, so the Painter lists it there with its symbol grid and colours (Dec 10).
@@ -344,6 +522,72 @@ internal static partial class Studio
       catch (Exception e)
       {
         Plugin.Logger.LogInfo("Decals: slot: " + e.Message);
+      }
+    }
+
+    // Every decal of the army in the Painter's own grid (Discord, Dec 10: the Black Templars' cross on a knee of any
+    // scheme; Andreas: "use any decal of the faction for any scheme ... regardless of the base template"). The grid of a
+    // decal slot lists only what the scheme's base allows; the missing ones of the faction (the icons or images the slot
+    // takes) are added as tiles like the game's own, with the same click action and material.
+    internal static int AddedTiles;
+
+    [HarmonyPostfix, HarmonyPatch(typeof(AdvancedDecalModule), nameof(AdvancedDecalModule.PopulatePickableDecals))]
+    static void PickablesPopulated(AdvancedDecalModule __instance, AdvancedDecalSlot __0)
+    {
+      try
+      {
+        var slots = __instance.PickableDecals?.Slots;
+        var w = __instance._workingScheme;
+        var svc = Painter?.ArmyPainterSchemeService;
+        if (slots == null || w == null || svc == null)
+        {
+          return;
+        }
+        DecalTextureInteractable? template = null;
+        var have = new HashSet<string>();
+        for (var i = 0; i < slots.Count; i++)
+        {
+          var tile = slots[i]?.TryCast<DecalTextureInteractable>();
+          if (tile?.DecalDefinition is { } d)
+          {
+            template ??= tile;
+            have.Add(d.Identifier ?? "");
+          }
+        }
+        if (template == null)
+        {
+          return;
+        }
+        var allowed = __0?.DecalStyle?.AllowedIconType;
+        var added = 0;
+        foreach (var type in new[] { DecalIconType.Icons, DecalIconType.Images })
+        {
+          if (allowed is { } a && a != type && a != (DecalIconType.Icons | DecalIconType.Images))
+          {
+            continue;
+          }
+          var list = new Il2CppSystem.Collections.Generic.List<ArmyPainterPickableDecalDefinition>();
+          svc.GetPreDefinedDecals(w.Faction, type, list);
+          for (var i = 0; i < list.Count; i++)
+          {
+            var d = list[i];
+            if (d == null || string.IsNullOrEmpty(d.Identifier) || !have.Add(d.Identifier))
+            {
+              continue;
+            }
+            slots.Add(new DecalTextureInteractable(template._onClickAction, d, template._originalMaterial, __instance._rootSchemeData?.RootSchemeIdentifier ?? ""));
+            added++;
+          }
+        }
+        AddedTiles = added;
+        if (added > 0 && Logged.Add("tiles " + w.Faction + allowed))
+        {
+          Plugin.Logger.LogInfo($"Decals: {added} more of the army's decals in the Painter's grid (it had {have.Count - added})");
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Decals: grid: " + e.Message);
       }
     }
 
@@ -428,7 +672,15 @@ internal static partial class Studio
     {
       try
       {
-        if (All.Count == 0 || Editing(__instance))
+        if (Editing(__instance))
+        {
+          if (Painter?._workingScheme?.Identifier is { } editing && Pending.ContainsKey(editing))
+          {
+            LayArmyTypes(__instance, editing, archetype);
+          }
+          return;
+        }
+        if (All.Count == 0)
         {
           return;
         }
@@ -437,11 +689,17 @@ internal static partial class Studio
         {
           id = w.Identifier;
         }
-        if (id == null || !All.TryGetValue(id, out var units) || !units.TryGetValue(archetype, out var places))
+        if (id == null || !All.TryGetValue(id, out var units))
         {
           return;
         }
+        if (!units.TryGetValue(archetype, out var places))
+        {
+          LayArmyTypes(__instance, id, archetype);
+          return;
+        }
         Lay(__instance, archetype, places);
+        LayArmyTypes(__instance, id, archetype);
         if (Logged.Add(id + "|" + archetype))
         {
           Plugin.Logger.LogInfo($"Decals: {places.Count} places of {archetype} in {id} laid (building its decals)");
@@ -527,6 +785,10 @@ internal static partial class Studio
         t.Rotation = new Quaternion(p.Rot[0], p.Rot[1], p.Rot[2], p.Rot[3]);
         t.BendX = p.BendX;
         t.BendY = p.BendY;
+        if (p.Tiling is { Length: 2 } tiling)
+        {
+          t.Tiling = new Vector2(tiling[0], tiling[1]);
+        }
         if (p.Stencil != null)
         {
           t.CustomStencilPattern = p.Stencil;

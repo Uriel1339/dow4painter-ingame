@@ -19,6 +19,87 @@ internal static partial class Studio
   [HarmonyPatch]
   internal static class DecalShare
   {
+    /// <summary>The Freehand DLL's paint packs (DoW4Painter.Freehand.Share), reached through reflection: the two DLLs
+    /// ship together but don't reference each other.</summary>
+    internal static class Freehand
+    {
+      static System.Reflection.MethodInfo? _export, _import;
+      static bool _looked;
+
+      static void Look()
+      {
+        if (_looked)
+        {
+          return;
+        }
+        _looked = true;
+        var type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("DoW4Painter.Freehand.Share")).FirstOrDefault(t => t != null);
+        const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+        _export = type?.GetMethod("Export", any);
+        _import = type?.GetMethod("Import", any);
+        Plugin.Logger.LogInfo($"Freehand paint sharing {(_export != null && _import != null ? "on" : "unavailable (Freehand not loaded)")}");
+      }
+
+      static System.Reflection.PropertyInfo? _brushOn;
+      static bool _lookedBrush;
+
+      /// <summary>The freehand brush is on (DoW4Painter.Freehand.Brush.On).</summary>
+      internal static bool BrushOn
+      {
+        get
+        {
+          if (!_lookedBrush)
+          {
+            _lookedBrush = true;
+            var type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("DoW4Painter.Freehand.Brush")).FirstOrDefault(t => t != null);
+            _brushOn = type?.GetProperty("On", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+          }
+          try
+          {
+            return _brushOn?.GetValue(null) is true;
+          }
+          catch
+          {
+            return false;
+          }
+        }
+      }
+
+      internal static bool Available
+      {
+        get
+        {
+          Look();
+          return _export != null && _import != null;
+        }
+      }
+
+      internal static byte[]? Export(string scheme)
+      {
+        try
+        {
+          return Available ? _export!.Invoke(null, new object[] { scheme }) as byte[] : null;
+        }
+        catch (Exception e)
+        {
+          Plugin.Logger.LogInfo("Freehand paint: export: " + (e.InnerException ?? e).Message);
+          return null;
+        }
+      }
+
+      internal static string Import(string scheme, byte[] zip)
+      {
+        try
+        {
+          return Available ? _import!.Invoke(null, new object[] { scheme, zip }) as string ?? "" : "Freehand isn't loaded";
+        }
+        catch (Exception e)
+        {
+          return "couldn't unpack: " + (e.InnerException ?? e).Message;
+        }
+      }
+    }
+
     static readonly string KeyFile = Path.Combine(BepInEx.Paths.ConfigPath, "DoW4Painter", "owner-key.txt");
     static readonly ConcurrentQueue<Action> MainThread = new();
     static string? _key;
@@ -91,6 +172,14 @@ internal static partial class Studio
             return;
           }
           MainThread.Enqueue(() => Apply(code, id, json));
+          if (json.Contains("\"paint\"") && Freehand.Available)
+          {
+            var zip = await SiteApi.GetPaint(code).ConfigureAwait(false);
+            if (zip != null)
+            {
+              MainThread.Enqueue(() => StudioPanel.Say($"Freehand paint for {code} from dow4painter.com: {Freehand.Import(id, zip)}"));
+            }
+          }
         }
         catch (Exception e)
         {
@@ -102,7 +191,7 @@ internal static partial class Studio
     static void Apply(string code, string id, string json)
     {
       using var doc = JsonDocument.Parse(json);
-      if (!doc.RootElement.TryGetProperty("decals", out var decals) || !decals.TryGetProperty("data", out var data))
+      if (!doc.RootElement.TryGetProperty("decals", out var decals) || decals.ValueKind != JsonValueKind.Object || !decals.TryGetProperty("data", out var data))
       {
         return;
       }
@@ -116,11 +205,31 @@ internal static partial class Studio
     /// <summary>A new scheme code: the scheme's decal record goes to the site under it (nothing when there is none).</summary>
     internal static void Created(string code, string schemeId)
     {
-      if (!Enabled || string.IsNullOrEmpty(code) || DecalStore.Export(schemeId) is not { } data)
+      if (!Enabled || string.IsNullOrEmpty(code))
       {
         return;
       }
       var key = Key;
+      if (Freehand.Export(schemeId) is { } zip)
+      {
+        Task.Run(async () =>
+        {
+          try
+          {
+            var answer = await SiteApi.PutPaint(code, key, zip).ConfigureAwait(false);
+            Plugin.Logger.LogInfo($"Freehand paint: uploaded for {code} ({zip.Length / 1024} KB): {answer}");
+            MainThread.Enqueue(() => StudioPanel.Say(answer.StartsWith("200") ? $"Freehand paint saved with code {code} on dow4painter.com" : $"Freehand paint not saved with {code}: {answer}"));
+          }
+          catch (Exception e)
+          {
+            Plugin.Logger.LogInfo($"Freehand paint: upload for {code} failed: {e.Message}");
+          }
+        });
+      }
+      if (DecalStore.Export(schemeId) is not { } data)
+      {
+        return;
+      }
       Task.Run(async () =>
       {
         try

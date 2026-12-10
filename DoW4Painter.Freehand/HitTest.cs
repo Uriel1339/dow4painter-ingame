@@ -46,18 +46,65 @@ internal static class Mesh3D
   static readonly Dictionary<int, ArmyPainterModelBakerScope?> BakerOf = new();
   static int _modelId;
   internal static string LastInfo = "";
+  internal static double LastBuildMs;
+  static V3[] _pose = Array.Empty<V3>();
+
+  /// <summary>Where the model's bones are (up to 64 of each skinned mesh), to tell whether it moved since the last copy.</summary>
+  static V3[] PoseOf(Transform model)
+  {
+    var list = new List<V3>();
+    var t0 = model.position;
+    list.Add(new V3(t0.x, t0.y, t0.z));
+    foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
+    {
+      var bones = c.Cast<SkinnedMeshRenderer>().bones;
+      if (bones == null)
+      {
+        continue;
+      }
+      var step = Math.Max(1, bones.Length / 64);
+      for (var i = 0; i < bones.Length; i += step)
+      {
+        var b = bones[i];
+        if (b == null)
+        {
+          continue;
+        }
+        var p = b.position;
+        var f = b.forward;
+        list.Add(new V3(p.x, p.y, p.z));
+        list.Add(new V3(f.x, f.y, f.z));
+      }
+    }
+    return list.ToArray();
+  }
+
+  // What a mesh keeps whatever its pose (UVs and triangles), per renderer: read once, not on every stroke (God Machines'
+  // Titan, 3 million triangles: reading them again per stroke stalled the game for seconds, Dec 10).
+  static readonly Dictionary<int, (int Vertices, int Channel, V2[] Uv, V2[] Uv0, int[] Tri)> Static = new();
 
   internal static IReadOnlyList<Part> Current => Parts;
 
   /// <summary>Copies every drawn mesh of the model on show in its current pose.</summary>
   internal static int Build()
   {
-    Parts.Clear();
+    var watch = System.Diagnostics.Stopwatch.StartNew();
     var model = Game.Model;
     if (model == null)
     {
+      Parts.Clear();
       return 0;
     }
+    // The same model in the same pose (animation paused, or a still unit): the last copy still fits.
+    var pose = PoseOf(model);
+    if (Parts.Count > 0 && model.GetInstanceID() == _modelId && pose.Length > 0 && pose.Length == _pose.Length
+      && pose.Zip(_pose).All(t => V3.DistanceSquared(t.First, t.Second) < 1e-8f))
+    {
+      LastBuildMs = watch.Elapsed.TotalMilliseconds;
+      return Parts.Count;
+    }
+    _pose = pose;
+    Parts.Clear();
     if (model.GetInstanceID() != _modelId)
     {
       _modelId = model.GetInstanceID();
@@ -70,6 +117,7 @@ internal static class Mesh3D
       }
       Temp.Clear();
       BakerOf.Clear();
+      Static.Clear();
     }
     var bakers = Game.Bakers();
     var uvChannel = Plugin.Cfg.UvChannel.Value;
@@ -120,7 +168,7 @@ internal static class Mesh3D
       {
         continue;
       }
-      var part = Read(mesh, toWorld, uvChannel);
+      var part = Read(mesh, toWorld, uvChannel, r.GetInstanceID());
       if (part == null)
       {
         skipped.Add(r.name + " (no UVs)");
@@ -136,7 +184,8 @@ internal static class Mesh3D
       part.Baker = baker;
       Parts.Add(part);
     }
-    LastInfo = $"{Parts.Count} meshes, {Parts.Sum(p => p.Tri.Length / 3)} triangles; baker of each: "
+    LastBuildMs = watch.Elapsed.TotalMilliseconds;
+    LastInfo = $"{Parts.Count} meshes, {Parts.Sum(p => p.Tri.Length / 3)} triangles, copied in {LastBuildMs:0} ms; baker of each: "
       + string.Join(", ", Parts.Select(p => $"{p.Name}={p.Baker?.AssetGUID?[..Math.Min(8, p.Baker.AssetGUID.Length)] ?? "none"}"))
       + (skipped.Count > 0 ? "; skipped " + string.Join(", ", skipped) : "");
     return Parts.Count;
@@ -145,6 +194,28 @@ internal static class Mesh3D
   /// <summary>One UV channel of a mesh as .NET vectors; null when the mesh has none there.</summary>
   internal static V2[]? ReadUv(Mesh mesh, int channel, int n)
   {
+    Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<UnityEngine.Vector2>? arr = channel switch
+    {
+      0 => mesh.uv,
+      1 => mesh.uv2,
+      2 => mesh.uv3,
+      3 => mesh.uv4,
+      _ => null,
+    };
+    if (arr != null)
+    {
+      if (arr.Length != n)
+      {
+        return null;
+      }
+      var span = arr.AsSpan();
+      var fast = new V2[n];
+      for (var i = 0; i < n; i++)
+      {
+        fast[i] = new V2(span[i].x, span[i].y);
+      }
+      return fast;
+    }
     var list = new Il2CppSystem.Collections.Generic.List<UnityEngine.Vector2>();
     mesh.GetUVs(channel, list);
     if (list.Count != n)
@@ -224,7 +295,7 @@ internal static class Mesh3D
     return string.Join(Environment.NewLine, lines);
   }
 
-  static Part? Read(Mesh mesh, Func<UnityEngine.Vector3, V3> toWorld, int uvChannel)
+  static Part? Read(Mesh mesh, Func<UnityEngine.Vector3, V3> toWorld, int uvChannel, int rendererId)
   {
     var verts = mesh.vertices;
     var n = verts.Length;
@@ -245,6 +316,13 @@ internal static class Mesh3D
     }
     part.Min = min;
     part.Max = max;
+    if (Static.TryGetValue(rendererId, out var kept) && kept.Vertices == n && kept.Channel == uvChannel)
+    {
+      part.Uv = kept.Uv;
+      part.Uv0 = kept.Uv0;
+      part.Tri = kept.Tri;
+      return part;
+    }
     var uvs = ReadUv(mesh, uvChannel, n);
     if (uvs == null)
     {
@@ -275,6 +353,7 @@ internal static class Mesh3D
       }
     }
     part.Tri = tris.ToArray();
+    Static[rendererId] = (n, uvChannel, part.Uv, part.Uv0, part.Tri);
     return part;
   }
 

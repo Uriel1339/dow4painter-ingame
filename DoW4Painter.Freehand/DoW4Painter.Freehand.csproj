@@ -13,7 +13,7 @@
     <Interop>$(GameDir)\BepInEx\interop</Interop>
     <AssemblyName>DoW4Painter.Freehand</AssemblyName>
     <RootNamespace>DoW4Painter.Freehand</RootNamespace>
-    <Version>0.4.2</Version>
+    <Version>0.4.3</Version>
     <Product>DoW4 Painter Freehand</Product>
     <!-- Ships beside the painter mod (0.7.0 package): BepInEx/plugins/DoW4Painter/DoW4Painter.Freehand.dll. -->
     <PluginFolder>DoW4Painter</PluginFolder>

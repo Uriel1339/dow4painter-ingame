@@ -107,6 +107,32 @@ internal static class SiteApi
     return $"{(int)res.StatusCode} {text}";
   }
 
+  /// <summary>Uploads a scheme code's freehand paint (POST /extras/paint, the zip as the body). Returns the status code
+  /// and the site's answer.</summary>
+  internal static async Task<string> PutPaint(string code, string key, byte[] zip)
+  {
+    var url = Api("extras/paint") + "?code=" + Uri.EscapeDataString(code) + "&key=" + Uri.EscapeDataString(key);
+    using var body = new ByteArrayContent(zip);
+    body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/zip");
+    using var r = new HttpRequestMessage(HttpMethod.Post, url) { Content = body };
+    using var res = await Http.SendAsync(r).ConfigureAwait(false);
+    var text = await res.Content.ReadAsStringAsync().ConfigureAwait(false);
+    return $"{(int)res.StatusCode} {text}";
+  }
+
+  /// <summary>A scheme code's freehand paint zip (GET /extras/&lt;code&gt;/paint), or null when the site has none.</summary>
+  internal static async Task<byte[]?> GetPaint(string code)
+  {
+    using var r = new HttpRequestMessage(HttpMethod.Get, Api("extras/" + Uri.EscapeDataString(code) + "/paint"));
+    using var res = await Http.SendAsync(r).ConfigureAwait(false);
+    if (res.StatusCode == HttpStatusCode.NotFound)
+    {
+      return null;
+    }
+    res.EnsureSuccessStatusCode();
+    return await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+  }
+
   /// <summary>A scheme code's extras (GET /extras/&lt;code&gt;), or null when the site has none.</summary>
   internal static async Task<string?> GetExtras(string code)
   {

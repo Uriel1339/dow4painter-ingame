@@ -231,6 +231,24 @@ internal static class DevBridge
       case "camdist":
         Studio.Scene?.SetCameraDistanceImmediate(float.Parse(arg, System.Globalization.CultureInfo.InvariantCulture));
         return "camera " + Studio.Cam?.transform.position;
+      case "bakemats": return Bake.DescribeMaterials();
+      case "bakedump": return Bake.Dump(Dir);
+      case "bakefix":
+        // bakefix 0|1: no tile culling for larger bakes (close-up detail)
+        Bake.Fix = arg != "0";
+        return "bake fix " + Bake.Fix;
+      case "bakecull":
+        // bakecull -1|0|16..512: tile culling for larger bakes (the game's, none, or a tile size)
+        Bake.Cull = int.Parse(arg);
+        return "bake cull " + Bake.Cull;
+      case "bakeraw":
+        // bakeraw 0|1: larger bakes kept uncompressed (close-up detail)
+        Bake.Raw = arg != "0";
+        return "bake raw " + Bake.Raw;
+      case "bakeup":
+        // bakeup 0|1: the model's own maps upsampled for larger bakes (close-up detail)
+        Bake.Up = arg != "0";
+        return "bake up " + Bake.Up;
       case "bakescale":
         // bakescale <factor>: close-up detail for units loaded from now on (1-2; the config's until the game closes)
         Bake.Override = float.Parse(arg, System.Globalization.CultureInfo.InvariantCulture);
@@ -260,9 +278,59 @@ internal static class DevBridge
         Studio.TPose.Toggle();
         return "t-pose " + Studio.TPose.On;
       case "selectall": return Studio.Parts.SelectAll();
+      case "partmasks": return Studio.Parts.DescribeMasks();
+      case "maskclean": return string.Join(" | ", MaskClean.Report);
+      case "decaltileby":
+      {
+        // decaltileby dx,dy: one more or fewer tile across / down (as the panel's - + buttons)
+        var v = arg.Split(',');
+        return Studio.Decals.TileBy(int.Parse(v[0]), int.Parse(v[1]));
+      }
+      case "decaltile":
+      {
+        // decaltile x,y: the picked decal's tiling
+        var v = arg.Split(',');
+        return Studio.Decals.SetTiling(new Vector2(float.Parse(v[0], System.Globalization.CultureInfo.InvariantCulture), float.Parse(v[1], System.Globalization.CultureInfo.InvariantCulture)));
+      }
+      case "podlean":
+        Studio.Pod.Lean = float.Parse(arg, System.Globalization.CultureInfo.InvariantCulture);
+        return "lean " + Studio.Pod.Lean;
+      case "decalundo":
+        return Studio.Decals.Undo();
+      case "armytypes":
+        // armytypes [n]: the other armies' decal types this scheme can add, or add type n (as the panel's button)
+        if (arg != "")
+        {
+          Studio.Decals.ArmyPick = int.Parse(arg);
+          return Studio.Decals.AddArmyType();
+        }
+        return string.Join("; ", Studio.Decals.ArmyTypes().Select((t, i) => $"{i}: {t.Style} ({t.Army}) on {string.Join(",", Studio.Decals.ArmyTypeUnits(t))}"));
+      case "pod":
+        Studio.Pod.Toggle();
+        return Studio.Pod.Label;
       case "riders":
         Studio.Riders.Cycle();
         return Studio.Riders.Label;
+      case "ridersinfo":
+      {
+        // ridersinfo: each skinned renderer of the model on show: readable, vertices, bones, and the rider roots
+        var lines = new List<string>();
+        foreach (var c in Studio.Model!.GetComponentsInChildren(Il2CppInterop.Runtime.Il2CppType.Of<SkinnedMeshRenderer>(), true))
+        {
+          var smr = c.Cast<SkinnedMeshRenderer>();
+          var m = smr.sharedMesh;
+          lines.Add($"{smr.name}: mesh {m?.name} readable {m?.isReadable} vertices {m?.vertexCount} bones {smr.bones?.Length} root {smr.rootBone?.name} enabled {smr.enabled}");
+        }
+        foreach (var c in Studio.Model!.GetComponentsInChildren(Il2CppInterop.Runtime.Il2CppType.Of<Transform>(), true))
+        {
+          var t = c.Cast<Transform>();
+          if (t.name.EndsWith("_root_JNT"))
+          {
+            lines.Add($"rider-like {t.name} under {t.parent?.name} ({t.childCount} children)");
+          }
+        }
+        return string.Join("\n", lines);
+      }
       case "bones": return Studio.TPose.DescribeBones(arg == "" ? 6 : int.Parse(arg));
       case "decalconfig": return Studio.Decals.DescribeConfig();
       case "decalcheck": return Studio.DecalPlace.Check(Studio.Decals.Places());
@@ -284,6 +352,25 @@ internal static class DevBridge
         sharing.CodeToRedeem = arg;
         sharing.TryRedeemCode();
         return "redeeming " + arg;
+      case "paintput":
+      {
+        // paintput <code>: the shown scheme's freehand paint to the site under a code (as creating a code does)
+        var sid = Studio.Painter?.SelectedPreset?.SchemeData?.Identifier ?? "";
+        var zip = Studio.DecalShare.Freehand.Export(sid);
+        if (zip == null)
+        {
+          return "no freehand paint for " + sid;
+        }
+        var answer = SiteApi.PutPaint(arg, "dev-" + new string('x', 36), zip).GetAwaiter().GetResult();
+        return $"{zip.Length} bytes for {sid}: {answer}";
+      }
+      case "paintget":
+      {
+        // paintget <code>: the code's paint onto the shown scheme
+        var sid = Studio.Painter?.SelectedPreset?.SchemeData?.Identifier ?? "";
+        var zip = SiteApi.GetPaint(arg).GetAwaiter().GetResult();
+        return zip == null ? "none on the site" : Studio.DecalShare.Freehand.Import(sid, zip);
+      }
       case "extrasput":
       case "extrasget":
       {
@@ -375,6 +462,24 @@ internal static class DevBridge
       {
         var d = Studio.Painter?.SelectedPreset?.SchemeData;
         return $"selected '{d?.Title}' id {d?.Identifier} root {d?.IsRoot}";
+      }
+      case "schemelist":
+      {
+        // schemelist [filter]: every scheme in the Painter's list (index, title, id, custom or not)
+        var vm = Studio.Painter;
+        var all = new Il2CppSystem.Collections.Generic.List<Assets.Code.UI.com.kingart.dow.ui.ArmyPainter.ArmyPainterSchemeViewModel>();
+        vm?.SchemesManager?.GetFullList(all);
+        var lines = new List<string>();
+        for (var i = 0; i < all.Count; i++)
+        {
+          var d = all[i]?._schemeData;
+          if (d == null || (arg != "" && d.Title?.IndexOf(arg, StringComparison.OrdinalIgnoreCase) < 0))
+          {
+            continue;
+          }
+          lines.Add($"{i}: '{d.Title}' id {d.Identifier} custom {vm!.ArmyPainterSchemeService?.GetCustomScheme(d.Identifier) != null}");
+        }
+        return string.Join("\n", lines);
       }
       case "pickscheme":
       {

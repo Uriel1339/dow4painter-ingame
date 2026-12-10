@@ -157,6 +157,27 @@ internal static class Game
     return null;
   }
 
+  /// <summary>Bakes only these parts again (bakers by asset GUID), on the textures they show, with the stack the
+  /// Painter last gave them. Returns how many were baked.</summary>
+  internal static int RebakeOnly(IEnumerable<string> guids)
+  {
+    var set = new HashSet<string>(guids.Where(g => !string.IsNullOrEmpty(g)));
+    var n = 0;
+    foreach (var b in Bakers())
+    {
+      if (set.Contains(b.AssetGUID ?? "") && b.RenderTexture != null)
+      {
+        b.Bake(b.RenderTexture);
+        n++;
+      }
+    }
+    if (n > 0)
+    {
+      BakeHook.RebakeAsked("part");
+    }
+    return n;
+  }
+
   /// <summary>Asks the Painter to bake the model again (RebakeWay in the config; phase 0 test 5).</summary>
   internal static string Rebake(string? way = null)
   {

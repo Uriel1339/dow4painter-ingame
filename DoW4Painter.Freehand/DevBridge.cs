@@ -103,6 +103,17 @@ internal static class DevBridge
         return "ok";
       case "status":
         return Status();
+      case "decals":
+        // decals [u|v]: the decals recorded from the Painter's bakes (u, v: flip the box's u or v, calibration)
+        if (a.Length > 0 && a[0] == "u")
+        {
+          DecalMask.FlipU = !DecalMask.FlipU;
+        }
+        if (a.Length > 0 && a[0] == "v")
+        {
+          DecalMask.FlipV = !DecalMask.FlipV;
+        }
+        return DecalMask.Describe() + $"\nflip u {DecalMask.FlipU} v {DecalMask.FlipV}";
       case "ontop":
         // ontop: the decals-over-paint counters (decals moved behind the paint, paint drawn inside the stack) and the
         // stack of the last Painter bake
@@ -285,11 +296,13 @@ internal static class DevBridge
         return Dot(F(a[0]), F(a[1]), F(a[2]));
       case "press":
         // The mouse path without a mouse: press [shift|alt], move, release.
+        Brush.BridgeHeld = true;
         return Brush.Press(Screen2(a[0], a[1]), a.Contains("shift"), a.Contains("alt"));
       case "move":
         Brush.DragTo(Screen2(a[0], a[1]));
         return Brush.LastStamp;
       case "release":
+        Brush.BridgeHeld = false;
         Brush.Release();
         return "released; " + Brush.LastStamp;
       case "line":
@@ -508,8 +521,16 @@ internal static class DevBridge
         return Mesh3D.UvInfo();
       case "selftest":
         return SelfTest.Start(a.Length > 0 ? a[0] : "all");
+      case "partbakes":
+        Plugin.Cfg.PartBakes.Value = a.Length == 0 || a[0] != "off";
+        return "part bakes " + Plugin.Cfg.PartBakes.Value;
       case "time":
-        return $"RenderCallback {BakeHook.Calls} (Painter {BakeHook.PainterBakes}), Bake {BakeHook.BakeCalls}, with paint {BakeHook.Injected}; RenderCallback with paint last {BakeHook.LastMs:0.00} ms, most {BakeHook.MaxMs:0.00} ms on the CPU; {BakeHook.LastRebake}";
+        if (a.Length > 0 && a[0] == "reset")
+        {
+          Brush.FullRebakes = Brush.PartRebakes = Brush.PartBakers = 0;
+          Brush.WorstStrokeFrame = 0;
+        }
+        return $"rebakes: whole unit {Brush.FullRebakes}, parts only {Brush.PartRebakes} ({Brush.PartBakers} parts); slowest frame while stroking {Brush.WorstStrokeFrame * 1000:0} ms; RenderCallback {BakeHook.Calls} (Painter {BakeHook.PainterBakes}), Bake {BakeHook.BakeCalls}, with paint {BakeHook.Injected}; RenderCallback with paint last {BakeHook.LastMs:0.00} ms, most {BakeHook.MaxMs:0.00} ms on the CPU; {BakeHook.LastRebake}";
     }
     return "unknown command";
   }

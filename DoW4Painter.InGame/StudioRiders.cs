@@ -10,12 +10,14 @@ internal static partial class Studio
   /// separate from the rider"). The models' bind poses keep riders seated (Dec 9 test), but each rider is its own branch of
   /// the skeleton: a "*_root_JNT" bone with a hip under the unit's root_JNT (beastboy_root_JNT and gretchin_root_JNT on the
   /// Squighog Boy, bboss_root_JNT on the Squigosaur, pilot_root_JNT on the Deffkopta). One button cycles seated, lifted
-  /// (the riders raised above the mount, still animating) and hidden (riders scaled to nothing, the whole mount free).
+  /// (the riders raised above the mount, still animating), alone (the mount shrunk away, the riders where they sit) and
+  /// hidden (riders scaled to nothing, the whole mount free). A rider built into its mount (the Invictor's pilot shares
+  /// points with the suit) skips lifted, which tore the model.
   /// The game strips its models' skeletons; AnimatorUtility.DeoptimizeTransformHierarchy brings this unit's back.
   /// </summary>
   internal static class Riders
   {
-    internal enum Mode { Seated, Lifted, Hidden }
+    internal enum Mode { Seated, Lifted, Alone, Hidden }
 
     internal static Mode Current { get; private set; }
 
@@ -28,6 +30,7 @@ internal static partial class Studio
     internal static string Label => Current switch
     {
       Mode.Lifted => "Riders: lifted",
+      Mode.Alone => "Riders: alone",
       Mode.Hidden => "Riders: hidden",
       _ => "Riders: seated",
     };
@@ -52,18 +55,24 @@ internal static partial class Studio
           return;
         }
       }
-      Current = Current switch { Mode.Seated => Mode.Lifted, Mode.Lifted => Mode.Hidden, _ => Mode.Seated };
+      var was = Current;
+      Current = Current switch { Mode.Seated => Mode.Lifted, Mode.Lifted => Mode.Alone, Mode.Alone => Mode.Hidden, _ => Mode.Seated };
       // A rider built into its mount tears it when lifted (Andreas, Dec 10: the Invictor's pilot pulled the cockpit up
-      // into long strands); such riders go straight to hidden.
-      if (Current == Mode.Lifted && (_torn ??= Torn()) > 30)
+      // into long strands); such riders get the mount shrunk away instead (Andreas: "instead of the pilot being paintable
+      // separately, he just disappears").
+      var built = Current == Mode.Lifted && (_torn ??= Torn()) > 30;
+      if (built)
       {
-        Current = Mode.Hidden;
-        StudioPanel.Say("This rider is built into its mount, so it can't be lifted: hidden instead");
-        return;
+        Current = Mode.Alone;
+      }
+      if (was == Mode.Alone)
+      {
+        Restore();
       }
       StudioPanel.Say(Current switch
       {
         Mode.Lifted => $"{Roots.Count} rider(s) lifted off the mount",
+        Mode.Alone => built ? "This rider is built into its mount: the mount is hidden instead, the rider stays to paint" : "Mount hidden: the rider on its own",
         Mode.Hidden => "Riders hidden: the mount on its own",
         _ => "Riders back in the saddle",
       });
@@ -148,6 +157,115 @@ internal static partial class Studio
       return torn;
     }
 
+    // Alone: every bone of the skeleton as the animation put it this frame, then the mount's bones shrunk to almost nothing
+    // around their own pivots (so the mount's points gather at its joints, out of sight) and the riders' bones back at their
+    // own size and place. Scales are set against the parent's, so they stay between Tiny and 1 / Tiny.
+    const float Tiny = 1e-3f;
+    static readonly List<(Transform T, bool Rider, Vector3 Scale)> Skeleton = new();
+    // What this mode set on each bone (local position), and the animation's own local position under it.
+    static readonly Dictionary<IntPtr, (Vector3 Set, Vector3 Natural)> Placed = new();
+
+    static void Gather()
+    {
+      Skeleton.Clear();
+      Placed.Clear();
+      Transform? top = null;
+      foreach (var c in _model!.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
+      {
+        var smr = c.Cast<SkinnedMeshRenderer>();
+        if (smr.rootBone != null)
+        {
+          top = smr.rootBone;
+          break;
+        }
+      }
+      if (top == null)
+      {
+        return;
+      }
+      var riders = new HashSet<IntPtr>();
+      foreach (var r in Roots)
+      {
+        foreach (var c in r.GetComponentsInChildren(Il2CppType.Of<Transform>(), true))
+        {
+          riders.Add(c.Pointer);
+        }
+      }
+      // Parents first.
+      var queue = new Queue<Transform>();
+      queue.Enqueue(top);
+      while (queue.Count > 0)
+      {
+        var t = queue.Dequeue();
+        Skeleton.Add((t, riders.Contains(t.Pointer), t.localScale));
+        for (var i = 0; i < t.childCount; i++)
+        {
+          queue.Enqueue(t.GetChild(i));
+        }
+      }
+      Plugin.Logger.LogInfo($"Riders: alone, {Skeleton.Count(b => !b.Rider)} mount bones hidden under {top.name}, {Skeleton.Count(b => b.Rider)} rider bones kept");
+    }
+
+    static void HoldAlone()
+    {
+      if (Skeleton.Count == 0)
+      {
+        Gather();
+      }
+      // The animation's pose: what this mode moved last frame goes back unless the animation moved it since.
+      foreach (var (t, _, scale) in Skeleton)
+      {
+        if (t == null || t.WasCollected)
+        {
+          continue;
+        }
+        if (Placed.TryGetValue(t.Pointer, out var p) && (t.localPosition - p.Set).sqrMagnitude < 1e-12f)
+        {
+          t.localPosition = p.Natural;
+        }
+        t.localScale = scale;
+      }
+      var pose = new List<(Vector3 Pos, Quaternion Rot, Vector3 Lossy, Vector3 Local)>(Skeleton.Count);
+      foreach (var (t, _, _) in Skeleton)
+      {
+        pose.Add(t == null || t.WasCollected ? default : (t.position, t.rotation, t.lossyScale, t.localPosition));
+      }
+      for (var i = 0; i < Skeleton.Count; i++)
+      {
+        var (t, rider, _) = Skeleton[i];
+        if (t == null || t.WasCollected)
+        {
+          continue;
+        }
+        var want = rider ? pose[i].Lossy : pose[i].Lossy * Tiny;
+        var parent = t.parent != null ? t.parent.lossyScale : Vector3.one;
+        t.localScale = new Vector3(Div(want.x, parent.x), Div(want.y, parent.y), Div(want.z, parent.z));
+        t.SetPositionAndRotation(pose[i].Pos, pose[i].Rot);
+        Placed[t.Pointer] = (t.localPosition, pose[i].Local);
+      }
+    }
+
+    static float Div(float a, float b) => Mathf.Abs(b) < 1e-9f ? a : a / b;
+
+    /// <summary>The mount back as the animation has it.</summary>
+    static void Restore()
+    {
+      foreach (var (t, _, scale) in Skeleton)
+      {
+        if (t == null || t.WasCollected)
+        {
+          continue;
+        }
+        if (Placed.TryGetValue(t.Pointer, out var p) && (t.localPosition - p.Set).sqrMagnitude < 1e-12f)
+        {
+          t.localPosition = p.Natural;
+        }
+        t.localScale = scale;
+      }
+      Skeleton.Clear();
+      Placed.Clear();
+    }
+
     static bool HasHip(Transform t)
     {
       for (var i = 0; i < t.childCount; i++)
@@ -171,6 +289,7 @@ internal static partial class Studio
           t.localScale = a.Scale;
         }
       }
+      Restore();
       Roots.Clear();
       Applied.Clear();
       _torn = null;
@@ -188,6 +307,11 @@ internal static partial class Studio
       if (_model.WasCollected || Model != _model)
       {
         Reset();
+        return;
+      }
+      if (Current == Mode.Alone)
+      {
+        HoldAlone();
         return;
       }
       var offset = Current == Mode.Lifted ? _model.up * _lift : Vector3.zero;

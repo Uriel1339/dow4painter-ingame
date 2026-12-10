@@ -90,26 +90,37 @@ internal static partial class Studio
       var list = Scene?._bakers;
       var found = new List<ArmyPainterModelData>();
       var lod0 = new List<ArmyPainterModelData>();
+      var all = new List<ArmyPainterModelData>();
       for (var i = 0; list != null && i < list.Count; i++)
       {
         var md = list[i]?._modelData;
-        if (md == null || md.WasCollected || md.name?.EndsWith("_LOD0") != true)
+        if (md == null || md.WasCollected)
         {
           continue;
         }
-        lod0.Add(md);
+        all.Add(md);
+        // Mod models name their data their own way (God Machines' Titan: forge_apdata, forge_apdata_1 ..., Dec 10).
+        if (md.name?.EndsWith("_LOD0") == true)
+        {
+          lod0.Add(md);
+        }
         if (md.SourceMesh is { } m && meshes.Contains(m.name))
         {
           found.Add(md);
         }
       }
-      // Meshes named differently from their model data: the LOD0 bakers of the unit's archetype.
+      // Meshes named differently from their model data: the LOD0 bakers of the unit's archetype, else every baker of
+      // the Painter's unit on show.
       if (found.Count == 0)
       {
         var archetype = Scene?._archetype?.Identifier ?? "";
         found.AddRange(lod0.Where(md => archetype != "" && md.name.StartsWith(archetype + "_")));
       }
-      return found;
+      if (found.Count == 0)
+      {
+        found.AddRange(all);
+      }
+      return found.Distinct().ToList();
     }
 
     // Region masks as read (RGBA32 bytes and width, height), for PartAt.
@@ -128,6 +139,59 @@ internal static partial class Studio
         }
       }
       return (bodies, materials);
+    }
+
+    /// <summary>For the dev bridge: how clean each part mask of the unit on show is (ids, single-texel specks, texels of
+    /// no part), to compare mod models with the game's.</summary>
+    internal static string DescribeMasks()
+    {
+      var lines = new List<string>();
+      foreach (var md in ModelDatas())
+      {
+        Of(md);
+        if (!Masks.TryGetValue(md.name, out var m))
+        {
+          lines.Add($"{md.name}: no mask");
+          continue;
+        }
+        int Id(int x, int y)
+        {
+          var o = (y * m.W + x) * 4;
+          return m.Raw[o + 3] < 128 ? -1 : ((m.Raw[o] * 31 + 127) / 255) * 32 + (m.Raw[o + 1] * 31 + 127) / 255;
+        }
+        long covered = 0, specks = 0, changes = 0, none = 0;
+        var ids = new HashSet<int>();
+        for (var y = 1; y < m.H - 1; y++)
+        {
+          for (var x = 1; x < m.W - 1; x++)
+          {
+            var c = Id(x, y);
+            if (c < 0)
+            {
+              continue;
+            }
+            covered++;
+            ids.Add(c);
+            if (c == 0)
+            {
+              none++;
+            }
+            var r = Id(x + 1, y);
+            if (r >= 0 && r != c)
+            {
+              changes++;
+            }
+            if (c != Id(x - 1, y) && c != r && c != Id(x, y - 1) && c != Id(x, y + 1))
+            {
+              specks++;
+            }
+          }
+        }
+        var tex = md.RegionMaskTexture;
+        lines.Add($"{md.name}: {m.W}x{m.H} {tex?.graphicsFormat} {tex?.filterMode}, covered {100.0 * covered / Math.Max(1, (long)m.W * m.H):0.0}%, {ids.Count} ids, "
+          + $"id changes per 1000 texels {1000.0 * changes / Math.Max(1, covered):0.0}, single-texel specks {specks}, part 0/0 {100.0 * none / Math.Max(1, covered):0.0}%");
+      }
+      return lines.Count == 0 ? "no part masks" : string.Join("\n", lines);
     }
 
     /// <summary>The part (the region mask's two indices) at a UV of the unit's LOD0 model.</summary>

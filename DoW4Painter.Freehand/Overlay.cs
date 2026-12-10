@@ -53,9 +53,9 @@ internal static class Overlay
   internal static string ShaderName = "";
   internal static bool FlipV;
   internal static string Last = "";
-  /// <summary>What Draw draws: everything (after the stack), the colour inside the stack before the decals, or the mask
-  /// map after the stack for paint whose colour went in before the decals.</summary>
-  internal enum Part { All, ColourInStack, MaskOnly }
+  /// <summary>What Draw draws: everything (after the stack), the colour inside the stack before the decals, or after the
+  /// stack the paint on decals and the mask map for paint whose colour went in before the decals.</summary>
+  internal enum Part { All, ColourInStack, AfterDecals }
   internal static Part Drawing = Part.All;
 
   static readonly string[] Shaders = { "UI/Default", "Sprites/Default", "Unlit/Transparent" };
@@ -142,7 +142,7 @@ internal static class Overlay
       }
       shades = mp.PrimerTex;
     }
-    return Draw(cmd, mp.Layers.Select(l => new Coat(l.Tex!, new Color(l.R / 255f, l.G / 255f, l.B / 255f, 1f), l.Metal, l.Kind)).ToList(), primer, shades);
+    return Draw(cmd, mp.Layers.Select(l => new Coat(l.Tex!, new Color(l.R / 255f, l.G / 255f, l.B / 255f, 1f), l.Metal, l.Kind, l.OnDecal)).ToList(), primer, shades);
   }
 
   /// <summary>Paint redrawn in another level of detail's layout (battles).</summary>
@@ -150,7 +150,7 @@ internal static class Overlay
     (lp.Layers.Count > 0 || lp.Primer != null) && Draw(cmd, lp.Layers, lp.Primer, lp.PrimerShades);
 
   /// <summary>One layer to draw: its coverage texture (white, coverage in alpha), colour, metal and kind.</summary>
-  internal readonly record struct Coat(Texture Tex, Color Colour, bool Metal, LayerKind Kind);
+  internal readonly record struct Coat(Texture Tex, Color Colour, bool Metal, LayerKind Kind, bool OnDecal = false);
 
   /// <summary>The primer's base colour (null: no primer). Zenithal and slapchop start black; their shades go on top.</summary>
   internal static Color? PrimerOf(bool on, string kind) => !on ? null : kind switch
@@ -178,7 +178,7 @@ internal static class Overlay
     // The colour target only (the stack had all of them bound), with clip space = the target.
     // Inside the bake's stack (decals on top) the colour goes into the targets the stack has bound: binding others there
     // left the decals after it undrawn (Dec 10). The mask map follows after the stack (MaskOnly).
-    var colour = Drawing != Part.MaskOnly;
+    var colour = true;
     var mask = Drawing != Part.ColourInStack;
     if (Drawing != Part.ColourInStack)
     {
@@ -192,7 +192,7 @@ internal static class Overlay
       _props.SetColor("_Color", c);
       cmd.DrawMesh(_quad!, Matrix4x4.identity, m, 0, 0, _props);
     }
-    if (colour && primer is { } pc)
+    if (Drawing != Part.AfterDecals && primer is { } pc)
     {
       // The primer over the whole scheme (styles, decals, effects); the paint goes on top.
       Quad(_material!, Texture2D.whiteTexture, pc);
@@ -210,7 +210,14 @@ internal static class Overlay
       // Unity's == also says null for a destroyed texture: from here on it is a plain null.
       primerShades = null;
     }
-    foreach (var l in colour ? layers : new List<Coat>())
+    // Paint on decals after the decals (or last of all when the stack drew no decals of its own); the rest before them.
+    var colourCoats = Drawing switch
+    {
+      Part.ColourInStack => layers.Where(l => !l.OnDecal).ToList(),
+      Part.AfterDecals => layers.Where(l => l.OnDecal).ToList(),
+      _ => layers.Where(l => !l.OnDecal).Concat(layers.Where(l => l.OnDecal)).ToList(),
+    };
+    foreach (var l in colour ? colourCoats : new List<Coat>())
     {
       switch (l.Kind)
       {

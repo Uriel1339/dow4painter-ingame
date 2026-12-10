@@ -247,6 +247,7 @@ internal class Driver : MonoBehaviour
       Guard(Studio.Pose.Tick);
       Guard(Studio.TPose.Hold);
       Guard(Studio.Riders.Hold);
+      Guard(Studio.Pod.Hold);
       Guard(StudioPanel.FitScroll);
       Guard(StudioPanel.Mark);
       Guard(Studio.Parade.Tick);

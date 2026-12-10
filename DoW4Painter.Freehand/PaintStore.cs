@@ -20,6 +20,8 @@ internal sealed class PaintLayer
   public string Techniques = "";
   /// <summary>Metallic paint (gold, silver...): the bake's mask map says metal under it; else it says not metal.</summary>
   public bool Metal;
+  /// <summary>Paint on a decal (a stroke that started on one with In part on): drawn after the decals.</summary>
+  public bool OnDecal;
   public byte[] Cov;
   public Texture2D? Tex;
   public string TexFormat = "";
@@ -65,6 +67,10 @@ internal sealed class StrokeStyle
   public HashSet<ushort>? Parts;
   /// <summary>Texels already holding another colour stay as they are (masking fluid); the eraser ignores it.</summary>
   public bool Protect;
+  /// <summary>A decal's colour zone (0..255 per texel) the stroke keeps to; null: no decal limit.</summary>
+  public byte[]? Zone;
+  /// <summary>The stroke paints on the decals (its layers are drawn after them) and leaves the paint under them alone.</summary>
+  public bool OnDecal;
   /// <summary>What the stroke lays down: paint, a transparent tint or gloss varnish.</summary>
   public LayerKind Kind;
   /// <summary>The technique and the colour's name (paints-used list).</summary>
@@ -112,27 +118,27 @@ internal sealed class ModelPaint
     public StrokeStyle Style = new();
   }
 
-  public int FindOrAdd(byte r, byte g, byte b) => FindOrAdd(r, g, b, LayerKind.Paint);
+  public int FindOrAdd(byte r, byte g, byte b) => FindOrAdd(r, g, b, LayerKind.Paint, false);
 
   /// <summary>The layer a stroke paints into. Paint: the colour's paint layer wherever it is. Tint and gloss go over
   /// everything painted so far: the last layer if it is the same, else a new one on top.</summary>
-  public int FindOrAdd(byte r, byte g, byte b, LayerKind kind)
+  public int FindOrAdd(byte r, byte g, byte b, LayerKind kind, bool onDecal)
   {
     if (kind == LayerKind.Paint)
     {
       for (var i = 0; i < Layers.Count; i++)
       {
-        if (Layers[i].Kind == LayerKind.Paint && Layers[i].R == r && Layers[i].G == g && Layers[i].B == b)
+        if (Layers[i].Kind == LayerKind.Paint && Layers[i].OnDecal == onDecal && Layers[i].R == r && Layers[i].G == g && Layers[i].B == b)
         {
           return i;
         }
       }
     }
-    else if (Layers.Count > 0 && Layers[^1] is var last && last.Kind == kind && (kind == LayerKind.Gloss || (last.R == r && last.G == g && last.B == b)))
+    else if (Layers.Count > 0 && Layers[^1] is var last && last.Kind == kind && last.OnDecal == onDecal && (kind == LayerKind.Gloss || (last.R == r && last.G == g && last.B == b)))
     {
       return Layers.Count - 1;
     }
-    Layers.Add(new PaintLayer(r, g, b, Size) { Kind = kind });
+    Layers.Add(new PaintLayer(r, g, b, Size) { Kind = kind, OnDecal = onDecal });
     return Layers.Count - 1;
   }
 
@@ -142,7 +148,7 @@ internal sealed class ModelPaint
   public void Begin(Color32? colour, StrokeStyle style, bool metal)
   {
     var before = Layers.Count;
-    var target = colour is { } c ? FindOrAdd(c.r, c.g, c.b, style.Kind) : -1;
+    var target = colour is { } c ? FindOrAdd(c.r, c.g, c.b, style.Kind, style.OnDecal) : -1;
     if (target >= 0)
     {
       var tl = Layers[target];
@@ -198,6 +204,10 @@ internal sealed class ModelPaint
     {
       return;
     }
+    if (st.Zone != null && (i >= st.Zone.Length || st.Zone[i] == 0))
+    {
+      return;
+    }
     if (st.Protect && s.Target >= 0)
     {
       for (var k = 0; k < s.Pre.Length; k++)
@@ -209,6 +219,10 @@ internal sealed class ModelPaint
       }
     }
     float f = w / 255f;
+    if (st.Zone != null)
+    {
+      f *= st.Zone[i] / 255f;
+    }
     if (st.Mask != MaskKind.None && maps != null)
     {
       var m = st.Mask == MaskKind.Edges ? maps.Edge[i] / 255f : maps.Cavity[i] / 255f;
@@ -245,6 +259,11 @@ internal sealed class ModelPaint
     var a = st.Opacity * nw / 255f;
     for (var k = 0; k < Layers.Count; k++)
     {
+      // Paint on decals and paint under them are drawn apart: a stroke leaves the other kind alone.
+      if (Layers[k].OnDecal != st.OnDecal)
+      {
+        continue;
+      }
       int pre = k < s.Pre.Length && s.Pre[k] is { } p ? p[i] : 0;
       float v;
       if (k == s.Target)
@@ -304,7 +323,7 @@ internal static class Store
 
   internal static string Key(string scheme, string model) => scheme + "|" + model;
 
-  static string Safe(string s)
+  internal static string Safe(string s)
   {
     var bad = Path.GetInvalidFileNameChars();
     var t = new string(s.Select(ch => bad.Contains(ch) ? '_' : ch).ToArray()).Trim();
@@ -422,6 +441,8 @@ internal static class Store
     public string Name { get; set; } = "";
     public string Techniques { get; set; } = "";
     public string File { get; set; } = "";
+    /// <summary>Paint on a decal (drawn after the decals); absent in older saves.</summary>
+    public bool OnDecal { get; set; }
   }
 
   static ModelPaint? Load(string scheme, string model)
@@ -458,7 +479,7 @@ internal static class Store
           continue;
         }
         var c = ParseHex(l.Color);
-        var layer = new PaintLayer(c.r, c.g, c.b, d.Size) { Metal = l.Metal, Kind = l.Kind == "tint" ? LayerKind.Tint : l.Kind == "gloss" ? LayerKind.Gloss : LayerKind.Paint, Name = l.Name ?? "", Techniques = l.Techniques ?? "" };
+        var layer = new PaintLayer(c.r, c.g, c.b, d.Size) { Metal = l.Metal, Kind = l.Kind == "tint" ? LayerKind.Tint : l.Kind == "gloss" ? LayerKind.Gloss : LayerKind.Paint, Name = l.Name ?? "", Techniques = l.Techniques ?? "", OnDecal = l.OnDecal };
         // The file shows the UV layout the usual way up (v grows upwards).
         for (var y = 0; y < h; y++)
         {
@@ -488,7 +509,7 @@ internal static class Store
   {
     var dir = Dir(mp.Scheme, mp.Model);
     // Blank colours (cleared or erased) aren't written.
-    var kept = mp.Layers.Where(l => l.Cov.Any(b => b != 0)).Select(l => (l.Hex, l.Metal, Kind: l.Kind.ToString().ToLowerInvariant(), l.Name, l.Techniques, Cov: (byte[])l.Cov.Clone())).ToList();
+    var kept = mp.Layers.Where(l => l.Cov.Any(b => b != 0)).Select(l => (l.Hex, l.Metal, Kind: l.Kind.ToString().ToLowerInvariant(), l.Name, l.Techniques, l.OnDecal, Cov: (byte[])l.Cov.Clone())).ToList();
     var d = new FileData { Scheme = mp.Scheme, Model = mp.Model, ModelName = mp.ModelName, VertexCount = mp.VertexCount, UvChannel = Plugin.Cfg.UvChannel.Value, Size = mp.Size, Primer = mp.Primer, PrimerKind = mp.PrimerKind };
     var primerCov = mp.Primer && mp.PrimerCov != null ? (byte[])mp.PrimerCov.Clone() : null;
     var size = mp.Size;
@@ -515,7 +536,7 @@ internal static class Store
     });
   }
 
-  static void Write(string dir, FileData d, List<(string Hex, bool Metal, string Kind, string Name, string Techniques, byte[] Cov)> kept, int size, byte[]? primerCov)
+  static void Write(string dir, FileData d, List<(string Hex, bool Metal, string Kind, string Name, string Techniques, bool OnDecal, byte[] Cov)> kept, int size, byte[]? primerCov)
   {
     if (kept.Count == 0 && !d.Primer)
     {
@@ -537,7 +558,7 @@ internal static class Store
       var file = $"layer{i}.png";
       Png.WriteGray(Path.Combine(dir, file + ".tmp"), flipped, size, size);
       File.Move(Path.Combine(dir, file + ".tmp"), Path.Combine(dir, file), true);
-      d.Layers.Add(new LayerData { Color = kept[i].Hex, Metal = kept[i].Metal, Kind = kept[i].Kind, Name = kept[i].Name, Techniques = kept[i].Techniques, File = file });
+      d.Layers.Add(new LayerData { Color = kept[i].Hex, Metal = kept[i].Metal, Kind = kept[i].Kind, Name = kept[i].Name, Techniques = kept[i].Techniques, OnDecal = kept[i].OnDecal, File = file });
     }
     var primerPng = Path.Combine(dir, "primer.png");
     if (primerCov != null)

@@ -37,6 +37,21 @@ MORE FOR THE PAINTER (0.6.0)
   then pick the scheme in an AI player's colour list in the skirmish lobby.
 
 
+NEW IN 0.8.0
+
+- Freehand paint travels with the scheme codes you create: players with the mod who redeem the code
+  get it (through dow4painter.com, with your decals; setting: Studio ShareDecals).
+- Drop Pod: Doors in the Studio's Pose section closes the pod's doors.
+- Decals: drag the gold ring over the model to move a decal, the mouse wheel over it resizes it.
+  Ring: on/off next to + New decal hides the ring. Undo takes back decal changes. Tiling (- + across,
+  - + down) repeats the symbol to fill a pauldron. Other armies' decals: add a decal type another army of your faction
+  has (Dark Angels: knee line, double arrow...) to every unit that has a place for it.
+- Riders: a new step, alone: the mount is hidden and the rider stays where it sits (Invictor pilot).
+- Freehand: a stroke that starts on a decal (In part on) paints that decal's colour zone, over it.
+  Big models (God Machines' Warlord Titan) paint much faster.
+- Mod models: Select all works on them, and their part masks are cleaned as they load.
+
+
 NEW IN 0.7.0
 
 - Freehand painting: F10 (or "Brush off (F10)" on the bar at the bottom middle of the Painter) turns

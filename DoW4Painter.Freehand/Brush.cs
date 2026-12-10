@@ -53,6 +53,8 @@ internal static class Brush
   static readonly List<ModelPaint> Touched = new();
   static StrokeStyle _style = new();
   static bool _partsPending;
+  /// <summary>The decal the current stroke keeps to ("" when none), for the status line.</summary>
+  internal static string LastDecal = "";
   static bool _bakePending;
   static float _nextBake;
   static bool _leftWas;
@@ -394,6 +396,27 @@ internal static class Brush
       return;
     }
     int size = maps.Size, cx = (int)((h.Uv0.X - MathF.Floor(h.Uv0.X)) * size), cy = (int)((h.Uv0.Y - MathF.Floor(h.Uv0.Y)) * size);
+    // On a decal: the stroke keeps to the decal's colour zone there and goes over the decals (Andreas, Dec 10: "lock
+    // the underlying part and then be able to paint the decal").
+    if (!Eraser && DecalMask.ZoneAt(mp!, Math.Clamp(cy, 0, size - 1) * size + Math.Clamp(cx, 0, size - 1), out var what) is { } zone)
+    {
+      _style.Zone = zone;
+      _style.OnDecal = true;
+      _style.Parts = null;
+      LastDecal = what;
+      // The stroke began (PaintFor) before it knew it is on a decal: it begins again, on a layer for paint on decals.
+      if (mp!.Current is { } begun && begun.Target >= 0 && !mp.Layers[begun.Target].OnDecal)
+      {
+        while (mp.Layers.Count > begun.LayersBefore)
+        {
+          mp.Layers.RemoveAt(mp.Layers.Count - 1);
+        }
+        mp.Current = null;
+        mp.Begin(Eraser ? null : Color, _style, Metal);
+      }
+      return;
+    }
+    LastDecal = "";
     for (var r = 0; r <= 3; r++)
     {
       for (var dy = -r; dy <= r; dy++)
@@ -913,7 +936,11 @@ internal static class Brush
     {
       SetOn(!On);
     }
-    if (On && focused)
+    if (BridgeHeld)
+    {
+      // The dev bridge drives a stroke (press, move, release) without the mouse.
+    }
+    else if (On && focused)
     {
       Keys();
       var left = Native.KeyHeld(0x01);
@@ -944,10 +971,24 @@ internal static class Brush
       _leftWas = false;
     }
     // Re-bakes: a few per second while painting, one when the stroke ends.
+    if (Stroking)
+    {
+      WorstStrokeFrame = Math.Max(WorstStrokeFrame, Time.unscaledDeltaTime);
+    }
     if (_bakePending && Time.unscaledTime >= _nextBake)
     {
       _bakePending = false;
       _nextBake = Time.unscaledTime + 1f / Math.Max(1f, Plugin.Cfg.RebakesPerSecond.Value);
+      // A unit of many parts (God Machines' Titan: 9, Dec 10 "it starts lagging"): while the stroke goes on, only the
+      // parts under the brush bake again; the whole unit when it ends.
+      if (Stroking && Touched.Count > 0 && Plugin.Cfg.PartBakes.Value && Game.Bakers().Count >= PartBakeFrom
+        && Game.RebakeOnly(Touched.Select(m => m.Model)) is var n && n > 0)
+      {
+        PartRebakes++;
+        PartBakers += n;
+        return;
+      }
+      FullRebakes++;
       Game.Rebake();
     }
   }
@@ -1050,6 +1091,17 @@ internal static class Brush
     RequestBake();
     return $"redone ({Store.RedoCount} more)";
   }
+
+  // For the dev bridge's "time": re-bakes of the whole unit and of painted parts only (and how many parts), and the
+  // slowest frame while a stroke was painted.
+  internal static int FullRebakes, PartRebakes, PartBakers;
+  internal static float WorstStrokeFrame;
+
+  /// <summary>The dev bridge holds a stroke: the real mouse button and window focus don't end it.</summary>
+  internal static bool BridgeHeld;
+
+  /// <summary>Units with this many parts (bakers) or more bake only the painted parts during a stroke.</summary>
+  internal static int PartBakeFrom = 4;
 
   internal static void RequestBake()
   {

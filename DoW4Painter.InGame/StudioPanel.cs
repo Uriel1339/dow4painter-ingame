@@ -27,12 +27,17 @@ internal static class StudioPanel
   static TextMeshProUGUI? _pauseLabel;
   static TextMeshProUGUI? _poseSpeed;
   static TextMeshProUGUI? _ridersLabel;
+  static TextMeshProUGUI? _podLabel;
+  static GameObject? _podRow;
   static TextMeshProUGUI? _removeLabel;
   static TextMeshProUGUI? _arrangeLabel;
   static TextMeshProUGUI? _pickedLabel;
   static TextMeshProUGUI? _modelLabel;
   static GameObject? _picked;
   static GameObject? _blocker;
+  // A clear layer over the scene while the pointer is on the picked decal (drag, wheel): the Painter neither turns nor
+  // selects then.
+  static GameObject? _decalBlocker;
   static TextMeshProUGUI? _formationLabel;
   static TextMeshProUGUI? _uiLabel;
   static TextMeshProUGUI? _status;
@@ -46,6 +51,8 @@ internal static class StudioPanel
   static TextMeshProUGUI? _decalToggleLabel;
   static TextMeshProUGUI? _decalResetLabel, _decalMoveLabel, _decalPlaceLabel, _decalSymbolLabel, _decalHint;
   static Image? _decalSymbol;
+  static TextMeshProUGUI? _decalUndoLabel, _decalRingLabel, _decalTileLabel;
+  static TextMeshProUGUI? _armyTypeLabel;
   static TextMeshProUGUI? _symbolGridLabel;
   static RectTransform? _symbolGrid;
   static GameObject? _decalsSection;
@@ -109,6 +116,19 @@ internal static class StudioPanel
     }
   }
 
+  internal static void ShowDecalBlocker(bool on)
+  {
+    if (_decalBlocker != null && !_decalBlocker.WasCollected && _decalBlocker.activeSelf != on)
+    {
+      _decalBlocker.SetActive(on);
+    }
+  }
+
+  /// <summary>The pointer (screen pixels from the bottom left) is on the picked decal's gold ring.</summary>
+  internal static bool OverPickedDecal(Vector2 at) =>
+    _ring != null && !_ring.WasCollected && _ring.gameObject.activeSelf && _mark is { } m && Vector2.Distance(at, m.At) <= Mathf.Max(m.Radius, 14f)
+    && !Over(at);
+
   /// <summary>Arrange mode: a clear layer over the scene takes the clicks, so the Painter doesn't select or turn.</summary>
   internal static void ShowBlocker(bool on) => _blocker?.SetActive(on);
 
@@ -148,6 +168,14 @@ internal static class StudioPanel
     Add<Image>(blocker.gameObject).color = Clear;
     _blocker = blocker.gameObject;
     _blocker.SetActive(false);
+    var decalBlocker = Node("DecalBlocker", _root.transform);
+    decalBlocker.anchorMin = Vector2.zero;
+    decalBlocker.anchorMax = Vector2.one;
+    decalBlocker.offsetMin = Vector2.zero;
+    decalBlocker.offsetMax = Vector2.zero;
+    Add<Image>(decalBlocker.gameObject).color = Clear;
+    _decalBlocker = decalBlocker.gameObject;
+    _decalBlocker.SetActive(false);
     // The gold ring over the picked decal (Mark), under the panel.
     _ring = Node("DecalRing", _root.transform);
     _ring.anchorMin = Vector2.zero;
@@ -257,6 +285,10 @@ internal static class StudioPanel
     var partsRow = Row(poseSection, 26);
     Btn(partsRow, "Select all (Shift+A)", () => Say(Studio.Parts.SelectAll()), 0, Look.Normal);
     _ridersLabel = Btn(partsRow, "Riders: seated", Studio.Riders.Cycle, 0, Look.Normal).label;
+    // Drop pods: doors up or down (shown only for units with doors).
+    var podRow = Row(poseSection, 26);
+    _podLabel = Btn(podRow, "Doors: open", Studio.Pod.Toggle, 0, Look.Normal).label;
+    _podRow = podRow.gameObject;
     // The timeline: drag to the exact moment of the clip (the model, or the picked copy).
     var timeRow = Row(poseSection, 20);
     _timeline = Slide(timeRow, f =>
@@ -411,6 +443,8 @@ internal static class StudioPanel
     var decals = Section(body, "Decals", false);
     var newRow = Row(decals, 30);
     _decalPlaceLabel = Btn(newRow, "+ New decal", () => Studio.DecalPlace.Arm("add"), 0, Look.Primary).label;
+    // Andreas, Dec 10: "we also need a disable decal ring button ... it is unclear how to make it go away".
+    _decalRingLabel = Btn(newRow, "Ring: on", () => Plugin.Cfg.DecalRing.Value = !Plugin.Cfg.DecalRing.Value, 104, Look.Normal).label;
     var decalPick = Row(decals, 26);
     Btn(decalPick, "<", () => Studio.Decals.Pick(-1), 30, Look.Normal);
     _decalLabel = Label(decalPick, "", 12, TextColor, TextAlignmentOptions.Center);
@@ -440,6 +474,16 @@ internal static class StudioPanel
     grid.constraintCount = 6;
     _symbolGrid.gameObject.SetActive(false);
     _decalsSection = decals.gameObject;
+    // Another army's decal type on every unit (Black Templars' cross on all knees: one type, one symbol, one colour).
+    var armyRow = Row(decals, 26);
+    Btn(armyRow, "<", () => Studio.Decals.ArmyPickBy(-1), 30, Look.Normal);
+    _armyTypeLabel = Label(armyRow, "", 12, TextColor, TextAlignmentOptions.Center);
+    _armyTypeLabel.enableWordWrapping = false;
+    _armyTypeLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Flex(_armyTypeLabel.gameObject, true);
+    Btn(armyRow, ">", () => Studio.Decals.ArmyPickBy(1), 30, Look.Normal);
+    var armyAdd = Row(decals, 24);
+    Btn(armyAdd, "Add this army decal type to all units", () => Say(Studio.Decals.AddArmyType()), 0, Look.Link);
     var decalMove = Row(decals, 26);
     Btn(decalMove, "Left", () => Studio.Decals.Nudge(Vector2.left), 0, Look.Normal);
     Btn(decalMove, "Up", () => Studio.Decals.Nudge(Vector2.up), 0, Look.Normal);
@@ -454,12 +498,23 @@ internal static class StudioPanel
     Btn(decalShow, "In", () => Studio.Decals.Sink(1), 0, Look.Normal);
     Btn(decalShow, "Out", () => Studio.Decals.Sink(-1), 0, Look.Normal);
     _decalToggleLabel = Btn(decalShow, "Hide", () => Studio.Decals.Act(Studio.Decals.Toggle), 0, Look.Normal).label;
+    // Tiling: the symbol repeated across and down the decal (fill a pauldron with small icons).
+    var decalTile = Row(decals, 26);
+    Btn(decalTile, "-", () => Studio.Decals.TileBy(-1, 0), 26, Look.Normal);
+    Btn(decalTile, "+", () => Studio.Decals.TileBy(1, 0), 26, Look.Normal);
+    _decalTileLabel = Label(decalTile, "", 12, TextColor, TextAlignmentOptions.Center);
+    _decalTileLabel.enableWordWrapping = false;
+    _decalTileLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Flex(_decalTileLabel.gameObject, true);
+    Btn(decalTile, "-", () => Studio.Decals.TileBy(0, -1), 26, Look.Normal);
+    Btn(decalTile, "+", () => Studio.Decals.TileBy(0, 1), 26, Look.Normal);
     var decalWhere = Row(decals, 26);
     _decalResetLabel = Btn(decalWhere, "Reset", () => Studio.Decals.Act(Studio.Decals.Reset), 0, Look.Normal).label;
     _decalMoveLabel = Btn(decalWhere, "Move to click", () => Studio.DecalPlace.Arm("move"), 0, Look.Normal).label;
+    _decalUndoLabel = Btn(decalWhere, "Undo", () => Say(Studio.Decals.Undo()), 0, Look.Normal).label;
     _decalHint = Label(decals, "", 12, Muted);
     _decalHint.enableWordWrapping = true;
-    Height(_decalHint.gameObject, 58);
+    Height(_decalHint.gameObject, 74);
 
     Line(body);
     var photo = Row(body, 30);
@@ -551,8 +606,10 @@ internal static class StudioPanel
       return;
     }
     var t = Studio.Decals.PickedPlace;
-    // While the Decals section is open, and a moment after a slot is picked in the Painter's own decal list.
+    // While the Decals section is open, and a moment after a slot is picked in the Painter's own decal list. Not while
+    // it's switched off, nor while the freehand brush is on (a stroke starting on the ring would drag the decal).
     var on = _open && _root != null && _root.activeSelf && _decalsSection != null && t != null
+      && Plugin.Cfg.DecalRing.Value && !Studio.DecalShare.Freehand.BrushOn
       && (_decalsSection.activeInHierarchy || Time.unscaledTime - Studio.DecalStore.SlotPickedAt < 3f)
       && Studio.Decals.Blocked == "";
     if (!on)
@@ -574,7 +631,7 @@ internal static class StudioPanel
     _ring.anchoredPosition = m.At * k;
     var size = Mathf.Max(28f, (m.Radius * 2f + 12f) * k);
     _ring.sizeDelta = new Vector2(size, size);
-    _ringImage.color = new Color(Gold.r, Gold.g, Gold.b, 0.7f + 0.3f * Mathf.Sin(Time.unscaledTime * 4f));
+    _ringImage.color = Studio.DecalPlace.Hovering ? Color.white : new Color(Gold.r, Gold.g, Gold.b, 0.7f + 0.3f * Mathf.Sin(Time.unscaledTime * 4f));
     _ring.gameObject.SetActive(true);
   }
 
@@ -739,6 +796,13 @@ internal static class StudioPanel
     _poseLabel!.text = Studio.Parade.HasPicked ? "Copy: " + Studio.Parade.PickedPose.Split(" · ").Last() : Studio.Pose.Name;
     _pauseLabel!.text = Studio.Pose.Paused ? "Play" : "Pause";
     _ridersLabel!.text = Studio.Riders.Label;
+    var pod = Studio.Pod.Has;
+    if (_podRow != null && _podRow.activeSelf != pod)
+    {
+      _podRow.SetActive(pod);
+    }
+    _podLabel!.text = Studio.Pod.Label;
+    _podLabel.color = Studio.Pod.Closed ? Gold : TextColor;
     _poseSpeed!.text = $"Speed {Studio.Pose.Speed:0.##}x";
     _formationLabel!.text = Studio.Parade.Formation + (Studio.Parade.Count > 0 ? $" ({Studio.Parade.Count})" : "");
     _arrangeLabel!.text = Studio.Parade.Arranging ? "Arranging" : "Arrange";
@@ -771,6 +835,12 @@ internal static class StudioPanel
     }
     _decalPlaceLabel!.text = Studio.DecalPlace.Armed == "add" ? "Click the model (right-click cancels)" : "+ New decal";
     _decalHint!.text = Studio.Decals.Hint;
+    _armyTypeLabel!.text = Studio.Decals.ArmyTypeName;
+    var undos = Studio.Decals.UndoCount;
+    _decalUndoLabel!.text = undos > 0 ? $"Undo {undos}" : "Undo";
+    _decalRingLabel!.text = Plugin.Cfg.DecalRing.Value ? "Ring: on" : "Ring: off";
+    _decalTileLabel!.text = Studio.Decals.TilingText;
+    _decalUndoLabel.color = undos > 0 ? TextColor : Muted;
     _decalMoveLabel!.text = Studio.DecalPlace.Armed == "move" ? "Click the model…" : "Move to click";
     _decalMoveLabel.color = Studio.DecalPlace.Armed == "move" ? Gold : TextColor;
     PatternSize.Tick();

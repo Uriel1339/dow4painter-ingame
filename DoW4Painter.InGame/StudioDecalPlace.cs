@@ -70,6 +70,7 @@ internal static partial class Studio
     {
       if (Armed == "")
       {
+        Drag(left, at);
         _down = left;
         return;
       }
@@ -88,6 +89,53 @@ internal static partial class Studio
         StudioPanel.Say(At(at, what == "move"));
       }
       _down = left;
+    }
+
+    // Dragging the picked decal over the model and resizing it with the wheel (Andreas, Dec 10: "dragging decals with
+    // the mouse on the model ... plus a scroll wheel for size"): over its gold ring, a clear layer takes the Painter's
+    // clicks; a left drag moves the decal to the point under the cursor about ten times a second (one undo step), the
+    // wheel makes it bigger or smaller.
+    static bool _dragging;
+    static float _nextDrag;
+    internal static bool Hovering { get; private set; }
+
+    static void Drag(bool left, Vector2 at)
+    {
+      var can = Decals.Blocked == "" && StudioPanel.OverPickedDecal(at);
+      if (_dragging)
+      {
+        if (!left)
+        {
+          _dragging = false;
+          Decals.EndHold();
+        }
+        else if (Time.unscaledTime >= _nextDrag)
+        {
+          _nextDrag = Time.unscaledTime + 0.1f;
+          At(at, true);
+        }
+        Hovering = true;
+        StudioPanel.ShowDecalBlocker(true);
+        return;
+      }
+      Hovering = can;
+      StudioPanel.ShowDecalBlocker(can);
+      if (!can)
+      {
+        return;
+      }
+      if (left && !_down)
+      {
+        _dragging = true;
+        _nextDrag = 0;
+        Decals.BeginHold();
+        return;
+      }
+      var wheel = UnityEngine.InputSystem.Mouse.current?.scroll.ReadValue().y ?? 0f;
+      if (wheel != 0f)
+      {
+        Decals.Act(i => Decals.Resize(i, wheel > 0 ? Decals.SizeStep : 1f / Decals.SizeStep));
+      }
     }
 
     /// <summary>Places (or moves the picked place) where the screen point meets the model.</summary>

@@ -105,7 +105,7 @@ internal static class BakeHook
     {
       _battle = null;
       var drew = LiftedOf(__instance._stack)?.Drew == true;
-      Overlay.Drawing = drew ? Overlay.Part.MaskOnly : Overlay.Part.All;
+      Overlay.Drawing = drew ? Overlay.Part.AfterDecals : Overlay.Part.All;
       Guarded(() =>
       {
         if (((battle.Lod != null && Overlay.Draw(cmd, battle.Lod)) || (battle.Paint != null && Overlay.Draw(cmd, battle.Paint))) && !drew)
@@ -124,7 +124,7 @@ internal static class BakeHook
       var drewInStack = LiftedOf(__instance._stack)?.Drew == true;
       PutBack(__instance._stack);
       var removed = Remove(__instance._stack) > 0;
-      Overlay.Drawing = drewInStack ? Overlay.Part.MaskOnly : Overlay.Part.All;
+      Overlay.Drawing = drewInStack ? Overlay.Part.AfterDecals : Overlay.Part.All;
       var drawn = _overlay != null && Overlay.Draw(cmd, _overlay.Value.Paint);
       Overlay.Drawing = Overlay.Part.All;
       _overlay = null;
@@ -244,7 +244,7 @@ internal static class BakeHook
   static Lifted? LiftedOf(Il2CppSystem.Collections.Generic.List<IModelTextureModifier<ArmyPainterModelBaker>>? stack) =>
     stack != null && LiftedStacks.TryGetValue(stack.Pointer, out var l) ? l : null;
 
-  static bool IsDecal(IModelTextureModifier<ArmyPainterModelBaker> e) =>
+  internal static bool IsDecal(IModelTextureModifier<ArmyPainterModelBaker> e) =>
     Il2CppInterop.Runtime.IL2CPP.il2cpp_object_get_class(e.Pointer) == Il2CppInterop.Runtime.Il2CppClassPointerStore<ArmyPainterBrushDecal>.NativeClassPtr;
 
   /// <summary>Bake prefix: a bake that will carry paint (the Painter's with paint for its model, a battle bake with the
@@ -258,6 +258,10 @@ internal static class BakeHook
       return;
     }
     PutBack(stack);
+    if (Game.PainterBaker(baker) is { } painter)
+    {
+      DecalMask.Record(painter, stack);
+    }
     if (!Plugin.Cfg.DecalsOnTop.Value)
     {
       return;
