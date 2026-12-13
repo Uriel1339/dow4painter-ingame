@@ -24,7 +24,7 @@ internal static class PaletteSection
   const string SectionName = "DoW4Painter_MyPalette";
   const string SwatchPrefix = "DoW4Palette_";
 
-  /// <summary>A section of ready-made styles above My Palette (a copy of its section without the "+").</summary>
+  /// <summary>A section of styles above My Palette (a copy of its section, without the "+" unless it has Add).</summary>
   sealed class Extra
   {
     public string Name = "";
@@ -34,11 +34,37 @@ internal static class PaletteSection
     public Func<bool> Enabled = () => true;
     public Func<List<(string Id, string Name, JsonElement Style)>> Items = () => new();
     public Action<string> Click = _ => { };
+    /// <summary>The section's own "+" (null: none).</summary>
+    public Action? Add;
+    /// <summary>A title that follows what's on show (null: Title).</summary>
+    public Func<string>? TitleOf;
+    /// <summary>What the items belong to (the unit on show): a change refills the section.</summary>
+    public Func<string> Key = () => "";
+    public string LastKey = "";
+    public TMP_Text? Header;
+    public string ShownTitle = "";
+    public string? FlashText;
+    public float FlashUntil;
     public GameObject? Go;
     public Transform? Grid;
     public GameObject? Template;
     public int Count = -1;
   }
+
+  /// <summary>"Intercessor Palette": the styles saved for the unit on show (UnitPalette; Andreas, Dec 11).</summary>
+  static readonly Extra UnitSection = new()
+  {
+    Name = "DoW4Painter_UnitPalette",
+    Title = "Unit Palette",
+    Prefix = "DoW4Unit_",
+    Open = true,
+    Enabled = () => UnitPalette.Archetype != null,
+    Items = () => UnitPalette.Items.Select(e => (e.Id, e.Name, JsonSerializer.SerializeToElement(e.Style))).ToList(),
+    Click = UnitPalette.Add,
+    Add = () => UnitPalette.SaveSelected(),
+    TitleOf = () => UnitPalette.Items.Count == 0 ? UnitPalette.Title + ": + saves the selected style" : UnitPalette.Title,
+    Key = () => UnitPalette.Archetype ?? "",
+  };
 
   static readonly Extra CommunitySection = new()
   {
@@ -63,7 +89,7 @@ internal static class PaletteSection
   };
 
   // Top to bottom, above My Palette.
-  static readonly Extra[] Extras = { CommunitySection, CitadelSection };
+  static readonly Extra[] Extras = { UnitSection, CommunitySection, CitadelSection };
   static GameObject? _section;
   static GameObject? _template;
   static Transform? _grid;
@@ -74,6 +100,7 @@ internal static class PaletteSection
   static GameObject? _custom;
   static TMP_InputField? _rename;
   static string? _renameId;
+  static bool _renameUnit;
   static int _renameFrames;
   static bool _loggedColors;
 
@@ -135,7 +162,15 @@ internal static class PaletteSection
     {
       if (!x.Enabled())
       {
+        if (x.Go != null && !x.Go.WasCollected && x.Go.activeSelf)
+        {
+          x.Go.SetActive(false);
+        }
         continue;
+      }
+      if (x.Go != null && !x.Go.WasCollected && !x.Go.activeSelf)
+      {
+        x.Go.SetActive(true);
       }
       if (x.Go == null || x.Go.WasCollected || x.Go.transform.parent.Pointer != _section.transform.parent.Pointer)
       {
@@ -149,10 +184,17 @@ internal static class PaletteSection
       {
         x.Go.transform.SetSiblingIndex(below.transform.GetSiblingIndex());
       }
-      // A folded section fills when it's opened.
-      if (x.Open && x.Count != x.Items().Count)
+      // A folded section fills when it's opened; one whose items belong to the unit on show also when the unit changes.
+      var key = x.Key();
+      if (x.Open && (x.Count != x.Items().Count || key != x.LastKey))
       {
         FillExtra(x);
+      }
+      x.LastKey = key;
+      var flashing = x.FlashText != null && Time.unscaledTime < x.FlashUntil;
+      if (x.TitleOf != null && x.Header != null && !x.Header.WasCollected && (flashing ? x.FlashText! : x.TitleOf()) is var title && title != x.ShownTitle)
+      {
+        x.Header.text = x.ShownTitle = title;
       }
       below = x.Go;
     }
@@ -179,14 +221,39 @@ internal static class PaletteSection
     var c = SwatchAt(point);
     if (c != null)
     {
-      StartRename(c, c.name[SwatchPrefix.Length..]);
+      StartRename(c, c.name[SwatchPrefix.Length..], false);
+      return;
+    }
+    var u = UnitSwatchAt(point);
+    if (u != null)
+    {
+      StartRename(u, u.name[UnitSection.Prefix.Length..], true);
     }
   }
 
-  static void StartRename(Transform swatch, string id)
+  /// <summary>The unit palette swatch at a screen point, if any.</summary>
+  static Transform? UnitSwatchAt(Vector2 point)
+  {
+    var grid = UnitSection.Grid;
+    if (grid == null || grid.WasCollected || !grid.gameObject.activeInHierarchy)
+    {
+      return null;
+    }
+    for (var i = 0; i < grid.childCount; i++)
+    {
+      var c = grid.GetChild(i);
+      if (c.name.StartsWith(UnitSection.Prefix) && c.gameObject.activeInHierarchy && Over(c.gameObject, point))
+      {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  static void StartRename(Transform swatch, string id, bool unit)
   {
     EndRename(false);
-    var entry = Palette.Items.Find(x => x.Id == id);
+    var entry = unit ? UnitPalette.Find(id) : Palette.Items.Find(x => x.Id == id);
     var label = swatch.GetComponentInChildren(Il2CppType.Of<TMP_Text>(), true)?.Cast<TMP_Text>();
     if (entry == null || label == null)
     {
@@ -224,6 +291,7 @@ internal static class PaletteSection
     input.ActivateInputField();
     _rename = input;
     _renameId = id;
+    _renameUnit = unit;
     _renameFrames = 0;
     Flash("Enter saves · empty name removes");
   }
@@ -267,7 +335,18 @@ internal static class PaletteSection
     {
       return;
     }
-    if (name == "")
+    if (_renameUnit)
+    {
+      if (name == "")
+      {
+        UnitPalette.Delete(id);
+      }
+      else
+      {
+        UnitPalette.Rename(id, name);
+      }
+    }
+    else if (name == "")
     {
       Palette.Delete(id);
     }
@@ -379,6 +458,12 @@ internal static class PaletteSection
       {
         x.Template = c.gameObject;
       }
+      else if (x.Add != null && c.name.StartsWith("ColorBlobInteractable_AddButton"))
+      {
+        // The copy keeps My Palette's "+" without its click (listeners added at run time aren't copied).
+        var add = x.Add;
+        OnClick(c.gameObject, () => add());
+      }
       else
       {
         Object.DestroyImmediate(c.gameObject);
@@ -392,7 +477,9 @@ internal static class PaletteSection
         var text = t.Cast<TMP_Text>();
         if (!string.IsNullOrWhiteSpace(text.text))
         {
-          text.text = x.Title;
+          text.text = x.ShownTitle = x.TitleOf?.Invoke() ?? x.Title;
+          text.overflowMode = TextOverflowModes.Ellipsis;
+          x.Header = text;
         }
       }
       OnClick(header.gameObject, () =>
@@ -543,6 +630,13 @@ internal static class PaletteSection
   static float _flashUntil;
   static string? _hoverHint;
   static Transform? _addButton;
+
+  /// <summary>A short message in the unit palette's header for a few seconds.</summary>
+  internal static void FlashUnit(string message)
+  {
+    UnitSection.FlashText = UnitPalette.UnitName + ": " + message;
+    UnitSection.FlashUntil = Time.unscaledTime + 4f;
+  }
 
   /// <summary>A short message in the section's header for a few seconds (what a click or drop just did).</summary>
   internal static void Flash(string message)

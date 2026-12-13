@@ -786,8 +786,7 @@ internal static class NativePanel
     var shotRow = Row(box, 32);
     Btn(shotRow, "Take screenshot", TakeShot, 180, Look.Normal);
     _agreeFill = Check(shotRow, "The screenshots are OK to share", ToggleAgree);
-    _strip = Row(box, 96);
-    _strip.GetComponent(Il2CppType.Of<HorizontalLayoutGroup>())!.Cast<HorizontalLayoutGroup>().childForceExpandHeight = false;
+    _strip = Column(box, "Shots");
     ShowShots();
 
     Spacer(box, true);
@@ -877,7 +876,9 @@ internal static class NativePanel
     });
   }
 
-  /// <summary>The screenshots taken so far, small; clicking one removes it.</summary>
+  /// <summary>The screenshots taken so far, small, three to a row in the panel's width, each in its own proportions;
+  /// clicking one removes it. (A row of fixed 160 px cells pushed the whole Share view wider than the panel, and the
+  /// pictures were squeezed to 16:9; Andreas, Dec 10: "screenshots seem to stretch and not align in rows".)</summary>
   static void ShowShots()
   {
     if (_shotsCaption != null)
@@ -894,19 +895,38 @@ internal static class NativePanel
     {
       Object.Destroy(_strip.GetChild(i).gameObject);
     }
-    for (var i = 0; i < Shots.Count; i++)
+    const int perRow = 3;
+    RectTransform? row = null;
+    for (var i = 0; i < (Shots.Count + perRow - 1) / perRow * perRow; i++)
     {
+      if (i % perRow == 0)
+      {
+        row = Row(_strip, 140);
+      }
+      // Cells share the row's width (no minimum, so the row never outgrows the panel); empty ones keep the columns.
+      var cell = Node("Shot", row!);
+      var l = Layout(cell.gameObject);
+      l.minWidth = 0;
+      l.preferredWidth = 0;
+      l.flexibleWidth = 1;
+      if (i >= Shots.Count)
+      {
+        continue;
+      }
       var at = i;
-      var cell = Node("Shot", _strip);
-      Width(cell.gameObject, 160);
-      Height(cell.gameObject, 90);
-      var raw = Add<RawImage>(cell.gameObject);
-      raw.texture = Shots[i].Tex;
-      var b = Add<Button>(cell.gameObject);
+      var tex = Shots[i].Tex;
+      var pic = Node("Picture", cell);
+      Stretch(pic, 0);
+      var fit = Add<AspectRatioFitter>(pic.gameObject);
+      fit.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+      fit.aspectRatio = tex.height > 0 ? (float)tex.width / tex.height : 16f / 9f;
+      var raw = Add<RawImage>(pic.gameObject);
+      raw.texture = tex;
+      var b = Add<Button>(pic.gameObject);
       b.targetGraphic = raw;
       Hover(b);
       b.onClick.AddListener((UnityEngine.Events.UnityAction)new Action(() => RemoveShot(at)));
-      Frame(cell.gameObject, LineColor);
+      Frame(pic.gameObject, LineColor);
     }
   }
 

@@ -37,6 +37,11 @@ Copy-Item (Join-Path $out "DoW4Painter.InGame.dll"), (Join-Path $out "Microsoft.
 if (-not (Test-Path $Freehand)) { throw "no Freehand DLL at $Freehand (copy the verified build to dow4-mods\Freehand\release first)" }
 Write-Host "Freehand DLL: $((Get-Item $Freehand).LastWriteTime)"
 Copy-Item $Freehand $target
+# The Studio's shaders (anime look, photo studio backgrounds): the AssetBundle built by shaders\build.sh, loaded from
+# next to the DLL (Studio.Anime).
+$shaders = Join-Path $root "shaders\bundles\dow4painter-shaders"
+if (-not (Test-Path $shaders)) { throw "no shader bundle at $shaders (build it with shaders\build.sh)" }
+Copy-Item $shaders $target
 Copy-Item (Join-Path $root "package\LICENSE-WebView2.txt"), (Join-Path $root "package\NOTICE-WebView2.txt") $target
 (Get-Content (Join-Path $root "package\README.txt") -Raw).Replace("{{VERSION}}", $version) | Set-Content (Join-Path $target "README.txt") -NoNewline
 $patchers = Join-Path $stage "BepInEx\patchers\DoW4Painter"

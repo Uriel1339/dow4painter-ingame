@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>DoW4Painter.InGame</AssemblyName>
-    <Version>0.8.0</Version>
+    <Version>0.9.0</Version>
     <Product>DoW4 Painter In-Game</Product>
     <Company>dow4painter.com</Company>
     <RootNamespace>DoW4Painter.InGame</RootNamespace>
@@ -51,6 +51,8 @@
     <Reference Include="KingArt.Dow.Vfx.Code.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Dow.Vfx.Code.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Unity.RenderPipelines.Core.Runtime"><HintPath>$(GameDir)\BepInEx\interop\Unity.RenderPipelines.Core.Runtime.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Unity.RenderPipelines.HighDefinition.Runtime"><HintPath>$(GameDir)\BepInEx\interop\Unity.RenderPipelines.HighDefinition.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.Entities"><HintPath>$(GameDir)\BepInEx\interop\Unity.Entities.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.AssetBundleModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.AssetBundleModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.UIModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.UIModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.ImageConversionModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.ScreenCaptureModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.ScreenCaptureModule.dll</HintPath><Private>false</Private></Reference>
@@ -63,6 +65,8 @@
     <Reference Include="KingArt.PlatformToolkit.Internal"><HintPath>$(GameDir)\BepInEx\interop\KingArt.PlatformToolkit.Internal.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.Ui.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Ui.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.GameCore.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.GameCore.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.localization.Internal"><HintPath>$(GameDir)\BepInEx\interop\KingArt.localization.Internal.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.localization.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.localization.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.BattleLib.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.BattleLib.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.Serialization.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Serialization.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Dow4.ArmyPainter.Standalone"><HintPath>$(GameDir)\BepInEx\interop\Dow4.ArmyPainter.Standalone.dll</HintPath><Private>false</Private></Reference>

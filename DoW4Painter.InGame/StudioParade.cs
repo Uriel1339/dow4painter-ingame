@@ -44,6 +44,10 @@ internal static partial class Studio
     }
 
     static readonly List<Statue> Statues = new();
+
+    /// <summary>The copies standing in the parade (effects left out), for Anime's model boxes.</summary>
+    internal static IEnumerable<GameObject> Roots() =>
+      Statues.Where(s => !s.IsEffect && s.Root != null && !s.Root.WasCollected && s.Root.activeInHierarchy).Select(s => s.Root).ToList();
     static GameObject? _holder;
     static Vector3 _origin;
     static Vector3 _toCam = Vector3.back;
@@ -223,6 +227,26 @@ internal static partial class Studio
       {
         Object.Destroy(s.Root);
       }
+    }
+
+    /// <summary>The Painter closes: copies and effects are saved as the autosave diorama and cleared, so the Painter opens
+    /// clean next time (Garessta, Dec 10: after closing and opening the Painter "the minis just wont load" until Clear).</summary>
+    internal static void PainterClosed()
+    {
+      if (Statues.Count == 0)
+      {
+        return;
+      }
+      try
+      {
+        var saved = Diorama.Save(Diorama.AutosaveName);
+        Plugin.Logger.LogInfo($"Parade: {Statues.Count} pieces {(saved ? "saved as \"" + Diorama.AutosaveName + "\" and " : "")}cleared as the Painter closed");
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Parade: autosave failed: " + e.Message);
+      }
+      Clear();
     }
 
     internal static void Clear()

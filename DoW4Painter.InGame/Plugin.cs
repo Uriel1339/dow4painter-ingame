@@ -5,6 +5,8 @@ using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
 using Il2CppInterop.Runtime.Injection;
 
+[assembly: System.Reflection.AssemblyMetadata("Author", "Uriel1339 (dow4painter.com)")]
+
 namespace DoW4Painter.InGame;
 
 /// <summary>
@@ -17,10 +19,11 @@ namespace DoW4Painter.InGame;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.8.0";
+  public const string Version = "0.9.0";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
+  internal static BepInEx.Configuration.ConfigFile ConfigFile = null!;
   /// <summary>Folder of this DLL (BepInEx/plugins/DoW4Painter): WebView2Loader.dll lives here.</summary>
   internal static string Folder = "";
 
@@ -28,6 +31,7 @@ public class Plugin : BasePlugin
   {
     Logger = Log;
     Folder = Path.GetDirectoryName(typeof(Plugin).Assembly.Location) ?? Paths.PluginPath;
+    ConfigFile = Config;
     Cfg = new Settings(Config);
     ClassInjector.RegisterTypeInIl2Cpp<Driver>();
     var harmony = new Harmony(Guid);
@@ -93,7 +97,11 @@ public class Plugin : BasePlugin
       harmony.PatchAll(typeof(Studio.Parts));
       harmony.PatchAll(typeof(Studio.DecalStore));
       harmony.PatchAll(typeof(Studio.DecalShare));
+      harmony.PatchAll(typeof(Studio.DecalFinish));
+      harmony.PatchAll(typeof(SchemeExtras.BattleHook));
       harmony.PatchAll(typeof(MaskClean));
+      harmony.PatchAll(typeof(Units));
+      harmony.PatchAll(typeof(AutoParts));
     }
     catch (Exception e)
     {
@@ -108,6 +116,15 @@ public class Plugin : BasePlugin
     {
       // Optional: without it, skirmish AI armies keep the game's colours.
       Logger.LogWarning("AI scheme hooks unavailable: " + e.Message);
+    }
+    try
+    {
+      harmony.PatchAll(typeof(ArmyColours));
+    }
+    catch (Exception e)
+    {
+      // Optional: without it, battles keep the game's choice of schemes.
+      Logger.LogWarning("Army colours hooks unavailable: " + e.Message);
     }
     if (Cfg.DevBridge.Value)
     {
@@ -154,7 +171,9 @@ internal sealed class Settings
   internal readonly ConfigEntry<int> ParadeMemoryMb;
   internal readonly ConfigEntry<float> CloseUpDetail;
   internal readonly ConfigEntry<bool> DecalRing;
+  internal readonly ConfigEntry<bool> DeselectAfterPaint;
   internal readonly ConfigEntry<bool> CleanModMasks;
+  internal readonly ConfigEntry<bool> ExtraUnits;
   internal readonly ConfigEntry<bool> ShareDecals;
   internal readonly ConfigEntry<string> Backdrop;
   internal readonly ConfigEntry<int> FreeCamVk;
@@ -164,46 +183,83 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> CommunityPalette;
   internal readonly ConfigEntry<bool> PatternSurface;
   internal readonly ConfigEntry<bool> DevBridge;
+  internal readonly ConfigEntry<bool> CampaignOwnScheme;
+  internal readonly ConfigEntry<bool> CampaignOtherArmies;
+  internal readonly ConfigEntry<bool> AiRandomSchemes;
+  internal readonly ConfigEntry<bool> GuardVehicles;
+  internal readonly ConfigEntry<bool> StyleLabel;
+  internal readonly ConfigEntry<int> EditStyleVk;
+  internal readonly ConfigEntry<bool> StyleCopyKeys;
+  internal readonly ConfigEntry<bool> OtherFactionUnits;
+  internal readonly ConfigEntry<int> DirtUpVk;
+  internal readonly ConfigEntry<int> DirtDownVk;
+  internal readonly ConfigEntry<float> AdjustStep;
+  internal readonly ConfigEntry<string> DirtLayer;
+
+  // DoW4 MCM (in-game settings menu, Nexus mod 32) reads these tags: "Advanced" starts a setting collapsed,
+  // RequiresRestart says the game must restart for a change. Ranges show as sliders there.
+  const string Adv = "Advanced";
+  const string Restart = "DoW4.MCM.RequiresRestart";
+
+  static ConfigDescription D(string text, AcceptableValueBase? values = null, params object[] tags) => new(text, values, tags);
+
+  static AcceptableValueRange<float> Fraction => new(0f, 1f);
 
   internal Settings(ConfigFile c)
   {
-    Site = c.Bind("Site", "Url", "https://dow4painter.com/", "DoW4 Painter address.");
+    Site = c.Bind("Site", "Url", "https://dow4painter.com/", D("DoW4 Painter address.", null, Adv, Restart));
     HotkeyVk = c.Bind("Panel", "HotkeyVirtualKey", 0x78, "Windows virtual-key code that opens and closes the panel in the Painter (0x78 = F9).");
     TabAnchor = c.Bind("Tab", "AnchorLabels", "advanced|erweitert|avancé|avanzado|avanzate|zaawansowany|расширенный",
-      "Text of the Painter tab the DoW4 Painter tab is placed after (any of these, any case).");
+      D("Text of the Painter tab the DoW4 Painter tab is placed after (any of these, any case).", null, Adv));
     TabSibling = c.Bind("Tab", "SiblingLabels", "basic|einfach|basique|básico|base|podstawowy|базовый",
-      "Text of the Painter tab that sits in the same tab bar (used to find the bar).");
-    TabLabel = c.Bind("Tab", "Label", "DoW4Painter.com", "Label of the tab.");
-    PanelSide = c.Bind("Panel", "Side", "Left", "Left: the panel opens over the Painter's menus. Right: it opens on the right, so the Styles stay in view. The panel's swap button switches it.");
-    PanelLeft = c.Bind("Panel", "Left", 0.004f, "Panel position and size as fractions of the game window (Left is the gap to the window edge, on either side).");
-    PanelTop = c.Bind("Panel", "Top", 0.148f, "");
-    PanelWidth = c.Bind("Panel", "Width", 0.34f, "");
-    PanelHeight = c.Bind("Panel", "Height", 0.832f, "");
-    ShotRight = c.Bind("Screenshot", "Right", 0.885f, "Screenshot area for \"Take screenshot from the game\": starts at the panel's right edge, ends at these fractions of the game window (right, top, bottom).");
-    ShotTop = c.Bind("Screenshot", "Top", 0.22f, "");
-    ShotBottom = c.Bind("Screenshot", "Bottom", 0.94f, "");
-    RunCleanup = c.Bind("Screenshot", "DeleteRedeemedSchemes", true, "Screenshot run: delete the schemes the run redeemed from your Army Painter list once their screenshot is taken. Never schemes you had before the run, never an army's active scheme; the run's last scheme stays.");
-    RunMemoryLimitMb = c.Bind("Screenshot", "MemoryLimitMB", 26000, "Screenshot run: the page pauses the run when the game uses more memory than this (MB) or the PC's memory is 90% full, so you can restart the game before it runs out.");
+      D("Text of the Painter tab that sits in the same tab bar (used to find the bar).", null, Adv));
+    TabLabel = c.Bind("Tab", "Label", "DoW4Painter.com", D("Label of the tab.", null, Adv));
+    PanelSide = c.Bind("Panel", "Side", "Left", D("Left: the panel opens over the Painter's menus. Right: it opens on the right, so the Styles stay in view. The panel's swap button switches it.", new AcceptableValueList<string>("Left", "Right")));
+    PanelLeft = c.Bind("Panel", "Left", 0.004f, D("Panel position and size as fractions of the game window (Left is the gap to the window edge, on either side).", Fraction, Adv));
+    PanelTop = c.Bind("Panel", "Top", 0.148f, D("The panel's top edge, as a fraction of the game window's height.", Fraction, Adv));
+    PanelWidth = c.Bind("Panel", "Width", 0.34f, D("The panel's width, as a fraction of the game window's width.", Fraction, Adv));
+    PanelHeight = c.Bind("Panel", "Height", 0.832f, D("The panel's height, as a fraction of the game window's height.", Fraction, Adv));
+    ShotRight = c.Bind("Screenshot", "Right", 0.885f, D("Screenshot area for \"Take screenshot from the game\": starts at the panel's right edge, ends at these fractions of the game window (right, top, bottom).", Fraction, Adv));
+    ShotTop = c.Bind("Screenshot", "Top", 0.22f, D("The screenshot area's top edge, as a fraction of the game window's height.", Fraction, Adv));
+    ShotBottom = c.Bind("Screenshot", "Bottom", 0.94f, D("The screenshot area's bottom edge, as a fraction of the game window's height.", Fraction, Adv));
+    RunCleanup = c.Bind("Screenshot", "DeleteRedeemedSchemes", true, D("Screenshot run (site staff): delete the schemes the run redeemed from your Army Painter list once their screenshot is taken. Never schemes you had before the run, never an army's active scheme; the run's last scheme stays.", null, Adv));
+    RunMemoryLimitMb = c.Bind("Screenshot", "MemoryLimitMB", 26000, D("Screenshot run (site staff): the page pauses the run when the game uses more memory than this (MB) or the PC's memory is 90% full, so you can restart the game before it runs out.", new AcceptableValueRange<int>(4000, 65536), Adv));
     StudioEnabled = c.Bind("Studio", "Enabled", true, "The Studio on the right of the Painter: free camera, poses, lighting, parade, hide UI.");
-    StudioRight = c.Bind("Studio", "Right", 0.88f, "The Studio panel's right edge, top and width as fractions of the game window.");
-    StudioTop = c.Bind("Studio", "Top", 0.27f, "");
-    StudioWidth = c.Bind("Studio", "Width", 0.155f, "");
-    Backdrop = c.Bind("Studio", "Backdrop", "Highland", new ConfigDescription("The Painter's scene, loaded when the game starts: Highland (the game's), Iceland or Wasteland.", new AcceptableValueList<string>("Highland", "Iceland", "Wasteland")));
+    StudioRight = c.Bind("Studio", "Right", 0.995f, D("The Studio panel's right edge, top and width as fractions of the game window.", Fraction, Adv));
+    StudioTop = c.Bind("Studio", "Top", 0.27f, D("The Studio panel's top edge, as a fraction of the game window's height.", Fraction, Adv));
+    StudioWidth = c.Bind("Studio", "Width", 0.22f, D("The Studio panel's width, as a fraction of the game window's width.", Fraction, Adv));
+    Backdrop = c.Bind("Studio", "Backdrop", "Highland", D("The Painter's scene, loaded when the game starts: Highland (the game's), Iceland or Wasteland.", new AcceptableValueList<string>("Highland", "Iceland", "Wasteland"), Restart));
     ShareDecals = c.Bind("Studio", "ShareDecals", true, "Your decal changes and freehand paint go to dow4painter.com with each scheme code you create, and codes you redeem bring theirs (only the decal data, the paint masks and a random key of this install are sent).");
+    ExtraUnits = c.Bind("Painter", "ExtraUnits", true, "Units the game has but doesn't list in the Painter: The Lion with the Space Marines, the Canoptek Scarabs with the Necrons, and the Astra Militarum (Imperial Guard) as a fifth army with a Cadian army base.");
     CleanModMasks = c.Bind("Studio", "CleanModMasks", true, "Part masks of mod models (not the game's own, e.g. God Machines' Warlord Titan): one-texel specks and holes take the part around them when the Painter loads the model, so the selection outline and the paint follow the parts.");
+    DeselectAfterPaint = c.Bind("Studio", "DeselectAfterPaint", true, "After a style paints the selected parts, the selection and its highlight clear, so the paint shows (Andreas, Dec 11). Off: the parts stay selected for the next style.");
     DecalRing = c.Bind("Studio", "DecalRing", true, "The gold ring on the picked decal while the Studio's Decals section is open (the Ring button there switches it).");
-    CloseUpDetail = c.Bind("Studio", "CloseUpDetail", 1f, new ConfigDescription("Texture size of the unit on show in the Painter, times the game's (1 = the game's 4096 x 2048). 2 is an experiment: it bakes at 8192 x 4096 but currently breaks the textures (faceted shading, blotches), so leave it at 1.", new AcceptableValueRange<float>(1f, 2f)));
-    ParadeMemoryMb = c.Bind("Studio", "ParadeMemoryMB", 0, "Graphics memory the parade's copies may use, in MB (each copy has full-size textures, about 50 to 250 MB). 0: a quarter of the graphics card's memory.");
+    CloseUpDetail = c.Bind("Studio", "CloseUpDetail", 1f, D("Texture size of the unit on show in the Painter, times the game's (1 = the game's 4096 x 2048). 2 is an experiment: it bakes at 8192 x 4096 but currently breaks the textures (faceted shading, blotches), so leave it at 1.", new AcceptableValueRange<float>(1f, 2f), Adv));
+    ParadeMemoryMb = c.Bind("Studio", "ParadeMemoryMB", 0, D("Graphics memory the parade's copies may use, in MB (each copy has full-size textures, about 50 to 250 MB). 0: a quarter of the graphics card's memory.", new AcceptableValueRange<int>(0, 32768), Adv));
     FreeCamVk = c.Bind("Studio", "FreeCameraKey", 0x77, "Virtual-key code that turns the free camera on and off (0x77 = F8).");
     HideUiVk = c.Bind("Studio", "PictureKey", 0x76, "Virtual-key code that saves a picture without the UI to Pictures\\DoW4 Painter (0x76 = F7).");
     UiOffVk = c.Bind("Studio", "UiOffKey", 0x75, "Virtual-key code that turns all UI off and on for taking pictures (0x75 = F6).");
+    // Armies in your colours (ArmyColours).
+    CampaignOwnScheme = c.Bind("Armies", "CampaignOwnScheme", false, "Campaign battles: your army wears your scheme (your active scheme for its faction) instead of the story colours. Also a checkbox on the campaign screens.");
+    CampaignOtherArmies = c.Bind("Armies", "CampaignOtherArmies", false, "Campaign battles: armies of the other factions wear your active scheme for their faction too (armies of your own faction keep the story colours). Also a checkbox on the campaign screens.");
+    AiRandomSchemes = c.Bind("Armies", "AiRandomSchemes", false, "AI armies with no scheme chosen (skirmish, battles started by other mods such as conquest campaigns, and campaign enemies with CampaignOtherArmies) wear a random one of your schemes for their faction, the same for the whole battle.");
+    // Style tools (Studio.StyleTools): off by themselves while Painter Pivots is installed (same keys, its own label).
+    StyleLabel = c.Bind("Style tools", "Label", true, "In the Advanced painter, a label at the cursor names the style of the part under it: swatch, name, surface, where it comes from and how many parts use it. Off while Painter Pivots is installed.");
+    EditStyleVk = c.Bind("Style tools", "EditKey", 0x46, "Virtual-key code that opens the editor of the style under the cursor (0x46 = F).");
+    OtherFactionUnits = c.Bind("Armies", "OtherFactionUnits", false, D("Experimental: units of another faction in your army (e.g. Astra Militarum trained at the Astra Field HQ mod's Space Marine or Mechanicus HQ) drawn in your active scheme for their faction, with paint parts made for their battle models.", null, Adv));
+    StyleCopyKeys = c.Bind("Style tools", "CopyPasteKeys", true, "Ctrl+C over a part copies its style; Ctrl+V over another part paints it with that style (that part only); Ctrl+Shift+V gives the style under the cursor the copied values (every part with it).");
+    DirtUpVk = c.Bind("Style tools", "DirtUpKey", 0x21, "Virtual-key code that adds dirt to all styles (0x21 = Page Up).");
+    DirtDownVk = c.Bind("Style tools", "DirtDownKey", 0x22, "Virtual-key code that takes dirt off all styles (0x22 = Page Down).");
+    AdjustStep = c.Bind("Style tools", "Step", 0.1f, D("Change per click or key press in Adjust all styles (0.1 = 10%).", new AcceptableValueRange<float>(0.01f, 1f)));
+    DirtLayer = c.Bind("Style tools", "DirtLayer", "Dirt", D("The effect layer the Dirt row moves: its title in the style editor, or its number 1-4.", null, Adv));
+    GuardVehicles = c.Bind("Painter", "GuardVehicles", false, D("Experimental: the Imperial Guard's Sentinels and Rogal Dorn in the Painter's Astra Militarum list (with ExtraUnits). Off until painting them is verified.", null, Adv));
     CitadelColors = c.Bind("Painter", "CitadelColors", true, "Adds the Citadel paint colours at the end of the Painter's colour list, and the Citadel Palette (a ready-made style per paint) above My Palette.");
     PatternSurface = c.Bind("Painter", "PatternSurface", true, "Adds the game's hidden Pattern surface type (a texture pattern in two colours) to the style editor's surface types. Experimental.");
     CommunityPalette = c.Bind("Painter", "CommunityPalette", true, "Shows the Community Palette (ready-made styles from dow4painter.com) above My Palette.");
-    DevBridge = c.Bind("Dev", "Bridge", false, "For testing the mod: run commands from BepInEx/config/DoW4Painter/dev-cmd.txt (see DevBridge.cs).");
+    DevBridge = c.Bind("Dev", "Bridge", false, D("For testing the mod: run commands from BepInEx/config/DoW4Painter/dev-cmd.txt (see DevBridge.cs).", null, Adv, Restart));
     OpenUploadOnNewCode = c.Bind("Sharing", "OpenUploadOnNewCode", true, "After you create a scheme code, open Upload with it filled in.");
     AutoRedeem = c.Bind("Sharing", "AutoRedeem", false, "Press Redeem automatically after a code from the site is put in the Redeem box.");
-    RunTab = c.Bind("Panel", "ScreenshotRunTab", false, "Site staff: a Screenshot run tab in the native panel (opens the run in the browser panel, where you are logged in as staff).");
+    RunTab = c.Bind("Panel", "ScreenshotRunTab", false, D("Site staff: a Screenshot run tab in the native panel (opens the run in the browser panel, where you are logged in as staff).", null, Adv));
     NativePanel = c.Bind("Panel", "Native", true, "true: the tab and F9 open the panel drawn by the game (works in exclusive fullscreen). false: the browser panel (the whole website). The native panel's Website button opens the browser panel either way.");
   }
 

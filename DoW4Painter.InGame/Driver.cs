@@ -30,6 +30,15 @@ internal class Driver : MonoBehaviour
   bool _hotkeyHeld;
   bool _saveHeld;
   bool _selectAllHeld;
+  bool _editHeld, _copyHeld, _pasteHeld, _dirtUpHeld, _dirtDownHeld;
+
+  static void SayIf(string? text)
+  {
+    if (!string.IsNullOrEmpty(text))
+    {
+      StudioPanel.Say(text);
+    }
+  }
   bool _rightHeld;
   bool _mouseHeld;
   bool _nativeHeld;
@@ -92,6 +101,7 @@ internal class Driver : MonoBehaviour
       Guard(() => open = PainterTab.Ensure());
       _painterOpen = open;
       Guard(AiSchemes.LobbyTick);
+      Guard(CampaignSwitch.Tick);
       if (!open)
       {
         // The Painter closed: the Studio puts the camera, lights and UI back.
@@ -219,6 +229,7 @@ internal class Driver : MonoBehaviour
         var leftDown = Native.KeyHeld(0x01);
         var rightDown = Native.KeyHeld(0x02);
         Guard(() => Studio.DecalPlace.Pointer(leftDown, rightDown, Native.CursorInGame()));
+        Guard(() => Studio.Parts.Pointer(leftDown, rightDown, Native.CursorInGame()));
       }
       // Shift+A: every part of the unit (not while the free camera uses A, nor while a text field takes the key).
       var all = _painterOpen && Native.KeyHeld(0x10) && Native.KeyHeld(0x41) && !Native.KeyHeld(0x11) && !Studio.FreeCam.On && !Typing();
@@ -227,6 +238,49 @@ internal class Driver : MonoBehaviour
         Guard(() => StudioPanel.Say(Studio.Parts.SelectAll()));
       }
       _selectAllHeld = all;
+      // Style tools on the model (Studio.StyleTools): the label at the cursor; F edits the style under it, Ctrl+C copies
+      // it, Ctrl+V paints the part under the cursor with it (Ctrl+Shift+V: that part's style takes its values);
+      // PageUp / PageDown step the dirt of all styles. Off while the free camera or a text field has the keys.
+      var cursor = Native.CursorInGame();
+      if (_painterOpen)
+      {
+        Guard(() => Studio.StyleTools.Tick(cursor));
+        Guard(() => Studio.SchemeAdjust.Tick(Native.KeyHeld(0x01)));
+      }
+      var keysFree = _painterOpen && Studio.StyleTools.On && !Studio.FreeCam.On && !Typing() && !StudioPanel.Over(cursor);
+      var ctrlKey = Native.KeyHeld(0x11);
+      var alt = Native.KeyHeld(0x12);
+      var shiftKey = Native.KeyHeld(0x10);
+      var edit = keysFree && !ctrlKey && !alt && !shiftKey && Native.KeyHeld(Plugin.Cfg.EditStyleVk.Value);
+      if (edit && !_editHeld)
+      {
+        Guard(() => SayIf(Studio.StyleTools.Edit()));
+      }
+      _editHeld = edit;
+      var copy = keysFree && Plugin.Cfg.StyleCopyKeys.Value && ctrlKey && !alt && Native.KeyHeld(0x43);
+      if (copy && !_copyHeld)
+      {
+        Guard(() => SayIf(Studio.StyleTools.Copy()));
+      }
+      _copyHeld = copy;
+      var paste = keysFree && Plugin.Cfg.StyleCopyKeys.Value && ctrlKey && !alt && Native.KeyHeld(0x56);
+      if (paste && !_pasteHeld)
+      {
+        Guard(() => SayIf(Studio.StyleTools.Paste(shiftKey)));
+      }
+      _pasteHeld = paste;
+      var dirtUp = keysFree && !ctrlKey && !alt && Native.KeyHeld(Plugin.Cfg.DirtUpVk.Value);
+      if (dirtUp && !_dirtUpHeld)
+      {
+        Guard(() => Studio.SchemeAdjust.Step(Studio.SchemeAdjust.Kind.Dirt, 1));
+      }
+      _dirtUpHeld = dirtUp;
+      var dirtDown = keysFree && !ctrlKey && !alt && Native.KeyHeld(Plugin.Cfg.DirtDownVk.Value);
+      if (dirtDown && !_dirtDownHeld)
+      {
+        Guard(() => Studio.SchemeAdjust.Step(Studio.SchemeAdjust.Kind.Dirt, -1));
+      }
+      _dirtDownHeld = dirtDown;
       var left = Native.KeyHeld(0x01);
       Guard(() => PaletteSection.Pointer(left, Native.CursorInGame()));
       var right = Native.KeyHeld(0x02);

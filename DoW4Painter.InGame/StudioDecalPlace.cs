@@ -55,14 +55,15 @@ internal static partial class Studio
         StudioPanel.Say(why);
         return;
       }
-      if (what == "move" && !Decals.HasPicked)
+      if ((what == "move" || what == "skip") && !Decals.HasPicked)
       {
         StudioPanel.Say("Pick a decal first");
         return;
       }
       Armed = Armed == what ? "" : what;
       StudioPanel.ShowBlocker(Armed != "");
-      StudioPanel.Say(Armed == "" ? "Placing cancelled" : "Click the model where the decal goes (right-click cancels)");
+      StudioPanel.Say(Armed == "" ? "Cancelled" : Armed == "skip" ? "Click the part the decal should leave out, like the eyes (right-click cancels)"
+        : "Click the model where the decal goes (right-click cancels)");
     }
 
     /// <summary>Every frame: the left click on the scene while armed places the decal; the right button cancels.</summary>
@@ -86,7 +87,7 @@ internal static partial class Studio
         var what = Armed;
         Armed = "";
         StudioPanel.ShowBlocker(false);
-        StudioPanel.Say(At(at, what == "move"));
+        StudioPanel.Say(what == "skip" ? Skip(at) : At(at, what == "move"));
       }
       _down = left;
     }
@@ -155,6 +156,23 @@ internal static partial class Studio
     /// <summary>The clicked part (body part, material type), when the hit's UV was found.</summary>
     internal static Vector2Int? LastPart;
 
+    /// <summary>The picked decal leaves out the part clicked (Dan [RC], Dec 10: "any way to make decal not apply on
+    /// eyes").</summary>
+    internal static string Skip(Vector2 screen)
+    {
+      var cam = Cam;
+      if (cam == null || Model == null)
+      {
+        return "Open the Painter first.";
+      }
+      LastPart = null;
+      if (Hit(cam.ScreenPointToRay(new Vector3(screen.x, screen.y, 0))) == null || LastPart is not { } part)
+      {
+        return "That's not on the model";
+      }
+      return Decals.SkipPart(part);
+    }
+
     internal static string At(Vector2 screen, bool move)
     {
       var cam = Cam;
@@ -162,20 +180,42 @@ internal static partial class Studio
       {
         return "Open the Painter first.";
       }
-      if (Hit(cam.ScreenPointToRay(new Vector3(screen.x, screen.y, 0))) is not { } hit)
+      var picked = move ? Decals.PickedPlace : null;
+      // The surface's facing is averaged over the decal's own size (a new one: about the game's 40 cm).
+      var reach = picked != null ? Mathf.Clamp(0.5f * Mathf.Max(Mathf.Abs(picked.Scale.x), Mathf.Abs(picked.Scale.y)), 0.05f, 0.6f) : 0.15f;
+      var before = LastPart;
+      if (Hit(cam.ScreenPointToRay(new Vector3(screen.x, screen.y, 0)), reach) is not { } hit)
       {
         return "That's not on the model";
       }
       var (pos, normal) = hit;
+      // Near the model's middle (its own x = 0: the game's places mirror there, the Intercessor's pads at x = -0.5 and
+      // +0.5) a decal centres on it and faces straight along it, so both halves match (Andreas, Dec 10: a helmet decal
+      // placed close to the middle hung way over one side; the slope a few centimetres off the middle tilted it).
+      var width = picked != null ? Mathf.Abs(picked.Scale.x) : 0.4f;
+      var flat = new Vector3(0, normal.y, normal.z);
+      if (Mathf.Abs(pos.x) < Mathf.Max(0.03f, 0.2f * width) && flat.magnitude > 0.3f)
+      {
+        pos.x = 0;
+        normal = flat.normalized;
+      }
       // The projector looks into the surface; its up follows the model's up (or its forward on flat tops).
       var forward = Flip ? normal : -normal;
       var up = Mathf.Abs(Vector3.Dot(forward, Vector3.up)) > 0.95f ? Vector3.forward : Vector3.up;
-      var rot = Quaternion.LookRotation(forward, up);
+      var rot = Decals.AlignToGamePlace(Quaternion.LookRotation(forward, up));
+      // A drag over the same part keeps the decal's direction while the surface faces within 45 degrees of it, so the
+      // decal slides without turning and changing shape at every step (Andreas, Dec 10: it went "sloping around wherever
+      // you put it instead of maintaining its shape and length").
+      if (picked != null && _dragging && before is { } was && LastPart is { } now && was.x == now.x
+        && Vector3.Dot(picked.Rotation * Vector3.forward, forward) > 0.7f)
+      {
+        rot = picked.Rotation;
+      }
       return move ? Decals.MovePicked(pos, rot) : Decals.AddFree(Style, pos, rot);
     }
 
     /// <summary>The point and normal, in the decal space (the mesh as modelled), of the model under the ray.</summary>
-    static (Vector3 Pos, Vector3 Normal)? Hit(Ray ray)
+    static (Vector3 Pos, Vector3 Normal)? Hit(Ray ray, float reach = 0.15f)
     {
       var o = new V3(ray.origin.x, ray.origin.y, ray.origin.z);
       var d = V3.Normalize(new V3(ray.direction.x, ray.direction.y, ray.direction.z));
@@ -239,6 +279,36 @@ internal static partial class Studio
         // The mesh's own normals (a cross product depends on the winding, which didn't hold up on these meshes).
         var bn = Copy(bind.normals, v => v);
         var n = V3.Normalize(bn[bt[bestTri]] * (1 - bestU - bestV) + bn[bt[bestTri + 1]] * bestU + bn[bt[bestTri + 2]] * bestV);
+        // The surface's facing around the click, not just under it (Dan [RC], Dec 10: an added decal "deforms ... but
+        // doesn't if it came with it default"): near a pauldron's edge the slope under the cursor projected the decal at a
+        // slant; the triangles under the decal (within reach: half its size) on the clicked body part that face the same
+        // way, weighted by their size, aim it at the pad as a whole.
+        var avg = V3.Zero;
+        var buv = bind.uv;
+        var partOf = Parts.PartLookup();
+        for (var i = 0; i + 2 < bt.Length; i += 3)
+        {
+          V3 va = bv[bt[i]], vb = bv[bt[i + 1]], vc = bv[bt[i + 2]];
+          if (V3.DistanceSquared((va + vb + vc) / 3f, pos) > reach * reach)
+          {
+            continue;
+          }
+          var tn = bn[bt[i]] + bn[bt[i + 1]] + bn[bt[i + 2]];
+          if (tn.LengthSquared() < 1e-12f || V3.Dot(V3.Normalize(tn), n) < 0.3f)
+          {
+            continue;
+          }
+          if (LastPart is { } clicked && buv != null && buv.Length == bv.Length
+            && partOf((buv[bt[i]] + buv[bt[i + 1]] + buv[bt[i + 2]]) / 3f) is { } tp && tp.x != clicked.x)
+          {
+            continue;
+          }
+          avg += V3.Normalize(tn) * V3.Cross(vb - va, vc - va).Length();
+        }
+        if (avg.LengthSquared() > 1e-12f)
+        {
+          n = V3.Normalize(avg);
+        }
         // The decal space is the mesh's own (the bake projects in it); decalcheck compares it with the game's places.
         var rp = new Vector3(pos.X, pos.Y, pos.Z);
         var rn = new Vector3(n.X, n.Y, n.Z);
@@ -357,6 +427,135 @@ internal static partial class Studio
           }
         }
       }
+    }
+
+    // Each renderer's mesh as modelled, with normals and UVs, for fitting decal depths.
+    static readonly Dictionary<IntPtr, (V3[] V, int[] T, V3[] N, Vector2[] Uv)> Shapes = new();
+
+    /// <summary>The decal's projection as deep as the surface it covers, and no deeper: a box projection paints every
+    /// surface inside it, so a deep box put the decal on the back of the neck and smeared it over a helmet's sides
+    /// (Andreas, Dec 10: the aquila "still applies at the back of the neck"). The surface counted: triangles within the
+    /// decal's width and height, on the parts its masks keep, facing it within 60 degrees (the side the surface under its
+    /// centre faces). Depth from the nearest to the farthest of them, plus a centimetre each way.</summary>
+    internal static void FitDepth(ArmyPainterSerializedDecalTarget t)
+    {
+      var model = Model;
+      if (model == null || Mathf.Abs(t.Scale.x) < 1e-4f || Mathf.Abs(t.Scale.y) < 1e-4f)
+      {
+        return;
+      }
+      if (_bindFor != model)
+      {
+        Binds.Clear();
+        Shapes.Clear();
+        _spotOn = null;
+        _spotFor = IntPtr.Zero;
+        _bindFor = model;
+      }
+      var inv = Quaternion.Inverse(t.Rotation);
+      var qi = new System.Numerics.Quaternion(inv.x, inv.y, inv.z, inv.w);
+      var centre = new V3(t.Position.x, t.Position.y, t.Position.z);
+      float hx = 0.5f * Mathf.Abs(t.Scale.x), hy = 0.5f * Mathf.Abs(t.Scale.y);
+      var fw = t.Rotation * Vector3.forward;
+      var f = V3.Normalize(new V3(fw.x, fw.y, fw.z));
+      var partOf = Parts.PartLookup();
+      int skipBody = (int)t.BodyPartMask, skipMaterial = (int)t.MaterialTypeMask;
+      var shapes = new List<(V3[] V, int[] T, V3[] N, Vector2[] Uv)>();
+      foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
+      {
+        var smr = c.Cast<SkinnedMeshRenderer>();
+        if (!smr.enabled || !smr.gameObject.activeInHierarchy || smr.sharedMesh == null)
+        {
+          continue;
+        }
+        if (!Shapes.TryGetValue(smr.Pointer, out var shape))
+        {
+          var m = BakeBindPose(smr);
+          var uv = m.uv;
+          var uvs = new Vector2[uv?.Length ?? 0];
+          for (var i = 0; i < uvs.Length; i++)
+          {
+            uvs[i] = uv![i];
+          }
+          shape = (Copy(m.vertices, v => v), m.triangles.ToArray(), Copy(m.normals, v => v), uvs);
+          UnityEngine.Object.Destroy(m);
+          Shapes[smr.Pointer] = shape;
+        }
+        // The Titan's 3 million triangles: left as they are.
+        if (shape.T.Length < 3_000_000 && shape.N.Length == shape.V.Length)
+        {
+          shapes.Add(shape);
+        }
+      }
+      // Which way the surface under the centre faces the projector (the game's places face into the surface or out of it).
+      var side = 0f;
+      var nearest = float.MaxValue;
+      foreach (var (v, tr, n, _) in shapes)
+      {
+        for (var i = 0; i + 2 < tr.Length; i += 3)
+        {
+          if (Ray3(centre - f * 0.5f, f, v[tr[i]], v[tr[i + 1]], v[tr[i + 2]], out var d, out _, out _) && MathF.Abs(d - 0.5f) < nearest)
+          {
+            nearest = MathF.Abs(d - 0.5f);
+            side = V3.Dot(n[tr[i]] + n[tr[i + 1]] + n[tr[i + 2]], -f) >= 0 ? 1f : -1f;
+          }
+        }
+      }
+      if (side == 0f)
+      {
+        return;
+      }
+      float zmin = float.MaxValue, zmax = float.MinValue;
+      var counted = 0;
+      foreach (var (v, tr, n, uv) in shapes)
+      {
+        for (var i = 0; i + 2 < tr.Length; i += 3)
+        {
+          var a = V3.Transform(v[tr[i]] - centre, qi);
+          var b = V3.Transform(v[tr[i + 1]] - centre, qi);
+          var c3 = V3.Transform(v[tr[i + 2]] - centre, qi);
+          // Its extent across the decal overlaps the decal's.
+          float lx = Math.Min(a.X, Math.Min(b.X, c3.X)), ux = Math.Max(a.X, Math.Max(b.X, c3.X));
+          float ly = Math.Min(a.Y, Math.Min(b.Y, c3.Y)), uy = Math.Max(a.Y, Math.Max(b.Y, c3.Y));
+          if (ux < -hx || lx > hx || uy < -hy || ly > hy)
+          {
+            continue;
+          }
+          var nn = n[tr[i]] + n[tr[i + 1]] + n[tr[i + 2]];
+          if (nn.LengthSquared() < 1e-12f || V3.Dot(V3.Normalize(nn), -f * side) < 0.5f)
+          {
+            continue;
+          }
+          if (uv.Length == v.Length && partOf((uv[tr[i]] + uv[tr[i + 1]] + uv[tr[i + 2]]) / 3f) is { } part
+            && (((skipBody >> part.x) & 1) != 0 || ((skipMaterial >> part.y) & 1) != 0))
+          {
+            continue;
+          }
+          // Depth of its plane over the part of it inside the decal (corners of the overlap, and its corners inside).
+          var normal = V3.Cross(b - a, c3 - a);
+          if (MathF.Abs(normal.Z) < 1e-9f)
+          {
+            continue;
+          }
+          float Z(float x, float y) => a.Z - (normal.X * (x - a.X) + normal.Y * (y - a.Y)) / normal.Z;
+          float x0 = Math.Max(lx, -hx), x1 = Math.Min(ux, hx), y0 = Math.Max(ly, -hy), y1 = Math.Min(uy, hy);
+          foreach (var z in new[] { Z(x0, y0), Z(x0, y1), Z(x1, y0), Z(x1, y1) })
+          {
+            var zc = Math.Clamp(z, Math.Min(a.Z, Math.Min(b.Z, c3.Z)), Math.Max(a.Z, Math.Max(b.Z, c3.Z)));
+            zmin = Math.Min(zmin, zc);
+            zmax = Math.Max(zmax, zc);
+          }
+          counted++;
+        }
+      }
+      if (counted == 0)
+      {
+        return;
+      }
+      const float margin = 0.01f;
+      var mid = 0.5f * (zmin + zmax);
+      t.Position += t.Rotation * new Vector3(0, 0, mid);
+      t.Scale = new Vector3(t.Scale.x, t.Scale.y, Mathf.Max(zmax - zmin + 2 * margin, 0.03f));
     }
 
     /// <summary>For the dev bridge: how far each of the game's decal places sits from the mesh as modelled (a check that

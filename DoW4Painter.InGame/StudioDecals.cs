@@ -34,14 +34,15 @@ internal static partial class Studio
 
     internal static Il2CppSystem.Collections.Generic.List<ArmyPainterSerializedDecalTarget>? Places() => Current().Targets;
 
-    /// <summary>Size and turn steps of the panel's buttons (Shift: bigger).</summary>
+    /// <summary>Size and turn steps of the panel's buttons (Shift: bigger; Ctrl: a turn of 1 degree, Andreas, Dec 12:
+    /// "-1 and +1 rotation ... for fine adjustments").</summary>
     internal static float SizeStep => Native.KeyHeld(0x10) ? 1.25f : 1.05f;
-    internal static float TurnStep => Native.KeyHeld(0x10) ? 15f : 5f;
+    internal static float TurnStep => Native.KeyHeld(0x11) ? 1f : Native.KeyHeld(0x10) ? 15f : 5f;
 
     /// <summary>The section's two lines of help, or why it can't be used.</summary>
     internal static string Hint => AddBlocked is { Length: > 0 } why ? why
       : "Pick a decal with < > or in the Painter's decal slots (a gold ring marks it). Drag the ring over the model to move it, "
-        + "the wheel on it resizes (Ring: off hides it). Shift: bigger steps. In/Out if it looks cut off. Save the scheme to keep changes.";
+        + "the wheel on it resizes (Ring: off hides it). Shift: bigger steps, Ctrl: turns of 1°. In/Out if it looks cut off. Save the scheme to keep changes.";
 
     // The game's symbols the scheme's army can pick (icons and images), for Symbol.
     static List<ArmyPainterPickableDecalDefinition>? _symbols;
@@ -62,7 +63,7 @@ internal static partial class Studio
       }
       var result = new List<ArmyPainterPickableDecalDefinition>();
       var seen = new HashSet<string>();
-      foreach (var type in new[] { DecalIconType.Icons, DecalIconType.Images })
+      foreach (var type in new[] { DecalIconType.Icons, DecalIconType.Images, DecalIconType.Tilable })
       {
         var list = new Il2CppSystem.Collections.Generic.List<ArmyPainterPickableDecalDefinition>();
         svc.GetPreDefinedDecals(w.Faction, type, list);
@@ -74,6 +75,31 @@ internal static partial class Studio
             result.Add(d);
           }
         }
+      }
+      // The faction's decals the game keeps out of its lists (Dan [RC], Dec 10: a chapter's shield heraldry "and the dark
+      // angels variant should also appear somewhere"): every pickable decal its faction may use, hidden ones too.
+      var flag = w.Faction switch
+      {
+        KingArt.BattleLib.Config.Faction.SpaceMarine => KingArt.BattleLib.Config.FactionFlags.SpaceMarine,
+        KingArt.BattleLib.Config.Faction.Ork => KingArt.BattleLib.Config.FactionFlags.Ork,
+        KingArt.BattleLib.Config.Faction.Necron => KingArt.BattleLib.Config.FactionFlags.Necron,
+        KingArt.BattleLib.Config.Faction.AdeptusMechanicus => KingArt.BattleLib.Config.FactionFlags.AdeptusMechanicus,
+        KingArt.BattleLib.Config.Faction.ImperialGuard => KingArt.BattleLib.Config.FactionFlags.ImperialGuard,
+        _ => (KingArt.BattleLib.Config.FactionFlags)0,
+      };
+      var hidden = 0;
+      foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<ArmyPainterPickableDecalDefinition>()))
+      {
+        var d = o.Cast<ArmyPainterPickableDecalDefinition>();
+        if (flag != 0 && (d.AllowedFactions & flag) != 0 && !string.IsNullOrEmpty(d.TexturePattern) && seen.Add(d.TexturePattern))
+        {
+          result.Add(d);
+          hidden++;
+        }
+      }
+      if (hidden > 0)
+      {
+        Plugin.Logger.LogInfo($"Decals: {hidden} more symbols the Painter doesn't list for {key}");
       }
       _symbols = result;
       _symbolsArmy = key;
@@ -166,6 +192,49 @@ internal static partial class Studio
       }
       Rebake();
       DecalStore.RefreshSlots();
+    }
+
+    /// <summary>The picked decal gets colours of its own (Dan [RC], Dec 10: "any way we can make the colors not army-wide?
+    /// so i can paint the pod decal white"): it keeps the symbol it shows but on a type of its own, which the Painter
+    /// lists as its own slot (Army-wide decals tab, Current model decal slots) with colour pickers.</summary>
+    internal static string OwnColours()
+    {
+      if (Blocked != "" || Changing(Picked) is not { } t)
+      {
+        return Blocked != "" ? Blocked : "Pick a decal first";
+      }
+      if (t.DecalStyleIdentifier.StartsWith(SymbolPrefix))
+      {
+        return "This decal has its own colours already: set them in its slot in the Painter's Army-wide decals tab";
+      }
+      if (Working?.DecalValues is not { } values || values._definedDecals is not { } defined)
+      {
+        return "Edit or create an advanced user scheme first";
+      }
+      defined.TryGetValue(t.DecalStyleIdentifier, out var style);
+      var pickable = style?.PickableDecalId;
+      var pattern = !string.IsNullOrEmpty(t.CustomStencilPattern) ? t.CustomStencilPattern : style?.CustomDecalPattern;
+      if (string.IsNullOrEmpty(pickable) && !string.IsNullOrEmpty(pattern))
+      {
+        pickable = Symbols().FirstOrDefault(d => d.TexturePattern == pattern)?.Identifier;
+      }
+      if (string.IsNullOrEmpty(pickable) || OwnStyle(values, StyleKey(t.TargetIdentifier), pickable) is not { } key)
+      {
+        return "This decal's type can't take colours of its own";
+      }
+      if (style != null && defined.TryGetValue(key, out var own) && own != null)
+      {
+        // Its colours so far as the start.
+        own.ColorOverrideMask = style.ColorOverrideMask;
+        own.OverrideColors = style.OverrideColors;
+        own.AdvancedOverride = style.AdvancedOverride;
+        own.AllowEdit = true;
+      }
+      t.DecalStyleIdentifier = key;
+      t.CustomStencilPattern = "";
+      Rebake();
+      DecalStore.RefreshSlots();
+      return "This decal has its own colours now: pick its slot in the Painter's Army-wide decals tab and set them there";
     }
 
     /// <summary>Another place of the unit uses the type too.</summary>
@@ -816,6 +885,7 @@ internal static partial class Studio
       if (Changing(index) is { } t)
       {
         t.Position += by;
+        DecalPlace.FitDepth(t);
         Rebake();
       }
     }
@@ -828,11 +898,31 @@ internal static partial class Studio
         // faded or vanished on curved plates (Andreas, Dec 10: "smaller... seems to move the decal backwards").
         var s = t.Scale;
         t.Scale = new Vector3(s.x * factor, s.y * factor, s.z);
+        DecalPlace.FitDepth(t);
         Rebake();
       }
     }
 
-    /// <summary>In and Out: the decal moves along its own facing, into or off the surface (Shift: bigger steps).</summary>
+    /// <summary>Width or height alone (Dan [RC], Dec 10: "add resize X and resize Y ... we need to make the squares a long
+    /// stripe"): the decal stretched along its own across (x) or down (y) axis by a step (Shift: bigger steps).</summary>
+    internal static string StretchBy(int dx, int dy)
+    {
+      if (Blocked != "" || Hidden(Picked) || Changing(Picked) is not { } t)
+      {
+        return Blocked != "" ? Blocked : "Pick a decal first";
+      }
+      var step = SizeStep;
+      var s = t.Scale;
+      t.Scale = new Vector3(dx > 0 ? s.x * step : dx < 0 ? s.x / step : s.x, dy > 0 ? s.y * step : dy < 0 ? s.y / step : s.y, s.z);
+      DecalPlace.FitDepth(t);
+      Rebake();
+      return SizeText;
+    }
+
+    internal static string SizeText => PickedPlace is { } p && !Hidden(Picked)
+      ? $"{Mathf.Abs(p.Scale.x) * 100:0} cm wide, {Mathf.Abs(p.Scale.y) * 100:0} cm tall"
+      : "Size";
+
     /// <summary>One more or one fewer copy of the symbol across (x) or down (y) the picked decal (Andreas, Dec 10: "a
     /// shoulder pauldron fill by making it small and then either only tile on x axis, y axis or x+y axis"). The game's
     /// Tiling repeats the symbol that many times inside the place; 0 is a single copy, so the steps go 0, 2, 3 ... 12.</summary>
@@ -873,6 +963,84 @@ internal static partial class Studio
       return $"tiling {t.Tiling}";
     }
 
+    /// <summary>The picked decal leaves out a part (body part x, material type y, as the region mask has them): when the
+    /// decal already keeps to that body part alone (as a decal placed by a click does), it leaves out the part's material
+    /// (the eyes on a helmet); otherwise the body part.</summary>
+    internal static string SkipPart(Vector2Int part)
+    {
+      if (Blocked != "" || Changing(Picked) is not { } t)
+      {
+        return Blocked != "" ? Blocked : "Pick a decal first";
+      }
+      var body = (int)t.BodyPartMask;
+      var only = body != 0 && ~body != 0 && (~body & (~body - 1)) == 0;
+      string what;
+      if (only && (~body & (1 << part.x)) != 0)
+      {
+        t.MaterialTypeMask = (MaskFlag32)((int)t.MaterialTypeMask | (1 << part.y));
+        what = $"material {part.y} of part {part.x}";
+      }
+      else
+      {
+        t.BodyPartMask = (MaskFlag32)(body | (1 << part.x));
+        what = $"part {part.x}";
+      }
+      Rebake();
+      return $"The decal now leaves out {what}; Undo brings it back";
+    }
+
+    /// <summary>The picked decal shows only on the parts selected in the Painter (Dan [RC], Dec 10: "I select this
+    /// shield, and it would only apply to that shield"): its masks skip every body part and material type the selection
+    /// doesn't have.</summary>
+    internal static string FitToSelection()
+    {
+      if (Blocked != "")
+      {
+        return Blocked;
+      }
+      var selected = Scene?.GetSelectedBodyParts();
+      if (selected == null || selected.Count == 0)
+      {
+        return "Select the parts in the Painter first (Ring: Off and the brush off, then click them), then press this again";
+      }
+      if (Changing(Picked) is not { } t)
+      {
+        return "Pick a decal first";
+      }
+      // The selection has to include the part under the decal: a click inside the gold ring drags the decal and selects
+      // nothing, so the selection from before decided and the decal vanished (Andreas, Dec 10: "when clicking the button
+      // the decal disappears altogether even though it lays on top of the selected area").
+      var under = ~(int)t.BodyPartMask;
+      var single = (int)t.BodyPartMask != 0 && (under & (under - 1)) == 0;
+      var covers = false;
+      for (var i = 0; i < selected.Count; i++)
+      {
+        covers |= !single || (under & (1 << selected[i].x)) != 0;
+      }
+      if (!covers)
+      {
+        return "None of the selected parts is under this decal. Turn the ring off (Ring: Off), click the parts it should stay on, then press this again";
+      }
+      int bodies = 0, materials = 0;
+      var parts = new List<string>();
+      for (var i = 0; i < selected.Count; i++)
+      {
+        bodies |= 1 << selected[i].x;
+        materials |= 1 << selected[i].y;
+        if (parts.Count < 12)
+        {
+          parts.Add($"{selected[i].x}/{selected[i].y} (game masks {(int)Scene!.GetBodyPartMask(selected[i].x):X8}/{(int)Scene.GetMaterialTypeMask(selected[i].y):X8})");
+        }
+      }
+      t.BodyPartMask = (MaskFlag32)~bodies;
+      t.MaterialTypeMask = (MaskFlag32)~materials;
+      Fitted[FitKey(t)] = (int)t.BodyPartMask;
+      Plugin.Logger.LogInfo($"Decals: {t.TargetIdentifier} fitted to {selected.Count} selected parts {string.Join(", ", parts)}: body {(int)t.BodyPartMask:X8} material {(int)t.MaterialTypeMask:X8}");
+      Rebake();
+      return $"The decal now shows only on the {selected.Count} selected part{(selected.Count == 1 ? "" : "s")}; Undo brings the rest back";
+    }
+
+    /// <summary>In and Out: the decal moves along its own facing, into or off the surface (Shift: bigger steps).</summary>
     internal static void Sink(int direction)
     {
       if (Blocked == "" && Changing(Picked) is { } t)
@@ -888,6 +1056,7 @@ internal static partial class Studio
       if (Changing(index) is { } t)
       {
         t.Rotation = t.Rotation * Quaternion.Euler(0, 0, degrees);
+        DecalPlace.FitDepth(t);
         Rebake();
       }
     }
@@ -1088,15 +1257,94 @@ internal static partial class Studio
       }
       t.Position = position;
       t.Rotation = rotation;
-      // The game's places cover only their own part (a shoulder pad): the place now covers the clicked one.
-      t.BodyPartMask = DecalPlace.OnlyClickedPart();
-      t.MaterialTypeMask = 0;
+      // A place kept to the Painter's selection keeps it (Andreas, Dec 10: "the moment you move the decal again, its all
+      // over the place once more"). Otherwise it covers the clicked part, as the game's places cover only their own (a
+      // shoulder pad), and leaves out lights, lenses and eyes (a move used to clear that, so dragged decals covered eye
+      // lenses again).
+      if (!KeepsMasks(t))
+      {
+        t.BodyPartMask = DecalPlace.OnlyClickedPart();
+        t.MaterialTypeMask = (MaskFlag32)LightsMask();
+      }
+      DecalPlace.FitDepth(t);
       Rebake();
       return $"Moved {Name(Picked)}";
     }
 
+    // Places fitted to the Painter's selection (unit and place id -> the body mask the fit gave).
+    static readonly Dictionary<string, int> Fitted = new();
+
+    static string FitKey(ArmyPainterSerializedDecalTarget t) => (Scene?._archetype?.Identifier ?? "") + "|" + t.TargetIdentifier;
+
+    /// <summary>The place's masks were set by the player (Only on the selected parts): moves keep them. A place of
+    /// yours that keeps fewer than half the material types was fitted (as saved and loaded again).</summary>
+    internal static bool KeepsMasks(ArmyPainterSerializedDecalTarget t)
+    {
+      if (Fitted.TryGetValue(FitKey(t), out var body) && body == (int)t.BodyPartMask)
+      {
+        return true;
+      }
+      var kept = 0;
+      for (var keeps = ~(int)t.MaterialTypeMask; keeps != 0; keeps &= keeps - 1)
+      {
+        kept++;
+      }
+      return t.TargetIdentifier.StartsWith(DecalPlace.FreePrefix) && kept < 16;
+    }
+
     /// <summary>A new place of a style where the player clicked (DecalPlace: Place). It copies one of the unit's places
     /// (colours, stencil, battle role settings) and covers every part, so it lands on whatever it's projected on.</summary>
+    /// <summary>A decal placed on a body part the game already has a decal place on (shoulder pad, knee) takes that
+    /// place's direction, as long as it faces the same way as the click (Dan [RC], Dec 10: an added decal deforms where
+    /// the game's own doesn't, "maybe the way they are applied is from a focal point"). Otherwise the click's own.</summary>
+    internal static Quaternion AlignToGamePlace(Quaternion rotation)
+    {
+      if (DecalPlace.LastPart is not { } part || Current().Targets is not { } list)
+      {
+        return rotation;
+      }
+      var forward = rotation * Vector3.forward;
+      Quaternion? best = null;
+      var bestDot = 0.5f;
+      void Consider(Quaternion r, int keeps)
+      {
+        // Either way along the facing: the projection reaches both sides (the Terminator's chapter icon looks out of
+        // its pad, the Intercessor's into it).
+        var dot = Mathf.Abs(Vector3.Dot(r * Vector3.forward, forward));
+        if (keeps == 1 << part.x && dot > bestDot)
+        {
+          bestDot = dot;
+          best = r;
+        }
+      }
+      // The unit's places on that body part alone (the mask skips every body part but this one), hidden ones too: a
+      // decal placed over a hidden original takes its direction (Andreas, Dec 10: the custom emblem on a pauldron
+      // "still is skewed unlike the original one").
+      for (var i = 0; i < list.Count; i++)
+      {
+        var t = list[i];
+        if (t != null && !t.TargetIdentifier.StartsWith(DecalPlace.FreePrefix))
+        {
+          Consider(t.Rotation, ~(int)t.BodyPartMask);
+        }
+      }
+      // The places the army bases give the unit (a base that doesn't define the style shows none of them).
+      if (best == null)
+      {
+        foreach (var (_, t) in ConfigTargets(Scene?._archetype?.Identifier ?? ""))
+        {
+          var flags = t.Mask?.SelectedBodyPartFlags;
+          var keeps = 0;
+          for (var b = 0; flags != null && b < flags.Count && b < 32; b++)
+          {
+            keeps |= flags[b] ? 1 << b : 0;
+          }
+          Consider(t.Rotation, keeps);
+        }
+      }
+      return best ?? rotation;
+    }
+
     internal static string AddFree(string style, Vector3 position, Quaternion rotation)
     {
       var (_, list) = Current();
@@ -1117,6 +1365,7 @@ internal static partial class Studio
       Snapshot();
       made.Position = position;
       made.Rotation = rotation;
+      DecalPlace.FitDepth(made);
       list.Add(made);
       Picked = list.Count - 1;
       DecalStore.Touch(w, archetype);
@@ -1196,9 +1445,27 @@ internal static partial class Studio
         BattleRoleScaleMultiplier = template.BattleRoleScaleMultiplier,
         HasBattleRoleOffset = false,
         // The masks list the parts a decal skips (the game's chapter icon: FFFFFFEF, body part 4 only; Dec 9 test).
-        MaterialTypeMask = DecalPlace.DevMask == "template" ? template.MaterialTypeMask : (MaskFlag32)0,
+        MaterialTypeMask = DecalPlace.DevMask == "template" ? template.MaterialTypeMask : (MaskFlag32)LightsMask(),
         BodyPartMask = DecalPlace.DevMask == "template" ? template.BodyPartMask : DecalPlace.OnlyClickedPart(),
       };
+    }
+
+    /// <summary>The material types a new decal leaves out: lights, lenses and eyes (the resource library's glass_* and
+    /// eyes; InQuisition, Dec 10: "any model with a light the decal should ignore").</summary>
+    internal static int LightsMask()
+    {
+      var bakers = Scene?._bakers;
+      var names = bakers != null && bakers.Count > 0 ? bakers[0]?.Library?._materialTypeMapping : null;
+      var mask = 0;
+      for (var i = 0; names != null && i < names.Length && i < 32; i++)
+      {
+        var n = names[i] ?? "";
+        if (n.StartsWith("glass") || n == "eyes")
+        {
+          mask |= 1 << i;
+        }
+      }
+      return mask;
     }
 
     /// <summary>How deep a place projects: as deep as the game's own (1.5 times their width, centred on the surface; 0.7.1

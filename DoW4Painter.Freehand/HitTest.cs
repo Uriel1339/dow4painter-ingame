@@ -20,6 +20,42 @@ internal sealed class Part
   public int[] Tri = Array.Empty<int>();
   public V3 Min, Max;
   public ArmyPainterModelBakerScope? Baker;
+  V3? _centre;
+  TriGrid? _grid;
+  bool _gridTried;
+
+  /// <summary>The part's triangle grid (big meshes only; null means: loop over all).</summary>
+  public TriGrid? Grid
+  {
+    get
+    {
+      if (!_gridTried)
+      {
+        _gridTried = true;
+        _grid = TriGrid.Build(this);
+      }
+      return _grid;
+    }
+  }
+
+  /// <summary>The mean of the part's posed vertices (on its plane of symmetry for a symmetric part).</summary>
+  public V3 Centre
+  {
+    get
+    {
+      if (_centre is { } c)
+      {
+        return c;
+      }
+      var sum = V3.Zero;
+      foreach (var v in V)
+      {
+        sum += v;
+      }
+      _centre = V.Length > 0 ? sum / V.Length : (Min + Max) / 2f;
+      return _centre.Value;
+    }
+  }
 }
 
 internal struct Hit
@@ -47,6 +83,9 @@ internal static class Mesh3D
   static int _modelId;
   internal static string LastInfo = "";
   internal static double LastBuildMs;
+  internal static int Reused;
+  // Triangles a grid query found (index offsets into a part's Tri).
+  static int[] _candidates = new int[4096];
   static V3[] _pose = Array.Empty<V3>();
 
   /// <summary>Where the model's bones are (up to 64 of each skinned mesh), to tell whether it moved since the last copy.</summary>
@@ -98,9 +137,10 @@ internal static class Mesh3D
     // The same model in the same pose (animation paused, or a still unit): the last copy still fits.
     var pose = PoseOf(model);
     if (Parts.Count > 0 && model.GetInstanceID() == _modelId && pose.Length > 0 && pose.Length == _pose.Length
-      && pose.Zip(_pose).All(t => V3.DistanceSquared(t.First, t.Second) < 1e-8f))
+      && pose.Zip(_pose).All(t => V3.DistanceSquared(t.First, t.Second) < 1e-5f))
     {
       LastBuildMs = watch.Elapsed.TotalMilliseconds;
+      Reused++;
       return Parts.Count;
     }
     _pose = pose;
@@ -429,8 +469,11 @@ internal static class Mesh3D
       }
       var v = p.V;
       var tri = p.Tri;
-      for (var i = 0; i < tri.Length; i += 3)
+      var found = p.Grid is { } grid ? grid.Ray(o, d, ref _candidates) : -1;
+      var count = found >= 0 ? found : tri.Length / 3;
+      for (var k = 0; k < count; k++)
       {
+        var i = found >= 0 ? _candidates[k] : k * 3;
         var a = v[tri[i]];
         var e1 = v[tri[i + 1]] - a;
         var e2 = v[tri[i + 2]] - a;
@@ -491,8 +534,12 @@ internal static class Mesh3D
       }
       var v = part.V;
       var tri = part.Tri;
-      for (var i = 0; i < tri.Length; i += 3)
+      var reach = new V3(MathF.Sqrt(bestD));
+      var found = part.Grid is { } grid ? grid.Query(p - reach, p + reach, ref _candidates) : -1;
+      var count = found >= 0 ? found : tri.Length / 3;
+      for (var k = 0; k < count; k++)
       {
+        var i = found >= 0 ? _candidates[k] : k * 3;
         var a = v[tri[i]];
         var b = v[tri[i + 1]];
         var c = v[tri[i + 2]];
@@ -634,8 +681,12 @@ internal static class Mesh3D
       var v = p.V;
       var uv = p.Uv;
       var tri = p.Tri;
-      for (var i = 0; i < tri.Length; i += 3)
+      var ball = new V3(radius);
+      var found = p.Grid is { } grid ? grid.Query(P - ball, P + ball, ref _candidates) : -1;
+      var count = found >= 0 ? found : tri.Length / 3;
+      for (var k = 0; k < count; k++)
       {
+        var i = found >= 0 ? _candidates[k] : k * 3;
         var a = v[tri[i]];
         var b = v[tri[i + 1]];
         var c = v[tri[i + 2]];

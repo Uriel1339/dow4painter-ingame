@@ -80,6 +80,8 @@ STUDIO (right side of the Painter; each section folds)
 - Camera: free camera (F8: WASD, Q/E, right mouse to look, Shift faster), Battlefield view.
 - Pose: the unit's own animations (vehicles and buildings too), speed, pause, frame by frame, timeline.
 - Light: Painter, Daylight, Cloudy, Dusk, Night. Battle lights. Scene: Highland, Iceland or Wasteland (loads when you leave the Painter).
+  Anime look, Comic dots, Rim light: Painter only (in the Painter and your pictures, not in battles).
+- Photo studio: green/blue screen, black, white or grey background, or Transparent (F7 saves a PNG); up to 4 lights.
 - Parade: animated copies of the model; Every unit, Variants, formations, Repaint, Hide model.
   Arrange: drag, turn (Ctrl+drag), raise (Height), pose, freeze or replace each copy.
 - Effects: the game's explosions and impacts, looping or held at any moment.

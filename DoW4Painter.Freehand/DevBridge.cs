@@ -521,6 +521,9 @@ internal static class DevBridge
         return Mesh3D.UvInfo();
       case "selftest":
         return SelfTest.Start(a.Length > 0 ? a[0] : "all");
+      case "trigrid":
+        TriGrid.Enabled = a.Length == 0 || a[0] != "off";
+        return "grid " + TriGrid.Enabled;
       case "partbakes":
         Plugin.Cfg.PartBakes.Value = a.Length == 0 || a[0] != "off";
         return "part bakes " + Plugin.Cfg.PartBakes.Value;
@@ -529,8 +532,9 @@ internal static class DevBridge
         {
           Brush.FullRebakes = Brush.PartRebakes = Brush.PartBakers = 0;
           Brush.WorstStrokeFrame = 0;
+          Brush.WorstDabMs = 0;
         }
-        return $"rebakes: whole unit {Brush.FullRebakes}, parts only {Brush.PartRebakes} ({Brush.PartBakers} parts); slowest frame while stroking {Brush.WorstStrokeFrame * 1000:0} ms; RenderCallback {BakeHook.Calls} (Painter {BakeHook.PainterBakes}), Bake {BakeHook.BakeCalls}, with paint {BakeHook.Injected}; RenderCallback with paint last {BakeHook.LastMs:0.00} ms, most {BakeHook.MaxMs:0.00} ms on the CPU; {BakeHook.LastRebake}";
+        return $"slowest dab {Brush.WorstDabMs:0.0} ms, last posed copy {Mesh3D.LastBuildMs:0} ms (reused {Mesh3D.Reused}x), grid {(TriGrid.Enabled ? "on" : "off")}; rebakes: whole unit {Brush.FullRebakes}, parts only {Brush.PartRebakes} ({Brush.PartBakers} parts); slowest frame while stroking {Brush.WorstStrokeFrame * 1000:0} ms; RenderCallback {BakeHook.Calls} (Painter {BakeHook.PainterBakes}), Bake {BakeHook.BakeCalls}, with paint {BakeHook.Injected}; RenderCallback with paint last {BakeHook.LastMs:0.00} ms, most {BakeHook.MaxMs:0.00} ms on the CPU; {BakeHook.LastRebake}";
     }
     return "unknown command";
   }

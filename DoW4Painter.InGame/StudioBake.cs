@@ -179,7 +179,11 @@ internal static class Bake
   static void Shown() => _inPainter = true;
 
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSceneManager), nameof(ArmyPainterSceneManager.HideArmyPainterScene))]
-  static void Hidden() => _inPainter = false;
+  static void Hidden()
+  {
+    _inPainter = false;
+    Studio.Parade.PainterClosed();
+  }
 
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.Allocate))]
   static void Allocate(ArmyPainterModelBaker __instance, Material materialTemplate)

@@ -216,10 +216,13 @@ internal static class Palette
     Plugin.Logger.LogInfo($"Palette: style copied in the Painter: {m.MaterialType} {Hex(m.Color)}");
   }
 
-  static ArmyPainterAdvancedSlotModule? Module => _module != null && !_module.WasCollected ? _module : null;
+  internal static ArmyPainterAdvancedSlotModule? Module => _module != null && !_module.WasCollected ? _module : null;
+
+  /// <summary>The scheme open in the Advanced painter: from LoadScheme when that was seen, else the module's own field.</summary>
+  internal static ArmyPainterSchemeData? Scheme => _scheme != null && !_scheme.WasCollected ? _scheme : Module?._workingScheme;
 
   /// <summary>The style the player last copied, or has selected (or last clicked), in the Advanced painter.</summary>
-  static ArmyPainterMaterial? Selected()
+  internal static ArmyPainterMaterial? Selected()
   {
     if (_pickedByCopy && _copied != null && !_copied.WasCollected)
     {
@@ -235,7 +238,7 @@ internal static class Palette
 
   // --- Serialization: the game's own binary format, plus a summary for people. ---
 
-  static string Serialize(ArmyPainterMaterial m)
+  internal static string Serialize(ArmyPainterMaterial m)
   {
     var ms = new Il2CppSystem.IO.MemoryStream();
     var w = new BinarySavegameWriter(ms);
@@ -244,7 +247,7 @@ internal static class Palette
     return Convert.ToBase64String(ms.ToArray().ToArray());
   }
 
-  static ArmyPainterMaterial Restore(Entry e)
+  internal static ArmyPainterMaterial Restore(Entry e)
   {
     var ms = new Il2CppSystem.IO.MemoryStream((Il2CppStructArray<byte>)Convert.FromBase64String(e.Data));
     var r = new BinarySavegameReader(ms);
@@ -296,6 +299,10 @@ internal static class Palette
       gd.GradientCenterOffset = Num(g, "center") ?? gd.GradientCenterOffset;
       gd.RadiusSize = Num(g, "radius") ?? gd.RadiusSize;
       gd.ReflectWideness = Num(g, "reflect") ?? gd.ReflectWideness;
+      if (g.TryGetProperty("offset", out var off) && off.ValueKind == JsonValueKind.Array && off.GetArrayLength() == 3)
+      {
+        gd.RadialPositionOffset = new Vector3(off[0].GetSingle(), off[1].GetSingle(), off[2].GetSingle());
+      }
       gd.GradientColor = ColorOf(g, "color") ?? gd.GradientColor;
       gd.Metallic = Num(g, "metallic") ?? gd.Metallic;
       gd.Smoothness = Num(g, "smoothness") ?? gd.Smoothness;
@@ -357,7 +364,57 @@ internal static class Palette
 
   static float R(float v) => (float)Math.Round(v, 3);
 
-  static Dictionary<string, object?> Describe(ArmyPainterMaterial m)
+  /// <summary>A mirrored copy of the style open in the style editor, for the unit's other side (CommanderSlayer on
+  /// Discord, Dec 11: "I wish there was a setting to flip the style for shoulders. Redoing it for each different type of
+  /// shoulder is a pain"). A gradient lies in the whole model's space (tested Dec 11 on a Terminator: one Left/Right
+  /// Split made one shoulder pad black and the other white), so the copy turns it to the mirror image across the
+  /// model's middle: rotation Y becomes 360 minus it (0/270 on the left pad looked as 0/90 on the right; 145/245 as
+  /// 145/115), a radial gradient's centre moves to the other side. Added to Custom Styles as "... (mirrored)", painted
+  /// on the selected parts if any.</summary>
+  internal static string MirrorEdited()
+  {
+    var m = PatternTiles.Picker is { WasCollected: false } picker ? picker._setMaterial : null;
+    if (m == null)
+    {
+      return "Open the style in the Painter's style editor first (edit the style on the first shoulder), then press this";
+    }
+    return Mirror(m);
+  }
+
+  /// <summary>For the dev bridge: the custom style of the scheme being edited with that name, mirrored.</summary>
+  internal static string MirrorNamed(string name)
+  {
+    var styles = Studio.Painter?._workingScheme?.AdvancedStyles;
+    for (var i = 0; styles != null && i < styles.Count; i++)
+    {
+      if (styles[i]?.DisplayName == name)
+      {
+        return Mirror(styles[i]);
+      }
+    }
+    return "no custom style named " + name;
+  }
+
+  static string Mirror(ArmyPainterMaterial m)
+  {
+    var g = m.GradientData;
+    if (g == null || g.GradientType.ToString() == "None")
+    {
+      return "This style has no gradient, so it looks the same on both sides: apply it to the other side as it is";
+    }
+    var d = Describe(m);
+    if (d["gradient"] is Dictionary<string, object?> gd)
+    {
+      gd["rotationY"] = R(((360f - g.RotationY) % 360f + 360f) % 360f);
+      gd["offset"] = new[] { R(-g.RadialPositionOffset.x), R(g.RadialPositionOffset.y), R(g.RadialPositionOffset.z) };
+    }
+    var name = (string.IsNullOrEmpty(m.DisplayName) ? "Style" : m.DisplayName) + " (mirrored)";
+    using var doc = JsonDocument.Parse(JsonSerializer.Serialize(d));
+    AddBuilt(name, doc.RootElement.Clone());
+    return $"Added \"{name}\" to Custom Styles: select the other side's parts and click it (selected parts were painted with it)";
+  }
+
+  internal static Dictionary<string, object?> Describe(ArmyPainterMaterial m)
   {
     var d = new Dictionary<string, object?>
     {
@@ -381,6 +438,7 @@ internal static class Palette
         ["center"] = R(g.GradientCenterOffset), ["radius"] = R(g.RadiusSize), ["reflect"] = R(g.ReflectWideness),
         ["color"] = Hex(g.GradientColor), ["metallic"] = R(g.Metallic), ["smoothness"] = R(g.Smoothness), ["emission"] = R(g.Emission),
         ["color2"] = Hex(g.GradientSecondColor), ["metallic2"] = R(g.MetallicSecond), ["smoothness2"] = R(g.SmoothnessSecond), ["emission2"] = R(g.EmissionSecond),
+        ["offset"] = new[] { R(g.RadialPositionOffset.x), R(g.RadialPositionOffset.y), R(g.RadialPositionOffset.z) },
       };
     }
     var p = m.PatternData;
@@ -406,7 +464,7 @@ internal static class Palette
 
   static object View(Entry e) => new { id = e.Id, name = e.Name, saved = e.Saved, style = e.Style };
 
-  static void Status(string message, bool error = false, string? flash = null)
+  internal static void Status(string message, bool error = false, string? flash = null)
   {
     Plugin.Logger.Log(error ? BepInEx.Logging.LogLevel.Warning : BepInEx.Logging.LogLevel.Info, "Palette: " + message);
     if (flash != null)
@@ -518,7 +576,7 @@ internal static class Palette
   /// <summary>Adds a style built from its description (Community or Citadel Palette) and paints the selected parts.</summary>
   internal static void AddBuilt(string name, JsonElement style) => AddMaterial(name, () => Build(style), true);
 
-  static void AddMaterial(string name, Func<ArmyPainterMaterial> make, bool paint)
+  internal static void AddMaterial(string name, Func<ArmyPainterMaterial> make, bool paint)
   {
     var e = new { Name = name };
     var module = Module;
@@ -567,6 +625,7 @@ internal static class Palette
     if (paint)
     {
       module.ApplySelectedMaterial(target.Identifier, ArmyPainterAdvancedStyleTarget.StyleSource.AdvancedStyle);
+      Studio.Parts.AfterPaint();
     }
     module.RefreshSlotTargets();
     RefreshSwatch(module, target.Identifier);

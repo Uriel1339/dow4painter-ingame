@@ -191,7 +191,11 @@ internal static partial class Studio
     static void Apply(string code, string id, string json)
     {
       using var doc = JsonDocument.Parse(json);
-      if (!doc.RootElement.TryGetProperty("decals", out var decals) || decals.ValueKind != JsonValueKind.Object || !decals.TryGetProperty("data", out var data))
+      if (Data(doc, "mods") is { } mods && SchemeExtras.Import(id, mods) is var n and > 0)
+      {
+        StudioPanel.Say($"Mod settings for {code} loaded from dow4painter.com ({n} mod{(n == 1 ? "" : "s")})");
+      }
+      if (Data(doc, "decals") is not { } data)
       {
         return;
       }
@@ -201,6 +205,9 @@ internal static partial class Studio
         StudioPanel.Say($"Decals for {code} loaded from dow4painter.com ({units} unit type{(units == 1 ? "" : "s")})");
       }
     }
+
+    static JsonElement? Data(JsonDocument doc, string kind) =>
+      doc.RootElement.TryGetProperty(kind, out var row) && row.ValueKind == JsonValueKind.Object && row.TryGetProperty("data", out var data) ? data : null;
 
     /// <summary>A new scheme code: the scheme's decal record goes to the site under it (nothing when there is none).</summary>
     internal static void Created(string code, string schemeId)
@@ -226,7 +233,13 @@ internal static partial class Studio
           }
         });
       }
-      if (DecalStore.Export(schemeId) is not { } data)
+      Put(code, key, "decals", DecalStore.Export(schemeId), "Decals");
+      Put(code, key, "mods", SchemeExtras.Export(schemeId), "Mod settings");
+    }
+
+    static void Put(string code, string key, string kind, string? data, string what)
+    {
+      if (data == null)
       {
         return;
       }
@@ -234,13 +247,13 @@ internal static partial class Studio
       {
         try
         {
-          var answer = await SiteApi.PutExtras(code, key, "decals", data).ConfigureAwait(false);
-          Plugin.Logger.LogInfo($"Decals: uploaded for {code}: {answer}");
-          MainThread.Enqueue(() => StudioPanel.Say(answer.StartsWith("200") ? $"Decals saved with code {code} on dow4painter.com" : $"Decals not saved with {code}: {answer}"));
+          var answer = await SiteApi.PutExtras(code, key, kind, data).ConfigureAwait(false);
+          Plugin.Logger.LogInfo($"{what}: uploaded for {code}: {answer}");
+          MainThread.Enqueue(() => StudioPanel.Say(answer.StartsWith("200") ? $"{what} saved with code {code} on dow4painter.com" : $"{what} not saved with {code}: {answer}"));
         }
         catch (Exception e)
         {
-          Plugin.Logger.LogInfo($"Decals: upload for {code} failed: {e.Message}");
+          Plugin.Logger.LogInfo($"{what}: upload for {code} failed: {e.Message}");
         }
       });
     }

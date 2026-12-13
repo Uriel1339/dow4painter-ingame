@@ -47,6 +47,8 @@ internal static partial class Studio
       public bool? Override { get; set; }
       // How often the symbol repeats across and down the place (the game's Tiling; 0 = once; absent before 0.8.0).
       public float[]? Tiling { get; set; }
+      // Metallic and gloss of the decal, 0 to 1 (DecalFinish; absent: the game's, the finish of the paint under it).
+      public float[]? Finish { get; set; }
     }
 
     static readonly string FilePath = Path.Combine(BepInEx.Paths.ConfigPath, "DoW4Painter", "decals.json");
@@ -128,9 +130,21 @@ internal static partial class Studio
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.SaveSchemeAsync))]
     static void SavingAsync() => _saving = true;
 
+    /// <summary>A recorded place's finish (DecalFinish), or null.</summary>
+    internal static float[]? FinishOf(string schemeId, string archetype, string target, string style) =>
+      All.TryGetValue(schemeId, out var units) && units.TryGetValue(archetype, out var places)
+        ? places.FirstOrDefault(p => p.Target == target && p.Style == style)?.Finish
+        : null;
+
+    /// <summary>The scheme whose decal values these are (seen loading), or null.</summary>
+    internal static string? SchemeIdOf(ArmyPainterSchemeDecalValues values) => SchemeOf.TryGetValue(values.Pointer, out var id) ? id : null;
+
     /// <summary>A scheme's record as JSON (unit -> places), for the site; null when there is none.</summary>
     internal static string? Export(string schemeId) =>
       All.TryGetValue(schemeId, out var units) && units.Count > 0 ? JsonSerializer.Serialize(units) : null;
+
+    /// <summary>A scheme's record onto its copy (SchemeCopy). Returns the unit types copied.</summary>
+    internal static int Copy(string from, string to) => Export(from) is { } json ? Import(to, json) : 0;
 
     /// <summary>A record from the site for a scheme (a redeemed code): kept, and laid on the scheme if it's loaded.</summary>
     internal static int Import(string schemeId, string json)
@@ -212,6 +226,49 @@ internal static partial class Studio
       }
     }
 
+    /// <summary>A unit type's places as they are now, as a record (the army base of each added place from this edit or
+    /// the record before it).</summary>
+    static List<Place> Snapshot(ArmyPainterSchemeDecalValues source, string archetype, Il2CppSystem.Collections.Generic.List<ArmyPainterSerializedDecalTarget> list, List<Place>? before)
+    {
+      var places = new List<Place>();
+      for (var i = 0; i < list.Count; i++)
+      {
+        var t = list[i];
+        var key = $"{archetype}|{t.TargetIdentifier}|{t.DecalStyleIdentifier}";
+        var army = t.TargetIdentifier.StartsWith(DecalPlace.FreePrefix) ? "free"
+          : AddedFrom.TryGetValue(key, out var a) ? a
+          : before?.FirstOrDefault(b => b.Target == t.TargetIdentifier && b.Style == t.DecalStyleIdentifier)?.Army ?? "";
+        var r = t.Rotation;
+        places.Add(new Place
+        {
+          Target = t.TargetIdentifier,
+          Style = t.DecalStyleIdentifier,
+          Army = army,
+          Pos = new[] { t.Position.x, t.Position.y, t.Position.z },
+          Scale = new[] { t.Scale.x, t.Scale.y, t.Scale.z },
+          Rot = new[] { r.x, r.y, r.z, r.w },
+          BendX = t.BendX,
+          BendY = t.BendY,
+          Body = (int)t.BodyPartMask,
+          Material = (int)t.MaterialTypeMask,
+          Stencil = t.CustomStencilPattern ?? "",
+          Tiling = new[] { t.Tiling.x, t.Tiling.y },
+          Finish = DecalFinish.FinishFor(archetype, t.TargetIdentifier, t.DecalStyleIdentifier,
+            before?.FirstOrDefault(b => b.Target == t.TargetIdentifier && b.Style == t.DecalStyleIdentifier)?.Finish),
+        });
+        if (t.DecalStyleIdentifier.StartsWith(Decals.SymbolPrefix) && source._definedDecals is { } defined
+          && defined.TryGetValue(t.DecalStyleIdentifier, out var own) && own != null)
+        {
+          var last = places[^1];
+          last.Symbol = own.PickableDecalId;
+          last.ColorMask = own.ColorOverrideMask;
+          last.Colors = Decals.ColorsText(own.OverrideColors);
+          last.Override = own.AdvancedOverride;
+        }
+      }
+      return places;
+    }
+
     static void Commit(ArmyPainterViewModel p)
     {
       var data = p.SelectedPreset?.SchemeData;
@@ -235,40 +292,7 @@ internal static partial class Studio
         }
         List<Place>? before = null;
         scheme?.TryGetValue(archetype, out before);
-        var places = new List<Place>();
-        for (var i = 0; i < list.Count; i++)
-        {
-          var t = list[i];
-          var key = $"{archetype}|{t.TargetIdentifier}|{t.DecalStyleIdentifier}";
-          var army = t.TargetIdentifier.StartsWith(DecalPlace.FreePrefix) ? "free"
-            : AddedFrom.TryGetValue(key, out var a) ? a
-            : before?.FirstOrDefault(b => b.Target == t.TargetIdentifier && b.Style == t.DecalStyleIdentifier)?.Army ?? "";
-          var r = t.Rotation;
-          places.Add(new Place
-          {
-            Target = t.TargetIdentifier,
-            Style = t.DecalStyleIdentifier,
-            Army = army,
-            Pos = new[] { t.Position.x, t.Position.y, t.Position.z },
-            Scale = new[] { t.Scale.x, t.Scale.y, t.Scale.z },
-            Rot = new[] { r.x, r.y, r.z, r.w },
-            BendX = t.BendX,
-            BendY = t.BendY,
-            Body = (int)t.BodyPartMask,
-            Material = (int)t.MaterialTypeMask,
-            Stencil = t.CustomStencilPattern ?? "",
-            Tiling = new[] { t.Tiling.x, t.Tiling.y },
-          });
-          if (t.DecalStyleIdentifier.StartsWith(Decals.SymbolPrefix) && source._definedDecals is { } defined
-            && defined.TryGetValue(t.DecalStyleIdentifier, out var own) && own != null)
-          {
-            var last = places[^1];
-            last.Symbol = own.PickableDecalId;
-            last.ColorMask = own.ColorOverrideMask;
-            last.Colors = Decals.ColorsText(own.OverrideColors);
-            last.Override = own.AdvancedOverride;
-          }
-        }
+        var places = Snapshot(source, archetype, list, before);
         found[archetype] = places;
       }
       var editingId = _editingScheme is { WasCollected: false } ed ? ed.Identifier ?? "" : "";
@@ -307,15 +331,84 @@ internal static partial class Studio
       {
         scheme[archetype] = places;
       }
+      DecalFinish.Committed();
       Write();
       Plugin.Logger.LogInfo($"Decals: kept {Touched.Count} unit type(s) of '{data.Title}' ({id})");
     }
 
+    // The game rebuilds a scheme's decal places from its army config when it loads archetype data or reads the scheme,
+    // also on the copy being edited (Dan [RC], Dec 10: "existing decals cannot be resized or moved since they eventually
+    // reset"). The places of the unit types changed in this edit are put back after it.
+    static Dictionary<string, List<Place>>? Keep(ArmyPainterSchemeData scheme)
+    {
+      try
+      {
+        if (scheme.DecalValues is not { } values || !Editing(values) || Touched.Count == 0)
+        {
+          return null;
+        }
+        var kept = new Dictionary<string, List<Place>>();
+        foreach (var archetype in Touched)
+        {
+          if (values.TryGetArchetypeDecalData(archetype, out var ad) && ad?._decalTargets?.Writable is { } list)
+          {
+            var id = scheme.Identifier ?? "";
+            List<Place>? before = null;
+            if (All.TryGetValue(id, out var units))
+            {
+              units.TryGetValue(archetype, out before);
+            }
+            kept[archetype] = Snapshot(values, archetype, list, before);
+          }
+        }
+        return kept;
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Decals: " + e.Message);
+        return null;
+      }
+    }
+
+    static void PutBack(ArmyPainterSchemeData scheme, Dictionary<string, List<Place>>? kept, string what)
+    {
+      if (kept == null || scheme.DecalValues is not { } values)
+      {
+        return;
+      }
+      try
+      {
+        foreach (var (archetype, places) in kept)
+        {
+          Lay(values, archetype, places);
+        }
+        Plugin.Logger.LogInfo($"Decals: the game {what} the scheme being edited; {kept.Count} changed unit type(s) put back ({string.Join(", ", kept.Keys)})");
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Decals: " + e.Message);
+      }
+    }
+
+    [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeData), nameof(ArmyPainterSchemeData.LoadArchetypeData))]
+    static void LoadingArchetypes(ArmyPainterSchemeData __instance, out Dictionary<string, List<Place>>? __state) => __state = Keep(__instance);
+
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeData), nameof(ArmyPainterSchemeData.LoadArchetypeData))]
-    static void Loaded(ArmyPainterSchemeData __instance) => Lay(__instance);
+    static void Loaded(ArmyPainterSchemeData __instance, Dictionary<string, List<Place>>? __state)
+    {
+      Lay(__instance);
+      PutBack(__instance, __state, "loaded unit data into");
+    }
+
+    [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeData), nameof(ArmyPainterSchemeData.Deserialize))]
+    static void Reading(ArmyPainterSchemeData __instance, out Dictionary<string, List<Place>>? __state) => __state = Keep(__instance);
 
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeData), nameof(ArmyPainterSchemeData.Deserialize))]
-    static void Read(ArmyPainterSchemeData __instance) => Lay(__instance);
+    static void Read(ArmyPainterSchemeData __instance, Dictionary<string, List<Place>>? __state)
+    {
+      Lay(__instance);
+      PutBack(__instance, __state, "read");
+    }
 
     // Army decal types added to a scheme (Decals.AddArmyType): kept in the record as the pseudo unit "_armytypes" (one place
     // per type: Target and Style the type, Army its army base), laid on every unit as its decals are built.
@@ -641,11 +734,213 @@ internal static partial class Studio
       }
     }
 
+    // Multiplayer (Andreas, Dec 12: rumours of bans for custom decals in multiplayer): the mod's decal changes never reach
+    // other players or multiplayer battles. A scheme the game packs for the lobby is packed again without them (Packed);
+    // schemes unpacked from the lobby or for a multiplayer battle get none laid (_foreign); a multiplayer battle builds
+    // its units' decals without them (Building, DecalFinish.Built).
+    static int _foreign;
+    static bool _packing;
+    static bool _toldMultiplayer;
+
+    /// <summary>No decal changes now: a multiplayer battle, or a scheme being packed or unpacked for other players.</summary>
+    internal static bool Off()
+    {
+      if (_foreign > 0 || _packing)
+      {
+        return true;
+      }
+      if (!SchemeExtras.BattleHook.Multiplayer)
+      {
+        return false;
+      }
+      if (!_toldMultiplayer)
+      {
+        _toldMultiplayer = true;
+        Plugin.Logger.LogInfo("Decals: multiplayer battle, the mod's decal changes are off");
+      }
+      return true;
+    }
+
+    [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.TryGetMultiplayerBattleScheme))]
+    static void UnpackingBattle() => _foreign++;
+
+    [HarmonyFinalizer, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.TryGetMultiplayerBattleScheme))]
+    static void UnpackedBattle() => _foreign = Math.Max(0, _foreign - 1);
+
+    [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.TryGetCompressedLobbyScheme))]
+    static void UnpackingLobby() => _foreign++;
+
+    [HarmonyFinalizer, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.TryGetCompressedLobbyScheme))]
+    static void UnpackedLobby() => _foreign = Math.Max(0, _foreign - 1);
+
+    /// <summary>A scheme packed for other players (lobby, multiplayer): unpacked without the mod's places and packed again.</summary>
+    [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.GetCompressedSchemeAsBytes))]
+    static void Packed(ArmyPainterSchemeService __instance, ArmyPainterSchemeData scheme, ref Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte> __result)
+    {
+      if (_packing || __result == null || scheme?.Identifier is not { } id || !All.ContainsKey(id))
+      {
+        return;
+      }
+      _packing = true;
+      try
+      {
+        var clean = __instance.GetDecompressedArmyPainterScheme(__result);
+        if (clean?.DecalValues is not { } values)
+        {
+          return;
+        }
+        // The game's places from the army base, as when a scheme loads (unpacking keeps moved places: Dec 12 test).
+        var roots = __instance._rootSchemesConfig?.RootSchemeObjects;
+        for (var i = 0; roots != null && i < roots.Count; i++)
+        {
+          if (roots[i]?.RootSchemeIdentifier == clean.BasedOnScheme)
+          {
+            clean.LoadArchetypeData(roots[i]);
+            break;
+          }
+        }
+        var removed = clean.DecalValues is { } now ? Unown(now) : 0;
+        var again = __instance.GetCompressedSchemeAsBytes(clean);
+        if (again != null)
+        {
+          __result = again;
+          if (Logged.Add("packed|" + id))
+          {
+            Plugin.Logger.LogInfo($"Decals: '{scheme.Title}' packed for other players without the mod's decal changes ({removed} own symbol place(s) left out)");
+          }
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Decals: packing " + e.Message);
+      }
+      finally
+      {
+        _packing = false;
+      }
+    }
+
+    /// <summary>Dev: what the game packs for other players. The scheme's first place is moved 5 m up in memory, packed as the
+    /// game packs it (raw) and with the mod's repacking (a stand-in record for the scheme, in memory only), unpacked, and
+    /// put back.</summary>
+    internal static string PackTest(string id)
+    {
+      var svc = Assets.Code.ArmyPainter.IArmyPainterSchemeService.Instance?.TryCast<ArmyPainterSchemeService>();
+      var scheme = svc?.GetCustomScheme(id);
+      if (svc == null || scheme?.DecalValues?._archetypeDecalTargets is not { } byUnit)
+      {
+        return "no scheme " + id;
+      }
+      string? archetype = null;
+      ArmyPainterSerializedDecalTarget? first = null;
+      foreach (var entry in byUnit)
+      {
+        if (entry.Value?._decalTargets?.Writable is { Count: > 0 } list)
+        {
+          archetype = entry.Key;
+          first = list[0];
+          break;
+        }
+      }
+      if (archetype == null || first == null)
+      {
+        return "no decal places in " + id;
+      }
+      string FirstOf(ArmyPainterSchemeData s) =>
+        s.DecalValues.TryGetArchetypeDecalData(archetype, out var ad) && ad?._decalTargets?.Writable is { Count: > 0 } l
+          ? $"{l.Count} places, first {l[0].TargetIdentifier} at {l[0].Position}" : "none";
+      var lines = new List<string> { $"'{scheme.Title}' (based on {scheme.BasedOnScheme}) {archetype}: here {FirstOf(scheme)}" };
+      var was = first.Position;
+      var hadRecord = All.ContainsKey(id);
+      try
+      {
+        // Unchanged: the mod's pack should be the game's.
+        _packing = true;
+        var rawSame = svc.GetCompressedSchemeAsBase64(scheme);
+        _packing = false;
+        All.TryAdd(id, new Dictionary<string, List<Place>>());
+        var modSame = svc.GetCompressedSchemeAsBase64(scheme);
+        if (!hadRecord)
+        {
+          All.Remove(id);
+        }
+        lines.Add($"unchanged scheme: raw {rawSame.Length} chars, mod {modSame.Length} chars, identical {rawSame == modSame}");
+        first.Position = was + new Vector3(0, 5, 0);
+        lines.Add($"moved in memory: {FirstOf(scheme)}");
+        _packing = true;
+        var raw = svc.GetCompressedSchemeAsBase64(scheme);
+        lines.Add($"raw pack, unpacked: {FirstOf(svc.GetDecompressedArmyPainterScheme(raw))}");
+        _packing = false;
+        if (!hadRecord)
+        {
+          All[id] = new Dictionary<string, List<Place>>();
+        }
+        var mod = svc.GetCompressedSchemeAsBase64(scheme);
+        _packing = true;
+        lines.Add($"mod pack, unpacked: {FirstOf(svc.GetDecompressedArmyPainterScheme(mod))}");
+      }
+      finally
+      {
+        _packing = false;
+        if (!hadRecord)
+        {
+          All.Remove(id);
+        }
+        first.Position = was;
+      }
+      lines.Add($"put back: {FirstOf(scheme)}");
+      return string.Join("\n", lines);
+    }
+
+    /// <summary>The mod's own symbol places and styles out of decal values. Returns the places removed.</summary>
+    static int Unown(ArmyPainterSchemeDecalValues values)
+    {
+      var removed = 0;
+      if (values._archetypeDecalTargets is { } byUnit)
+      {
+        foreach (var entry in byUnit)
+        {
+          if (entry.Value?._decalTargets?.Writable is not { } list)
+          {
+            continue;
+          }
+          for (var i = list.Count - 1; i >= 0; i--)
+          {
+            if (list[i]?.DecalStyleIdentifier?.StartsWith(Decals.SymbolPrefix) == true)
+            {
+              list.RemoveAt(i);
+              removed++;
+            }
+          }
+        }
+      }
+      if (values._definedDecals is { } defined)
+      {
+        var own = new List<string>();
+        foreach (var entry in defined)
+        {
+          if (entry.Key?.StartsWith(Decals.SymbolPrefix) == true)
+          {
+            own.Add(entry.Key);
+          }
+        }
+        foreach (var key in own)
+        {
+          defined.Remove(key);
+        }
+      }
+      return removed;
+    }
+
     /// <summary>Every recorded unit type of a scheme laid over it.</summary>
     static void Lay(ArmyPainterSchemeData scheme)
     {
       try
       {
+        if (Off())
+        {
+          return;
+        }
         var id = scheme.Identifier;
         if (string.IsNullOrEmpty(id) || scheme.DecalValues is not { } values)
         {
@@ -680,7 +975,7 @@ internal static partial class Studio
           }
           return;
         }
-        if (All.Count == 0)
+        if (All.Count == 0 || Off())
         {
           return;
         }
@@ -780,8 +1075,9 @@ internal static partial class Studio
         }
         t.Position = new Vector3(p.Pos[0], p.Pos[1], p.Pos[2]);
         var size = new Vector3(p.Scale[0], p.Scale[1], p.Scale[2]);
-        // Places of yours as deep as the game's (0.7.1 made them shallow; hidden ones stay at zero).
-        t.Scale = p.Army == "free" && size.x > 0 ? new Vector3(size.x, size.y, Decals.Depth(size)) : size;
+        // Places of yours as deep as the game's (0.7.1 made them shallow; hidden ones stay at zero). Records with Tiling
+        // (0.8.0 on) keep their depth: it's fitted to the surface (DecalPlace.FitDepth).
+        t.Scale = p.Army == "free" && size.x > 0 && p.Tiling == null ? new Vector3(size.x, size.y, Decals.Depth(size)) : size;
         t.Rotation = new Quaternion(p.Rot[0], p.Rot[1], p.Rot[2], p.Rot[3]);
         t.BendX = p.BendX;
         t.BendY = p.BendY;

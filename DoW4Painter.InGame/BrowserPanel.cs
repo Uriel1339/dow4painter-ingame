@@ -145,6 +145,24 @@ internal static class BrowserPanel
 
   static void Post(Action a) => _ctx?.Post(_ => a(), null);
 
+  /// <summary>Dev bridge: runs a script in the page and waits up to five seconds for its JSON result ("" on none).</summary>
+  internal static string Script(string js)
+  {
+    var done = new TaskCompletionSource<string>();
+    Post(async () =>
+    {
+      try
+      {
+        done.TrySetResult(_controller == null ? "no browser" : await _controller.CoreWebView2.ExecuteScriptAsync(js));
+      }
+      catch (Exception e)
+      {
+        done.TrySetResult("error: " + e.Message);
+      }
+    });
+    return done.Task.Wait(5000) ? done.Task.Result : "";
+  }
+
   /// <summary>Sends a message to the page (any thread); dropped when the panel hasn't started.</summary>
   internal static void Send(object message)
   {
@@ -355,7 +373,65 @@ internal static class BrowserPanel
       Driver.Instance?.StartCoroutine(GroupShot(f));
       return;
     }
-    Send(null);
+    // The model pictured by the Painter's camera without any UI (Andreas, Dec 11: run pictures carried the Studio panel
+    // and the Painter's bars); the copy of the screen area only when that fails.
+    Send(RunPicture());
+  }
+
+  /// <summary>The model picture for the run and the upload page: no UI, the run's framing; null when it fails (the
+  /// screen copy is used then). Unity thread.</summary>
+  internal static byte[]? RunPicture()
+  {
+    try
+    {
+      return Studio.Photo.Png() is { } full ? Crop(full) : null;
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning("Screenshot without UI: " + e.Message);
+      return null;
+    }
+  }
+
+  /// <summary>A full-view picture cut to the area the screen copy takes (Native.ShotRect: right of the panel, the
+  /// ShotTop/ShotBottom/ShotRight fractions), so pictures keep their framing. Unity thread.</summary>
+  static byte[] Crop(byte[] png)
+  {
+    var src = new UnityEngine.Texture2D(2, 2);
+    try
+    {
+      if (!UnityEngine.ImageConversion.LoadImage(src, png))
+      {
+        return png;
+      }
+      var c = Plugin.Cfg;
+      int w = src.width, h = src.height;
+      var x0 = (int)(w * (c.PanelLeft.Value + c.PanelWidth.Value + 0.01f));
+      var x1 = (int)(w * c.ShotRight.Value);
+      var y0 = (int)(h * c.ShotTop.Value);
+      var y1 = (int)(h * c.ShotBottom.Value);
+      if (x1 - x0 < 300 || y1 - y0 < 300)
+      {
+        return png;
+      }
+      // Texture rows start at the bottom.
+      var pixels = src.GetPixels(x0, h - y1, x1 - x0, y1 - y0);
+      var cut = new UnityEngine.Texture2D(x1 - x0, y1 - y0, UnityEngine.TextureFormat.RGB24, false);
+      try
+      {
+        cut.SetPixels(pixels);
+        cut.Apply();
+        return UnityEngine.ImageConversion.EncodeToPNG(cut).ToArray();
+      }
+      finally
+      {
+        UnityEngine.Object.Destroy(cut);
+      }
+    }
+    finally
+    {
+      UnityEngine.Object.Destroy(src);
+    }
   }
 
   /// <summary>The screenshot run's group shot (staff; Andreas, Dec 9: "use the parade feature so we get more than just

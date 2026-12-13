@@ -96,7 +96,9 @@ internal static partial class Studio
     Scenes.Closed(Scene);
     _stage = null;
     FreeCam.Off();
+    PhotoStudio.Off();
     Lighting.Restore();
+    Anime.Off();
     HideUi.Show();
     Parade.Clear();
   }
@@ -171,6 +173,15 @@ internal static partial class Studio
       InBattlefield = false;
       Blur.Hide();
       Plugin.Logger.LogInfo("Studio: free camera on");
+    }
+
+    /// <summary>The free camera at a point looking at another (camera moves for recordings).</summary>
+    internal static void Place(Vector3 at, Vector3 target)
+    {
+      _pos = at;
+      var e = Quaternion.LookRotation(target - at).eulerAngles;
+      _yaw = e.y;
+      _pitch = e.x > 180f ? e.x - 360f : e.x;
     }
 
     internal static void Off()
@@ -386,9 +397,10 @@ internal static partial class Studio
       foreach (var o in Object.FindObjectsByType(Il2CppType.Of<Light>(), FindObjectsSortMode.None))
       {
         var l = o.Cast<Light>();
-        if (l.isActiveAndEnabled)
+        // The photo studio's lights aren't the Painter's; a Painter light it turned off keeps its real strength.
+        if (l.isActiveAndEnabled && !PhotoStudio.IsLamp(l))
         {
-          Original.Add(new Saved(l, l.color, l.intensity, l.transform.rotation, l.colorTemperature, l.useColorTemperature));
+          Original.Add(new Saved(l, l.color, PhotoStudio.Strength(l), l.transform.rotation, l.colorTemperature, l.useColorTemperature));
         }
       }
       _ambient = RenderSettings.ambientLight;
@@ -494,6 +506,8 @@ internal static partial class Studio
       _key.intensity = _keyIntensity * SunStrength;
       var e = _keyRotation.eulerAngles;
       _key.transform.rotation = Quaternion.Euler(float.IsNaN(SunHeight) ? e.x : SunHeight, float.IsNaN(SunTurn) ? e.y : CameraYaw() + SunTurn, 0);
+      // The photo studio turned the Painter's lights off: they stay off.
+      PhotoStudio.Dim();
     }
 
     /// <summary>A slider moved: the sun now, the picture's settings in the light's volume.</summary>
@@ -562,6 +576,10 @@ internal static partial class Studio
       var bad = Path.GetInvalidFileNameChars();
       var safe = new string(title.Select(ch => bad.Contains(ch) ? '_' : ch).ToArray()).Trim();
       var name = $"{(safe == "" ? "Scheme" : safe)} {DateTime.Now:yyyy-MM-dd HH-mm-ss}";
+      if (PhotoStudio.Transparent && SaveTransparent(scene, folder, name))
+      {
+        return;
+      }
       var wasOff = Vignettes.Hidden;
       Vignettes.Hide();
       Texture2D? tex;
@@ -597,6 +615,50 @@ internal static partial class Studio
       }
       StudioPanel.Say(!File.Exists(file) ? "The picture couldn't be saved."
         : $"Saved to Pictures\\DoW4 Painter{(copied ? " and copied to the clipboard" : "")}: {name}.png");
+    }
+
+    /// <summary>The photo studio's transparent background: the picture with alpha, as "<name> (transparent).png". False
+    /// when it couldn't be made (then the ordinary picture is saved).</summary>
+    static bool SaveTransparent(ArmyPainterSceneManager scene, string folder, string name)
+    {
+      var temp = Path.Combine(Path.GetTempPath(), "DoW4Painter");
+      Directory.CreateDirectory(temp);
+      var wasOff = Vignettes.Hidden;
+      Vignettes.Hide();
+      byte[]? png;
+      var n = 0;
+      try
+      {
+        png = PhotoStudio.TransparentPng(() =>
+        {
+          var tmp = "studio-" + DateTime.Now.Ticks + "-" + n++;
+          var tex = scene.CaptureScreenShotNoFraming(Screen.width, Screen.height, tmp, temp);
+          try
+          {
+            File.Delete(Path.Combine(temp, tmp + ".png"));
+          }
+          catch (Exception)
+          {
+          }
+          return tex;
+        });
+      }
+      finally
+      {
+        if (!wasOff)
+        {
+          Vignettes.Show();
+        }
+      }
+      if (png == null)
+      {
+        Plugin.Logger.LogWarning("Studio: the transparent picture couldn't be made (the two pictures were the same); saving the plain one.");
+        return false;
+      }
+      var file = Path.Combine(folder, name + " (transparent).png");
+      File.WriteAllBytes(file, png);
+      StudioPanel.Say($"Saved with a transparent background to Pictures\\DoW4 Painter: {Path.GetFileName(file)}");
+      return true;
     }
 
     /// <summary>A picture of the screen without the UI, as PNG bytes (the screenshot run's group shots).</summary>

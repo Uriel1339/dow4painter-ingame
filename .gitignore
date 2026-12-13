@@ -7,3 +7,8 @@ nexus-page.txt
 bepinex-installed-files.txt
 moddb-page.txt
 dist/
+
+# Unity build logs (shaders/build.sh)
+shaders/*.log
+# Handoff documents for other modders
+docs/handoff-*.md

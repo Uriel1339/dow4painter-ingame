@@ -157,7 +157,7 @@ internal static partial class Studio
     }
 
     /// <summary>The strongest active directional light.</summary>
-    static Light? Sun() =>
+    internal static Light? Sun() =>
       Object.FindObjectsByType(Il2CppType.Of<Light>(), FindObjectsSortMode.None).Select(o => o.Cast<Light>())
         .Where(l => l.isActiveAndEnabled && l.type == LightType.Directional).OrderByDescending(l => l.intensity).FirstOrDefault();
 

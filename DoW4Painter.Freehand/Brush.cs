@@ -17,6 +17,9 @@ namespace DoW4Painter.Freehand;
 internal static class Brush
 {
   internal static bool On { get; private set; }
+
+  // The model stood still when the brush came on (paused by the player).
+  static bool _wasStill;
   internal static float Size = 24f;
   internal static float Opacity = 1f;
   internal static float Hardness = 0.6f;
@@ -96,7 +99,14 @@ internal static class Brush
     Picking = false;
     try
     {
-      Game.Scene?.SetAnimationPaused(on);
+      // Paused while painting; turned off, the brush leaves the animation as it found it (Garessta, Dec 10: turning the
+      // brush on and off "also switches animation state").
+      var animator = Game.Scene?._animation?._wrappedAnimator?._animator;
+      if (on)
+      {
+        _wasStill = animator != null && animator.speed == 0f;
+      }
+      Game.Scene?.SetAnimationPaused(on || _wasStill);
     }
     catch (Exception e)
     {
@@ -439,6 +449,36 @@ internal static class Brush
   /// <summary>One dab where a click at this screen point (Unity pixels, origin bottom left) lands on the model.</summary>
   internal static string StampAt(Vector2 screen)
   {
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    try
+    {
+      return StampAtTimed(screen);
+    }
+    finally
+    {
+      WorstDabMs = Math.Max(WorstDabMs, watch.Elapsed.TotalMilliseconds);
+    }
+  }
+
+  // The parts painted since the last part bake: only those bake again (a stroke across three of the Titan's parts
+  // baked all three on every step).
+  static readonly HashSet<string> DabModels = new();
+
+  static ModelPaint? PaintForDab(Part p)
+  {
+    var mp = PaintFor(p);
+    if (mp != null)
+    {
+      DabModels.Add(mp.Model);
+    }
+    return mp;
+  }
+
+  // The slowest dab (hit test and stamp) since the dev bridge's "time reset".
+  internal static double WorstDabMs;
+
+  static string StampAtTimed(Vector2 screen)
+  {
     var hit = HitAt(screen, out var radius);
     if (hit is not { } h)
     {
@@ -455,12 +495,12 @@ internal static class Brush
       }
     }
     ModelPaint.Dab++;
-    var n = Mesh3D.Stamp(h, radius, Hardness, PaintFor);
+    var n = Mesh3D.Stamp(h, radius, Hardness, PaintForDab);
     var mirrored = 0;
     if (mirror is { } m)
     {
       // Same dab number: a texel both dabs reach builds up once.
-      mirrored = Mesh3D.Stamp(m, radius, Hardness, PaintFor);
+      mirrored = Mesh3D.Stamp(m, radius, Hardness, PaintForDab);
       n += mirrored;
     }
     foreach (var mp in Touched)
@@ -481,16 +521,32 @@ internal static class Brush
     {
       return null;
     }
-    var local = root.InverseTransformPoint(new Vector3(h.Pos.X, h.Pos.Y, h.Pos.Z));
-    local.x = -local.x;
-    var w = root.TransformPoint(local);
-    var target = new V3(w.x, w.y, w.z);
-    if (V3.Distance(target, h.Pos) < radius)
+    // Across the plane through the painted part's centre as it stands now (left and right of the model's root, x = 0,
+    // until Dec 10: an idle sway moved the body off it and strokes on one side mirrored only in part, Garessta's report).
+    // A gun modelled into the same mesh pulls that centre sideways, so both planes are tried (the root's and the part's)
+    // and the one landing closer to a surface wins.
+    var right = root.right;
+    var n = V3.Normalize(new V3(right.x, right.y, right.z));
+    var origin = root.position;
+    var byRoot = h.Pos - 2f * V3.Dot(h.Pos - new V3(origin.x, origin.y, origin.z), n) * n;
+    var byPart = h.Pos - 2f * V3.Dot(h.Pos - h.Part.Centre, n) * n;
+    if (V3.Distance(byRoot, h.Pos) < radius && V3.Distance(byPart, h.Pos) < radius)
     {
       return null;
     }
-    // Poses and gear aren't symmetric: the nearest surface within a few centimetres, else nothing.
-    return Mesh3D.Closest(target, MathF.Max(radius * 3f, 0.08f));
+    // Poses and gear aren't symmetric: the nearest surface within a few centimetres (more on big models), else nothing.
+    var reach = MathF.Max(MathF.Max(radius * 3f, 0.08f), V3.Distance(h.Part.Min, h.Part.Max) * 0.02f);
+    var a = Mesh3D.Closest(byRoot, reach);
+    var b = Mesh3D.Closest(byPart, reach);
+    if (a is not { } ha)
+    {
+      return b;
+    }
+    if (b is not { } hb)
+    {
+      return a;
+    }
+    return V3.DistanceSquared(ha.Pos, byRoot) <= V3.DistanceSquared(hb.Pos, byPart) ? a : b;
   }
 
   /// <summary>The cursor moved while the left button is down: with the stabiliser the brush follows at its distance.</summary>
@@ -611,6 +667,7 @@ internal static class Brush
     }
     Store.PushUndo(parts);
     Touched.Clear();
+    DabModels.Clear();
     _bakePending = true;
     _nextBake = 0;
   }
@@ -982,8 +1039,9 @@ internal static class Brush
       // A unit of many parts (God Machines' Titan: 9, Dec 10 "it starts lagging"): while the stroke goes on, only the
       // parts under the brush bake again; the whole unit when it ends.
       if (Stroking && Touched.Count > 0 && Plugin.Cfg.PartBakes.Value && Game.Bakers().Count >= PartBakeFrom
-        && Game.RebakeOnly(Touched.Select(m => m.Model)) is var n && n > 0)
+        && Game.RebakeOnly(DabModels.Count > 0 ? DabModels.ToList() : Touched.Select(m => m.Model)) is var n && n > 0)
       {
+        DabModels.Clear();
         PartRebakes++;
         PartBakers += n;
         return;
@@ -1134,9 +1192,4 @@ internal static class InputBlock
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSceneManager), nameof(ArmyPainterSceneManager.MoveCameraOrbitBy))]
   static bool Orbit() => !Brush.Captured;
 
-  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterCameraController), nameof(ArmyPainterCameraController.MoveCameraOrbitBy))]
-  static bool OrbitController() => !Brush.Captured;
-
-  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterCameraController), nameof(ArmyPainterCameraController.RotateDisplayedPuppet))]
-  static bool RotateController() => !Brush.Captured;
 }

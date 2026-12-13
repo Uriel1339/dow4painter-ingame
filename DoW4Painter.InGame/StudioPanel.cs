@@ -20,6 +20,9 @@ internal static class StudioPanel
   // not just usable by collapsing all the other unused stuff").
   static RectTransform? _scrollRow, _content;
   static GameObject? _head;
+  static GameObject? _notice;
+  const float NoticeHeight = 34;
+  const string EarlyNote = "Experimental: The Lion and the Astra Militarum are early additions. Expect rough edges; feedback is welcome (dow4painter.com or Nexus).";
   static bool _open = true;
   static TextMeshProUGUI? _freeLabel;
   static TextMeshProUGUI? _speedLabel;
@@ -35,6 +38,12 @@ internal static class StudioPanel
   static TextMeshProUGUI? _modelLabel;
   static GameObject? _picked;
   static GameObject? _blocker;
+  static TextMeshProUGUI? _partLabel;
+  static TextMeshProUGUI? _clickAddsLabel;
+  static TextMeshProUGUI? _quickBodyLabel;
+  static TextMeshProUGUI? _quickKindLabel;
+  static TextMeshProUGUI? _boxLabel;
+  static RectTransform? _box;
   // A clear layer over the scene while the pointer is on the picked decal (drag, wheel): the Painter neither turns nor
   // selects then.
   static GameObject? _decalBlocker;
@@ -51,11 +60,16 @@ internal static class StudioPanel
   static TextMeshProUGUI? _decalToggleLabel;
   static TextMeshProUGUI? _decalResetLabel, _decalMoveLabel, _decalPlaceLabel, _decalSymbolLabel, _decalHint;
   static Image? _decalSymbol;
-  static TextMeshProUGUI? _decalUndoLabel, _decalRingLabel, _decalTileLabel;
+  static TextMeshProUGUI? _decalUndoLabel, _decalRingLabel, _decalTileLabel, _decalSizeLabel, _decalFinishLabel, _animeLabel, _animeComicLabel, _animeRimLabel, _animeScopeLabel;
+  static TextMeshProUGUI? _backgroundLabel, _lampLabel, _lampColourLabel, _painterLightsLabel;
   static TextMeshProUGUI? _armyTypeLabel;
   static TextMeshProUGUI? _symbolGridLabel;
   static RectTransform? _symbolGrid;
   static GameObject? _decalsSection;
+  // The Mods section (line, head, rows) and its rows: a label per SchemeExtras toggle.
+  static RectTransform? _modsBox;
+  static GameObject[]? _modsParts;
+  static readonly List<(SchemeExtras.Toggle Toggle, TextMeshProUGUI Label)> ModRows = new();
   // The grid's cells (symbol index, -1 the army's own) and the symbol list they were made for.
   static readonly List<(int Symbol, Image Back)> SymbolCells = new();
   static object? _gridFor;
@@ -101,6 +115,9 @@ internal static class StudioPanel
     // A new model: its own animations; a hidden model stays hidden when the Painter loads another one.
     Studio.Pose.Refresh();
     Studio.DecalStore.Tick();
+    Studio.Anime.Tick();
+    Studio.PhotoStudio.Tick();
+    AutoParts.Tick();
     if (Studio.Parade.ModelHidden)
     {
       Studio.Parade.ShowModel(false);
@@ -131,6 +148,27 @@ internal static class StudioPanel
 
   /// <summary>Arrange mode: a clear layer over the scene takes the clicks, so the Painter doesn't select or turn.</summary>
   internal static void ShowBlocker(bool on) => _blocker?.SetActive(on);
+
+  /// <summary>Box select's rectangle between two screen points (pixels from the bottom left).</summary>
+  internal static void ShowBox(Vector2 a, Vector2 b)
+  {
+    if (_box == null || _box.WasCollected)
+    {
+      return;
+    }
+    var k = 1080f / Mathf.Max(1, Screen.height);
+    _box.anchoredPosition = Vector2.Min(a, b) * k;
+    _box.sizeDelta = new Vector2(Mathf.Abs(a.x - b.x), Mathf.Abs(a.y - b.y)) * k;
+    _box.gameObject.SetActive(true);
+  }
+
+  internal static void HideBox()
+  {
+    if (_box != null && !_box.WasCollected)
+    {
+      _box.gameObject.SetActive(false);
+    }
+  }
 
   /// <summary>The pointer (screen pixels from the bottom left) is over the Studio's panel.</summary>
   internal static bool Over(Vector2 at) => _panel != null && _root != null && _root.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_panel, at, null);
@@ -176,6 +214,16 @@ internal static class StudioPanel
     Add<Image>(decalBlocker.gameObject).color = Clear;
     _decalBlocker = decalBlocker.gameObject;
     _decalBlocker.SetActive(false);
+    // Box select's rectangle.
+    _box = Node("SelectBox", _root.transform);
+    _box.anchorMin = Vector2.zero;
+    _box.anchorMax = Vector2.zero;
+    _box.pivot = Vector2.zero;
+    var boxImage = Add<Image>(_box.gameObject);
+    boxImage.color = new Color(Gold.r, Gold.g, Gold.b, 0.12f);
+    boxImage.raycastTarget = false;
+    Frame(_box.gameObject, Gold);
+    _box.gameObject.SetActive(false);
     // The gold ring over the picked decal (Mark), under the panel.
     _ring = Node("DecalRing", _root.transform);
     _ring.anchorMin = Vector2.zero;
@@ -185,6 +233,35 @@ internal static class StudioPanel
     _ringImage.sprite = RingSprite();
     _ringImage.raycastTarget = false;
     _ring.gameObject.SetActive(false);
+    // The style label at the cursor (StyleTools): a swatch and the style's name, surface, source and part count.
+    _tip = Node("StyleTip", _root.transform);
+    _tip.anchorMin = Vector2.zero;
+    _tip.anchorMax = Vector2.zero;
+    _tip.pivot = new Vector2(0, 1);
+    var tipBack = Add<Image>(_tip.gameObject);
+    tipBack.color = PanelColor;
+    tipBack.raycastTarget = false;
+    Frame(_tip.gameObject, FrameColor);
+    var tipRow = Add<HorizontalLayoutGroup>(_tip.gameObject);
+    tipRow.padding = new RectOffset(7, 9, 5, 5);
+    tipRow.spacing = 7;
+    tipRow.childControlWidth = true;
+    tipRow.childControlHeight = true;
+    tipRow.childForceExpandWidth = false;
+    tipRow.childForceExpandHeight = false;
+    var tipFit = Add<ContentSizeFitter>(_tip.gameObject);
+    tipFit.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+    tipFit.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+    var swatch = Node("Swatch", _tip);
+    _tipSwatch = Add<Image>(swatch.gameObject);
+    _tipSwatch.raycastTarget = false;
+    Frame(swatch.gameObject, FrameColor);
+    Width(swatch.gameObject, 22);
+    Height(swatch.gameObject, 22);
+    _tipText = Label(_tip, "", 13, TextColor);
+    _tipText.raycastTarget = false;
+    _tipText.enableWordWrapping = false;
+    _tip.gameObject.SetActive(false);
     _panel = Node("Panel", _root.transform);
     Add<Image>(_panel.gameObject).color = PanelColor;
     Frame(_panel.gameObject, FrameColor);
@@ -208,6 +285,14 @@ internal static class StudioPanel
       _open = !_open;
       _body?.SetActive(_open);
     }, 28, Look.Link);
+
+    // Early additions (The Lion, the Astra Militarum): a note under the title while one is on show (Andreas, Dec 13:
+    // "add a notice when lion model or guard faction is selected that the features are experimental and early").
+    var notice = Label(_panel, EarlyNote, 12, Gold);
+    notice.enableWordWrapping = true;
+    Height(notice.gameObject, NoticeHeight);
+    _notice = notice.gameObject;
+    _notice.SetActive(false);
 
     // The sections scroll inside a masked viewport, as tall as they are but no further than the screen's bottom.
     var scrollRow = Row(_panel, 100);
@@ -285,6 +370,32 @@ internal static class StudioPanel
     var partsRow = Row(poseSection, 26);
     Btn(partsRow, "Select all (Shift+A)", () => Say(Studio.Parts.SelectAll()), 0, Look.Normal);
     _ridersLabel = Btn(partsRow, "Riders: seated", Studio.Riders.Cycle, 0, Look.Normal).label;
+    // Every part one by one (Magos SpongeBob, Dec 10), and a box dragged over the model (Discord, Dec 10).
+    var listRow = Row(poseSection, 26);
+    Btn(listRow, "<", () => Say(Studio.Parts.Step(-1, false)), 30, Look.Normal);
+    _partLabel = Label(listRow, "", 13, TextColor, TextAlignmentOptions.Center);
+    Flex(_partLabel.gameObject, true);
+    Btn(listRow, ">", () => Say(Studio.Parts.Step(1, false)), 30, Look.Normal);
+    var listRow2 = Row(poseSection, 26);
+    Btn(listRow2, "Add this part", () => Say(Studio.Parts.Step(0, true)), 0, Look.Normal);
+    Btn(listRow2, "Clear", () => Say(Studio.Parts.ClearKept()), 64, Look.Normal);
+    var listRow3 = Row(poseSection, 26);
+    _clickAddsLabel = Btn(listRow3, "Click adds: off", Studio.Parts.ToggleClickAdds, 0, Look.Normal).label;
+    // Quick select: a body part and a kind of material (Andreas, Dec 11).
+    var quickBody = Row(poseSection, 26);
+    Btn(quickBody, "<", () => Studio.Parts.PickBody(-1), 30, Look.Normal);
+    _quickBodyLabel = Label(quickBody, "", 13, TextColor, TextAlignmentOptions.Center);
+    Flex(_quickBodyLabel.gameObject, true);
+    Btn(quickBody, ">", () => Studio.Parts.PickBody(1), 30, Look.Normal);
+    var quickKind = Row(poseSection, 26);
+    Btn(quickKind, "<", () => Studio.Parts.PickKind(-1), 30, Look.Normal);
+    _quickKindLabel = Label(quickKind, "", 13, TextColor, TextAlignmentOptions.Center);
+    Flex(_quickKindLabel.gameObject, true);
+    Btn(quickKind, ">", () => Studio.Parts.PickKind(1), 30, Look.Normal);
+    var quickGo = Row(poseSection, 26);
+    Btn(quickGo, "Select these", () => Say(Studio.Parts.SelectMatching(false)), 0, Look.Normal);
+    Btn(quickGo, "Add these", () => Say(Studio.Parts.SelectMatching(true)), 0, Look.Normal);
+    _boxLabel = Btn(listRow2, "Box select", Studio.Parts.ToggleBox, 0, Look.Normal).label;
     // Drop pods: doors up or down (shown only for units with doors).
     var podRow = Row(poseSection, 26);
     _podLabel = Btn(podRow, "Doors: open", Studio.Pod.Toggle, 0, Look.Normal).label;
@@ -325,6 +436,21 @@ internal static class StudioPanel
     _sceneLabel = Label(scene, "", 13, TextColor, TextAlignmentOptions.Center);
     Flex(_sceneLabel.gameObject, true);
     Btn(scene, ">", () => Studio.Scenes.Next(1), 30, Look.Normal);
+    // Anime look (Studio.Anime): a cel-shading pass over the picture.
+    var animeRow = Row(light, 26);
+    TextMeshProUGUI? animeLabel = null;
+    var animeButton = Btn(animeRow, Studio.Anime.Label, () => Say(Studio.Anime.Toggle()), 0, Look.Normal);
+    animeLabel = animeButton.label;
+    _animeLabel = animeLabel;
+    Tip(animeButton.img, PainterOnly);
+    var animeOptions = Row(light, 24);
+    var comic = Btn(animeOptions, Studio.Anime.ComicLabel, () => Say(Studio.Anime.ToggleComic()), 0, Look.Normal);
+    _animeComicLabel = comic.label;
+    Tip(comic.img, PainterOnly);
+    var rim = Btn(animeOptions, Studio.Anime.RimLabel, () => Say(Studio.Anime.ToggleRim()), 0, Look.Normal);
+    _animeRimLabel = rim.label;
+    Tip(rim.img, PainterOnly);
+    _animeScopeLabel = Btn(animeOptions, Studio.Anime.ScopeLabel, () => Say(Studio.Anime.ToggleScope()), 0, Look.Normal).label;
     // A battle's light (Cinder's Pit ships with the mod): picked with the arrows, used at once.
     var battle = Row(light, 26);
     Btn(battle, "<", () => BattleBy(-1), 30, Look.Normal);
@@ -348,6 +474,32 @@ internal static class StudioPanel
       () => Studio.Lighting.SunAngles.Turn / 360f + 0.5f, () => $"{Studio.Lighting.SunAngles.Turn:0}°");
     var resetRow = Row(adjust, 24);
     Btn(resetRow, "Reset", Studio.Lighting.ResetSliders, 0, Look.Normal);
+
+    // Photo studio (Studio.PhotoStudio): a plain background to key out, lights of your own.
+    Line(body);
+    var studio = Section(body, "Photo studio", false);
+    var backgroundRow = Row(studio, 26);
+    _backgroundLabel = Btn(backgroundRow, "", Studio.PhotoStudio.NextBackground, 0, Look.Normal).label;
+    var addRow = Row(studio, 26);
+    Btn(addRow, "+ Light", () => Studio.PhotoStudio.Add(false), 0, Look.Normal);
+    Btn(addRow, "+ Spot", () => Studio.PhotoStudio.Add(true), 0, Look.Normal);
+    Btn(addRow, "Remove", Studio.PhotoStudio.Remove, 84, Look.Normal);
+    var lampPickRow = Row(studio, 26);
+    Btn(lampPickRow, "<", () => Studio.PhotoStudio.Pick(-1), 30, Look.Normal);
+    _lampLabel = Label(lampPickRow, "", 13, TextColor, TextAlignmentOptions.Center);
+    Flex(_lampLabel.gameObject, true);
+    Btn(lampPickRow, ">", () => Studio.PhotoStudio.Pick(1), 30, Look.Normal);
+    var lampRow = Row(studio, 26);
+    _lampColourLabel = Btn(lampRow, "", Studio.PhotoStudio.NextColour, 0, Look.Normal).label;
+    Btn(lampRow, "From camera", Studio.PhotoStudio.FromCamera, 0, Look.Normal);
+    // Strength from a hundredth to twice the copied light's as it lights the model (a fifth of it lit a model about as
+    // the Painter's own lights do, Dec 12).
+    LampTuner(studio, "Strength", (l, f) => l.Strength = 0.01f * Mathf.Pow(200f, f), l => Mathf.Log(l.Strength / 0.01f, 200f), l => $"x{l.Strength:0.0##}");
+    LampTuner(studio, "Turn", (l, f) => l.Turn = (f - 0.5f) * 360f, l => l.Turn / 360f + 0.5f, l => $"{l.Turn:0}°");
+    LampTuner(studio, "Height", (l, f) => l.Height = f * 100f - 10f, l => (l.Height + 10f) / 100f, l => $"{l.Height:0}°");
+    LampTuner(studio, "Distance", (l, f) => l.Distance = 0.5f + f * 14.5f, l => (l.Distance - 0.5f) / 14.5f, l => $"{l.Distance:0.0} m");
+    var painterRow = Row(studio, 24);
+    _painterLightsLabel = Btn(painterRow, "", Studio.PhotoStudio.TogglePainterLights, 0, Look.Normal).label;
 
     Line(body);
     var parade = Section(body, "Parade", true);
@@ -434,6 +586,9 @@ internal static class StudioPanel
     {
       Btn(sizeButtons, label, () => PatternSize.SetScale(scale), 0, Look.Normal);
     }
+    // A mirrored copy of the edited style for the other shoulder (CommanderSlayer, Dec 11).
+    var mirrorRow = Row(patternSize, 24);
+    Btn(mirrorRow, "Mirrored copy for the other side", () => Say(Palette.MirrorEdited()), 0, Look.Normal);
     _patternSizeLabel = Label(patternSize, "", 12, Muted, TextAlignmentOptions.Center);
     Height(_patternSizeLabel.gameObject, 18);
 
@@ -498,6 +653,16 @@ internal static class StudioPanel
     Btn(decalShow, "In", () => Studio.Decals.Sink(1), 0, Look.Normal);
     Btn(decalShow, "Out", () => Studio.Decals.Sink(-1), 0, Look.Normal);
     _decalToggleLabel = Btn(decalShow, "Hide", () => Studio.Decals.Act(Studio.Decals.Toggle), 0, Look.Normal).label;
+    // Width and height alone (a square into a long stripe).
+    var decalStretch = Row(decals, 26);
+    Btn(decalStretch, "-", () => Studio.Decals.StretchBy(-1, 0), 26, Look.Normal);
+    Btn(decalStretch, "+", () => Studio.Decals.StretchBy(1, 0), 26, Look.Normal);
+    _decalSizeLabel = Label(decalStretch, "", 12, TextColor, TextAlignmentOptions.Center);
+    _decalSizeLabel.enableWordWrapping = false;
+    _decalSizeLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Flex(_decalSizeLabel.gameObject, true);
+    Btn(decalStretch, "-", () => Studio.Decals.StretchBy(0, -1), 26, Look.Normal);
+    Btn(decalStretch, "+", () => Studio.Decals.StretchBy(0, 1), 26, Look.Normal);
     // Tiling: the symbol repeated across and down the decal (fill a pauldron with small icons).
     var decalTile = Row(decals, 26);
     Btn(decalTile, "-", () => Studio.Decals.TileBy(-1, 0), 26, Look.Normal);
@@ -508,6 +673,25 @@ internal static class StudioPanel
     Flex(_decalTileLabel.gameObject, true);
     Btn(decalTile, "-", () => Studio.Decals.TileBy(0, -1), 26, Look.Normal);
     Btn(decalTile, "+", () => Studio.Decals.TileBy(0, 1), 26, Look.Normal);
+    // Finish: metallic and gloss of the picked decal (DecalFinish; the game draws decals without either).
+    var decalFinish = Row(decals, 26);
+    Btn(decalFinish, "-", () => Say(Studio.DecalFinish.StepBy(-1, 0)), 26, Look.Normal);
+    Btn(decalFinish, "+", () => Say(Studio.DecalFinish.StepBy(1, 0)), 26, Look.Normal);
+    _decalFinishLabel = Label(decalFinish, "", 12, TextColor, TextAlignmentOptions.Center);
+    _decalFinishLabel.enableWordWrapping = false;
+    _decalFinishLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Flex(_decalFinishLabel.gameObject, true);
+    Btn(decalFinish, "-", () => Say(Studio.DecalFinish.StepBy(0, -1)), 26, Look.Normal);
+    Btn(decalFinish, "+", () => Say(Studio.DecalFinish.StepBy(0, 1)), 26, Look.Normal);
+    var decalFinishReset = Row(decals, 22);
+    Btn(decalFinishReset, "Metal (left) and gloss (right) of this decal; click to use the game's", () => Say(Studio.DecalFinish.Set(-1, -1)), 0, Look.Link);
+    // Leave out a part (eyes, lenses) by clicking it.
+    var skipRow = Row(decals, 22);
+    Btn(skipRow, "Leave out a part (click it on the model)", () => Studio.DecalPlace.Arm("skip"), 0, Look.Link);
+    var ownRow = Row(decals, 22);
+    Btn(ownRow, "Give this decal its own colours", () => Say(Studio.Decals.OwnColours()), 0, Look.Link);
+    var fitRow = Row(decals, 22);
+    Btn(fitRow, "Only on the parts selected in the Painter", () => Say(Studio.Decals.FitToSelection()), 0, Look.Link);
     var decalWhere = Row(decals, 26);
     _decalResetLabel = Btn(decalWhere, "Reset", () => Studio.Decals.Act(Studio.Decals.Reset), 0, Look.Normal).label;
     _decalMoveLabel = Btn(decalWhere, "Move to click", () => Studio.DecalPlace.Arm("move"), 0, Look.Normal).label;
@@ -515,6 +699,37 @@ internal static class StudioPanel
     _decalHint = Label(decals, "", 12, Muted);
     _decalHint.enableWordWrapping = true;
     Height(_decalHint.gameObject, 74);
+
+    // Adjust all styles (StyleTools.SchemeAdjust, Dec 11): dirt, gloss, metallic and glow on every style at once.
+    Line(body);
+    var whole = Section(body, "Adjust all styles", false);
+    var scopeRow = Row(whole, 24);
+    TextMeshProUGUI? scopeLabel = null;
+    scopeLabel = Btn(scopeRow, Studio.SchemeAdjust.ScopeText, () =>
+    {
+      Studio.SchemeAdjust.ToggleScope();
+      scopeLabel!.text = Studio.SchemeAdjust.ScopeText;
+    }, 0, Look.Normal).label;
+    foreach (var (name, kind) in new[] { ("Dirt", Studio.SchemeAdjust.Kind.Dirt), ("Gloss", Studio.SchemeAdjust.Kind.Gloss), ("Metallic", Studio.SchemeAdjust.Kind.Metallic), ("Glow", Studio.SchemeAdjust.Kind.Glow) })
+    {
+      AdjustRow(whole, name, kind);
+    }
+    var adjustReset = Row(whole, 24);
+    Btn(adjustReset, "Reset", () => Say(Studio.SchemeAdjust.Reset()), 0, Look.Normal);
+    var adjustHint = Label(whole, "Moves every style by the same amount, so they keep their differences. \"Styles on the selected parts\" works with the quick select in Pose. Reset goes back; Discard Changes drops it all. PageUp / PageDown: dirt.", 11, Muted);
+    adjustHint.enableWordWrapping = true;
+    Height(adjustHint.gameObject, 66);
+
+    // Mods (SchemeExtras, Dec 11): an on/off row per mod that asked for one, for the scheme on show. Hidden until a
+    // mod asks; rows are made in Refresh, as other plugins may ask after the panel is built.
+    Line(body);
+    var modsLine = body.GetChild(body.childCount - 1).gameObject;
+    _modsBox = Section(body, "Mods", true);
+    _modsParts = new[] { modsLine, body.GetChild(_modsBox.GetSiblingIndex() - 1).gameObject, _modsBox.gameObject };
+    foreach (var g in _modsParts)
+    {
+      g.SetActive(false);
+    }
 
     Line(body);
     var photo = Row(body, 30);
@@ -530,6 +745,8 @@ internal static class StudioPanel
     _status = Label(body, "", 13, Muted);
     _status.enableWordWrapping = true;
     Height(_status.gameObject, 34);
+    // The style label over everything, the panel included.
+    _tip.SetAsLastSibling();
     _root.SetActive(false);
     Plugin.Logger.LogInfo("Studio panel built");
   }
@@ -757,7 +974,7 @@ internal static class StudioPanel
     {
       return;
     }
-    var max = 1080f * (1f - Plugin.Cfg.StudioTop.Value) - 26 - 6 - 16 - 24;
+    var max = 1080f * (1f - Plugin.Cfg.StudioTop.Value) - 26 - 6 - 16 - 24 - (_notice != null && _notice.activeSelf ? NoticeHeight + 6 : 0);
     var h = Mathf.Clamp(_content.rect.height, 40, Mathf.Max(120, max));
     var l = _scrollRow.GetComponent<LayoutElement>();
     if (l != null && Mathf.Abs(l.preferredHeight - h) > 0.5f)
@@ -784,18 +1001,71 @@ internal static class StudioPanel
     _panel.sizeDelta = new Vector2(0, _panel.sizeDelta.y);
   }
 
+  /// <summary>The Mods section: shown once a mod asked for a toggle, a row per toggle, each saying on or off for the
+  /// scheme on show.</summary>
+  static void RefreshMods()
+  {
+    if (_modsBox == null || _modsParts == null)
+    {
+      return;
+    }
+    var toggles = SchemeExtras.Toggles;
+    if (ModRows.Count != toggles.Count || ModRows.Where((r, i) => r.Toggle != toggles[i]).Any())
+    {
+      if (ModRows.Count == 0)
+      {
+        foreach (var g in _modsParts)
+        {
+          g.SetActive(true);
+        }
+      }
+      for (var i = _modsBox.childCount - 1; i >= 0; i--)
+      {
+        UnityEngine.Object.Destroy(_modsBox.GetChild(i).gameObject);
+      }
+      ModRows.Clear();
+      foreach (var t in toggles)
+      {
+        var mod = t.Mod;
+        ModRows.Add((t, Btn(Row(_modsBox, 26), t.Label, () => SchemeExtras.Flip(mod), 0, Look.Normal).label));
+      }
+    }
+    var scheme = SchemeExtras.Current;
+    foreach (var (t, label) in ModRows)
+    {
+      var on = scheme != null && SchemeExtras.IsOn(t.Mod, scheme);
+      label.text = t.Label + (scheme == null ? ": your saved schemes only" : on ? ": on" : ": off");
+      label.color = on ? Gold : TextColor;
+    }
+  }
+
   static void Refresh()
   {
     if (_freeLabel == null)
     {
       return;
     }
+    var shown = Studio.Scene?._archetype?.Identifier ?? "";
+    var early = shown == "spm_primarch" || shown.StartsWith("imp_");
+    if (_notice != null && !_notice.WasCollected && _notice.activeSelf != early)
+    {
+      _notice.SetActive(early);
+      FitScroll();
+    }
     _freeLabel.text = Studio.FreeCam.On ? "Free cam: on" : "Free camera";
     _freeLabel.color = Studio.FreeCam.On ? Gold : TextColor;
+    RefreshMods();
     _speedLabel!.text = $"Speed {Studio.FreeCam.Speed:0.#} m/s";
     _poseLabel!.text = Studio.Parade.HasPicked ? "Copy: " + Studio.Parade.PickedPose.Split(" · ").Last() : Studio.Pose.Name;
     _pauseLabel!.text = Studio.Pose.Paused ? "Play" : "Pause";
     _ridersLabel!.text = Studio.Riders.Label;
+    _partLabel!.text = Studio.Parts.ListText;
+    _clickAddsLabel!.text = Studio.Parts.ClickAdds ? "Click adds: on" : "Click adds: off";
+    _clickAddsLabel.color = Studio.Parts.ClickAdds ? Gold : TextColor;
+    _quickBodyLabel!.text = Studio.Parts.BodyText;
+    _quickKindLabel!.text = Studio.Parts.KindText;
+    _boxLabel!.text = Studio.Parts.BoxArmed ? "Box: drag on the model" : "Box select";
+    _boxLabel.color = Studio.Parts.BoxArmed ? Gold : TextColor;
     var pod = Studio.Pod.Has;
     if (_podRow != null && _podRow.activeSelf != pod)
     {
@@ -840,6 +1110,17 @@ internal static class StudioPanel
     _decalUndoLabel!.text = undos > 0 ? $"Undo {undos}" : "Undo";
     _decalRingLabel!.text = Plugin.Cfg.DecalRing.Value ? "Ring: on" : "Ring: off";
     _decalTileLabel!.text = Studio.Decals.TilingText;
+    _decalFinishLabel!.text = Studio.DecalFinish.Text;
+    _animeLabel!.text = Studio.Anime.Label;
+    _backgroundLabel!.text = Studio.PhotoStudio.BackgroundText;
+    _lampLabel!.text = Studio.PhotoStudio.PickedText;
+    _lampColourLabel!.text = Studio.PhotoStudio.ColourText;
+    _painterLightsLabel!.text = Studio.PhotoStudio.PainterLightsText;
+    _painterLightsLabel.color = Studio.PhotoStudio.PainterLightsOff ? Gold : TextColor;
+    _animeComicLabel!.text = Studio.Anime.ComicLabel;
+    _animeRimLabel!.text = Studio.Anime.RimLabel;
+    _animeScopeLabel!.text = Studio.Anime.ScopeLabel;
+    _decalSizeLabel!.text = Studio.Decals.SizeText;
     _decalUndoLabel.color = undos > 0 ? TextColor : Muted;
     _decalMoveLabel!.text = Studio.DecalPlace.Armed == "move" ? "Click the model…" : "Move to click";
     _decalMoveLabel.color = Studio.DecalPlace.Armed == "move" ? Gold : TextColor;
@@ -890,6 +1171,99 @@ internal static class StudioPanel
   }
 
   /// <summary>A light slider: its name, the slider and its value.</summary>
+  /// <summary>A row of the Adjust all styles section: -, a slider from -100% to +100% (0 in the middle), +.</summary>
+  static void AdjustRow(RectTransform parent, string name, Studio.SchemeAdjust.Kind kind)
+  {
+    var row = Row(parent, 20);
+    var label = Label(row, name, 12, Muted, TextAlignmentOptions.MidlineLeft);
+    Width(label.gameObject, 50);
+    Btn(row, "-", () => Studio.SchemeAdjust.Step(kind, -1), 28, Look.Normal);
+    var slider = Slide(row, f =>
+    {
+      if (!_settingTuners)
+      {
+        Studio.SchemeAdjust.Set(kind, (f - 0.5f) * 2f);
+      }
+    });
+    Btn(row, "+", () => Studio.SchemeAdjust.Step(kind, 1), 28, Look.Normal);
+    var value = Label(row, "", 12, Muted, TextAlignmentOptions.MidlineRight);
+    Width(value.gameObject, 40);
+    Tuners.Add((slider, value, () => Studio.SchemeAdjust.Offset(kind) / 2f + 0.5f, () => $"{Studio.SchemeAdjust.Offset(kind) * 100:+0;-0;0}%"));
+  }
+
+  static RectTransform? _tip;
+  static Image? _tipSwatch;
+  static TextMeshProUGUI? _tipText;
+
+  const string PainterOnly = "Painter only: the anime and comic looks show in the Painter and its pictures,\nnot in battles (yet).";
+
+  // Hover texts of panel buttons.
+  static readonly List<(RectTransform rect, string text)> Tips = new();
+
+  static void Tip(Component c, string text)
+  {
+    Tips.RemoveAll(t => t.rect == null || t.rect.WasCollected);
+    Tips.Add((c.GetComponent<RectTransform>(), text));
+  }
+
+  /// <summary>The hover text of the panel button under the cursor. False when there is none.</summary>
+  internal static bool ButtonTip(Vector2 cursor)
+  {
+    if (!Over(cursor))
+    {
+      return false;
+    }
+    foreach (var (rect, text) in Tips)
+    {
+      if (rect != null && !rect.WasCollected && rect.gameObject.activeInHierarchy && RectTransformUtility.RectangleContainsScreenPoint(rect, cursor, null))
+      {
+        ShowTip(null, text, cursor);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// <summary>The style label next to the cursor (screen pixels, origin bottom left), kept on screen.</summary>
+  internal static void ShowTip(Color? swatch, string text, Vector2 at)
+  {
+    if (_tip == null || _tip.WasCollected || _tipSwatch == null || _tipText == null)
+    {
+      return;
+    }
+    if (_tipSwatch.gameObject.activeSelf != swatch.HasValue)
+    {
+      _tipSwatch.gameObject.SetActive(swatch.HasValue);
+    }
+    if (swatch is { } c)
+    {
+      _tipSwatch.color = new Color(c.r, c.g, c.b, 1f);
+    }
+    if (_tipText.text != text)
+    {
+      _tipText.text = text;
+    }
+    var k = 1080f / Mathf.Max(1, Screen.height);
+    var p = (at + new Vector2(18, -18)) * k;
+    var size = _tip.sizeDelta;
+    var width = Screen.width * k;
+    p.x = Mathf.Min(p.x, width - size.x - 4);
+    p.y = Mathf.Max(p.y, size.y + 4);
+    _tip.anchoredPosition = p;
+    _tip.gameObject.SetActive(true);
+  }
+
+  internal static string TipState() => _tip == null || _tip.WasCollected ? "no tip"
+    : $"tip active {_tip.gameObject.activeSelf}/{_tip.gameObject.activeInHierarchy} at {_tip.anchoredPosition} size {_tip.sizeDelta} text \"{_tipText?.text}\"";
+
+  internal static void HideTip()
+  {
+    if (_tip != null && !_tip.WasCollected && _tip.gameObject.activeSelf)
+    {
+      _tip.gameObject.SetActive(false);
+    }
+  }
+
   static void Tuner(RectTransform parent, string name, Action<float> set, bool picture, Func<float> position, Func<string> text)
   {
     var row = Row(parent, 20);
@@ -907,6 +1281,27 @@ internal static class StudioPanel
     var value = Label(row, "", 12, Muted, TextAlignmentOptions.MidlineRight);
     Width(value.gameObject, 44);
     Tuners.Add((slider, value, position, text));
+  }
+
+  /// <summary>A slider of the photo studio's picked light (at the middle while none is picked).</summary>
+  static void LampTuner(RectTransform parent, string name, Action<Studio.PhotoStudio.Lamp, float> set, Func<Studio.PhotoStudio.Lamp, float> position,
+    Func<Studio.PhotoStudio.Lamp, string> text)
+  {
+    var row = Row(parent, 20);
+    var label = Label(row, name, 12, Muted, TextAlignmentOptions.MidlineLeft);
+    Width(label.gameObject, 76);
+    var slider = Slide(row, f =>
+    {
+      if (_settingTuners || Studio.PhotoStudio.Picked is not { } l)
+      {
+        return;
+      }
+      set(l, f);
+      Studio.PhotoStudio.Adjusted();
+    });
+    var value = Label(row, "", 12, Muted, TextAlignmentOptions.MidlineRight);
+    Width(value.gameObject, 44);
+    Tuners.Add((slider, value, () => Studio.PhotoStudio.Picked is { } l ? position(l) : 0.5f, () => Studio.PhotoStudio.Picked is { } l ? text(l) : ""));
   }
 
   /// <summary>The next battle light (<paramref name="by"/> = ±1), or the one shown (0), used at once.</summary>

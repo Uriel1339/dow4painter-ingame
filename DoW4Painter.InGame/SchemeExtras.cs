@@ -1,0 +1,455 @@
+using System.Text.Json;
+
+namespace DoW4Painter.InGame;
+
+/// <summary>
+/// Settings of other mods kept per Army Painter scheme (Andreas and CowboyJohn of Imperial Red Beams, Dec 11: beam
+/// settings saved with a scheme and travelling with its code, neither mod needing the other). A mod stores a short text
+/// per scheme under its own id; the Painter keeps it in BepInEx/config/DoW4Painter/mod-extras.json, sends it to
+/// dow4painter.com with each scheme code the player creates (extras kind "mods") and hands it to the scheme a redeemed
+/// code makes. A mod can also ask for an on/off row in the Studio panel's Mods section, set for the scheme on show.
+///
+/// For other plugins: everything here is static and takes strings, so a soft dependency can call it by reflection
+/// (Type.GetType("DoW4Painter.InGame.SchemeExtras, DoW4Painter.InGame")). See mod/docs/scheme-extras-api.md.
+/// Call from the game's main thread.
+/// </summary>
+public static class SchemeExtras
+{
+  /// <summary>Bumped when a method changes or goes; new methods keep the number.</summary>
+  public const int ApiVersion = 1;
+
+  /// <summary>What a toggle row stores for "on" (absent = off).</summary>
+  public const string On = "1";
+
+  const int MaxMods = 16;
+  const int MaxBytes = 4096;
+
+  internal sealed class Toggle
+  {
+    public string Mod = "";
+    public string Label = "";
+  }
+
+  internal static readonly List<Toggle> Toggles = new();
+
+  static readonly string FilePath = Path.Combine(BepInEx.Paths.ConfigPath, "DoW4Painter", "mod-extras.json");
+  static readonly Dictionary<string, List<Action<string>>> Listeners = new();
+
+  // Scheme id -> mod id -> text.
+  static Dictionary<string, Dictionary<string, string>>? _all;
+
+  static Dictionary<string, Dictionary<string, string>> All
+  {
+    get
+    {
+      if (_all == null)
+      {
+        try
+        {
+          _all = File.Exists(FilePath) ? JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(File.ReadAllText(FilePath)) : null;
+        }
+        catch (Exception e)
+        {
+          Plugin.Logger.LogWarning("Scheme extras: couldn't read " + FilePath + ": " + e.Message);
+        }
+        _all ??= new();
+        Prune();
+      }
+      return _all;
+    }
+  }
+
+  /// <summary>The player's own scheme the Painter shows (its save id): null outside the Painter, for the game's schemes
+  /// and for a new scheme not saved yet.</summary>
+  public static string? Current
+  {
+    get
+    {
+      var p = Studio.Painter;
+      var id = p == null ? null : p.InEditMode ? p._workingScheme?.Identifier : p.SelectedPreset?.SchemeData?.Identifier;
+      return !string.IsNullOrEmpty(id) && p!.ArmyPainterSchemeService?.GetCustomScheme(id) != null ? id : null;
+    }
+  }
+
+  /// <summary>A mod's text for a scheme, or null when it has none.</summary>
+  public static string? Get(string mod, string scheme) =>
+    scheme != null && All.TryGetValue(scheme, out var mods) && mod != null && mods.TryGetValue(mod, out var text) ? text : null;
+
+  /// <summary>Whether a toggle row (or a mod using the same convention) is on for a scheme.</summary>
+  public static bool IsOn(string mod, string scheme) => Get(mod, scheme) == On;
+
+  /// <summary>
+  /// Stores a mod's text for a scheme (null or "" removes it). False, with the reason in the log, for a mod id outside
+  /// [A-Za-z0-9_.-]{1,64}, an empty scheme id, a text over 4096 bytes, or a 17th mod on one scheme.
+  /// </summary>
+  public static bool Set(string mod, string scheme, string? text)
+  {
+    if (!Valid(mod, scheme, text, out var why))
+    {
+      Plugin.Logger.LogWarning($"Scheme extras: {mod} not stored for {scheme}: {why}");
+      return false;
+    }
+    if (string.IsNullOrEmpty(text))
+    {
+      if (!All.TryGetValue(scheme, out var had) || !had.Remove(mod))
+      {
+        return true;
+      }
+      if (had.Count == 0)
+      {
+        All.Remove(scheme);
+      }
+    }
+    else
+    {
+      if (!All.TryGetValue(scheme, out var mods))
+      {
+        All[scheme] = mods = new();
+      }
+      if (mods.TryGetValue(mod, out var old) && old == text)
+      {
+        return true;
+      }
+      if (!mods.ContainsKey(mod) && mods.Count >= MaxMods)
+      {
+        Plugin.Logger.LogWarning($"Scheme extras: {mod} not stored for {scheme}: {MaxMods} mods already");
+        return false;
+      }
+      mods[mod] = text;
+    }
+    Write();
+    Tell(mod, scheme);
+    return true;
+  }
+
+  /// <summary>An on/off row in the Studio panel's Mods section for the scheme on show (stores On, or removes the text).</summary>
+  public static void AddToggle(string mod, string label)
+  {
+    if (!Valid(mod, "x", null, out var why) || string.IsNullOrWhiteSpace(label))
+    {
+      Plugin.Logger.LogWarning($"Scheme extras: toggle of {mod} not added: {(string.IsNullOrWhiteSpace(label) ? "no label" : why)}");
+      return;
+    }
+    Toggles.RemoveAll(t => t.Mod == mod);
+    Toggles.Add(new Toggle { Mod = mod, Label = label.Length > 40 ? label[..40] : label });
+    Plugin.Logger.LogInfo($"Scheme extras: toggle \"{label}\" for {mod}");
+  }
+
+  /// <summary>Calls back with the scheme id whenever a mod's text for a scheme changes: Set, a toggle click, a redeemed code, a copy.</summary>
+  public static void OnChanged(string mod, Action<string> changed)
+  {
+    if (mod == null || changed == null)
+    {
+      return;
+    }
+    if (!Listeners.TryGetValue(mod, out var list))
+    {
+      Listeners[mod] = list = new();
+    }
+    list.Add(changed);
+  }
+
+  // --- Battles: which scheme each army uses (API 1, Dec 11; for Imperial Red Beams and any mod that acts in battle) ---
+
+  internal sealed class Army
+  {
+    public string Slot = "";
+    public string Faction = "";
+    public bool Ai;
+    public string Scheme = "";
+  }
+
+  static readonly List<Army> Armies = new();
+
+  static List<Army> ReadArmies()
+  {
+    BattleHook.Read(false);
+    return Armies;
+  }
+  static readonly List<Action> BattleListeners = new();
+  static Assets.Code.ArmyPainter.ArmyPainterSchemeService? _service;
+
+  /// <summary>
+  /// The scheme id of the army in a battle slot (pass the slot's BattleSlotId, e.g. a unit's
+  /// KingArt.BattleLib.Actors.EntityInfoActor.BattleSlotId, or its ToString()); null when unknown. Valid from the
+  /// battle's setup until the next one.
+  /// </summary>
+  public static string? SchemeOfSlot(object battleSlotId)
+  {
+    var key = battleSlotId switch
+    {
+      null => "",
+      int n => n.ToString(),
+      string t => t,
+      _ => int.TryParse(battleSlotId.ToString(), out var n2) ? n2.ToString() : Convert.ToInt32(battleSlotId).ToString(),
+    };
+    if (Armies.Count == 0)
+    {
+      BattleHook.Read(false);
+    }
+    return Armies.FirstOrDefault(a => a.Slot == key)?.Scheme is { Length: > 0 } s ? s : null;
+  }
+
+  /// <summary>The armies of the battle being set up or played, one line each: "slot|faction|ai or player|scheme id".</summary>
+  public static string[] BattleArmies() => (Armies.Count == 0 ? ReadArmies() : Armies).Select(a => $"{a.Slot}|{a.Faction}|{(a.Ai ? "ai" : "player")}|{a.Scheme}").ToArray();
+
+  /// <summary>Calls back (main thread) once a battle's armies and their schemes are known, before the battle loads.</summary>
+  public static void OnBattle(Action ready)
+  {
+    if (ready != null)
+    {
+      BattleListeners.Add(ready);
+    }
+  }
+
+  /// <summary>The game's scheme service (also in battles, where the Painter isn't open).</summary>
+  static Assets.Code.ArmyPainter.ArmyPainterSchemeService? Service
+  {
+    get
+    {
+      try
+      {
+        return Assets.Code.ArmyPainter.IArmyPainterSchemeService.Instance?.TryCast<Assets.Code.ArmyPainter.ArmyPainterSchemeService>()
+          ?? Studio.Painter?.ArmyPainterSchemeService;
+      }
+      catch (Exception)
+      {
+        return Studio.Painter?.ArmyPainterSchemeService;
+      }
+    }
+  }
+
+  /// <summary>
+  /// Battle armies from the loading manager's current battle setup. LoadingManager.SetupBattleSlots doesn't run for a
+  /// skirmish (Freehand's finding, Dec 9), so the manager is captured from the main menu and the battle's lighting load,
+  /// which happens while a battle loads; single-player battles only. The player is the game's default player slot (the
+  /// slots' AIType isn't reliable there); a slot without a chosen scheme plays its army's active scheme (the player) or
+  /// the game's default (AI, reported as "").
+  /// </summary>
+  [HarmonyLib.HarmonyPatch]
+  internal static class BattleHook
+  {
+    static KingArt.Application.LoadingManager? _lm;
+
+    /// <summary>The game's loading manager (from the main menu on), or null before it.</summary>
+    internal static KingArt.Application.LoadingManager? Manager => _lm != null && !_lm.WasCollected ? _lm : null;
+
+    /// <summary>The battle being loaded or played (single-player or not), or null.</summary>
+    internal static KingArt.BattleLib.Config.BattleSetup? CurrentSetup => _lm != null && !_lm.WasCollected ? _lm._currentBattleSetup : null;
+
+    /// <summary>A multiplayer battle is loading or running (the last battle's setup, still held in the main menu, isn't).</summary>
+    internal static bool Multiplayer =>
+      CurrentSetup is { } s && s.Pointer != _stale && (s.ScenarioModes & KingArt.BattleLib.Config.ScenarioModes.Multiplayer) != 0;
+    static IntPtr _announced;
+    // The setup still held when the main menu loads is the last battle's: not a battle being played.
+    static IntPtr _stale;
+
+    [HarmonyLib.HarmonyPrefix, HarmonyLib.HarmonyPatch(typeof(KingArt.Application.LoadingManager), nameof(KingArt.Application.LoadingManager.StartGameMainMenu))]
+    static void MainMenu(KingArt.Application.LoadingManager __instance)
+    {
+      _lm = __instance;
+      Armies.Clear();
+      _announced = IntPtr.Zero;
+      _stale = __instance._currentBattleSetup?.Pointer ?? IntPtr.Zero;
+    }
+
+    [HarmonyLib.HarmonyPrefix, HarmonyLib.HarmonyPatch(typeof(KingArt.Application.LoadingManager), nameof(KingArt.Application.LoadingManager.LoadLighting))]
+    static void Lighting(KingArt.Application.LoadingManager __instance)
+    {
+      _lm = __instance;
+      Read(true);
+    }
+
+    /// <summary>The current battle's armies into Armies; the OnBattle callbacks run once per battle setup.</summary>
+    internal static void Read(bool announce)
+    {
+      try
+      {
+        var setup = _lm != null && !_lm.WasCollected ? _lm._currentBattleSetup : null;
+        if (setup == null || setup.Pointer == _stale)
+        {
+          return;
+        }
+        var modes = setup.ScenarioModes;
+        if ((modes & KingArt.BattleLib.Config.ScenarioModes.Multiplayer) != 0 || (modes & KingArt.BattleLib.Config.ScenarioModes.Singleplayer) == 0)
+        {
+          return;
+        }
+        var player = (int)KingArt.Application.LoadingManager.DEFAULT_PLAYER_BATTLESLOTID;
+        var svc = Service;
+        // Random schemes for AI armies (ArmyColours) are picked before the armies are told.
+        if (svc != null)
+        {
+          ArmyColours.AssignRandom(svc, setup);
+        }
+        var campaign = ArmyColours.Story(setup);
+        Armies.Clear();
+        var slots = setup.Slots;
+        for (var i = 0; slots != null && i < slots.Count; i++)
+        {
+          var sl = slots[i];
+          if (sl == null)
+          {
+            continue;
+          }
+          // Map objects (Neutral, Destructibles) aren't armies.
+          if ((int)sl.BattleSlotId <= 0)
+          {
+            continue;
+          }
+          var isPlayer = (int)sl.BattleSlotId == player;
+          var scheme = sl.SetSchemeIdentifier ?? "";
+          // Campaign battles: your scheme where Armies in your colours puts one, else the mission's.
+          if (campaign && svc != null)
+          {
+            scheme = ArmyColours.CampaignScheme(svc, setup, (int)sl.BattleSlotId, sl.ChosenFaction)?.Identifier ?? scheme;
+          }
+          else if (scheme == "" && isPlayer && svc != null)
+          {
+            try
+            {
+              scheme = svc.GetScheme(sl.ChosenFaction)?.Identifier ?? "";
+            }
+            catch (Exception)
+            {
+            }
+          }
+          Armies.Add(new Army { Slot = ((int)sl.BattleSlotId).ToString(), Faction = sl.ChosenFaction.ToString(), Ai = !isPlayer, Scheme = scheme });
+        }
+        if (!announce || setup.Pointer == _announced)
+        {
+          return;
+        }
+        _announced = setup.Pointer;
+        Plugin.Logger.LogInfo($"Scheme extras: battle armies ({modes}) " + string.Join("; ", BattleArmies()));
+        foreach (var ready in BattleListeners.ToList())
+        {
+          try
+          {
+            ready();
+          }
+          catch (Exception e)
+          {
+            Plugin.Logger.LogWarning("Scheme extras: battle handler: " + e.Message);
+          }
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogWarning("Scheme extras: battle armies: " + e.Message);
+      }
+    }
+  }
+
+  /// <summary>The mods' texts of a scheme as a JSON object (mod -> text) for the site; null when there are none.</summary>
+  internal static string? Export(string scheme) =>
+    All.TryGetValue(scheme, out var mods) && mods.Count > 0 ? JsonSerializer.Serialize(mods) : null;
+
+  /// <summary>The site's texts for a redeemed code, kept for its new scheme. Returns the mods stored.</summary>
+  internal static int Import(string scheme, JsonElement data)
+  {
+    if (data.ValueKind != JsonValueKind.Object || string.IsNullOrEmpty(scheme))
+    {
+      return 0;
+    }
+    var got = new List<string>();
+    foreach (var p in data.EnumerateObject())
+    {
+      if (p.Value.ValueKind == JsonValueKind.String && Set(p.Name, scheme, p.Value.GetString()))
+      {
+        got.Add(p.Name);
+      }
+    }
+    if (got.Count > 0)
+    {
+      Plugin.Logger.LogInfo($"Scheme extras: {string.Join(", ", got)} from the site for {scheme}");
+    }
+    return got.Count;
+  }
+
+  /// <summary>Every mod's text of one scheme onto another (a scheme copy).</summary>
+  internal static void Copy(string from, string to)
+  {
+    if (All.TryGetValue(from, out var mods))
+    {
+      foreach (var (mod, text) in mods.ToList())
+      {
+        Set(mod, to, text);
+      }
+    }
+  }
+
+  /// <summary>A toggle row clicked: flips it for the scheme on show.</summary>
+  internal static void Flip(string mod)
+  {
+    if (Current is { } scheme)
+    {
+      Set(mod, scheme, IsOn(mod, scheme) ? null : On);
+    }
+    else
+    {
+      StudioPanel.Say("Mod settings go with your own saved schemes: pick one, or save this one first");
+    }
+  }
+
+  static bool Valid(string mod, string scheme, string? text, out string why)
+  {
+    why = mod == null || !System.Text.RegularExpressions.Regex.IsMatch(mod, "^[A-Za-z0-9_.-]{1,64}$") ? "mod id must match [A-Za-z0-9_.-]{1,64}"
+      : string.IsNullOrEmpty(scheme) ? "no scheme id"
+      : text != null && System.Text.Encoding.UTF8.GetByteCount(text) > MaxBytes ? $"text over {MaxBytes} bytes"
+      : "";
+    return why == "";
+  }
+
+  static void Tell(string mod, string scheme)
+  {
+    if (!Listeners.TryGetValue(mod, out var list))
+    {
+      return;
+    }
+    foreach (var changed in list.ToList())
+    {
+      try
+      {
+        changed(scheme);
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogWarning($"Scheme extras: {mod}'s change handler: {e.Message}");
+      }
+    }
+  }
+
+  /// <summary>Texts of schemes whose save file is gone (deleted in the game) are dropped.</summary>
+  static void Prune()
+  {
+    var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DawnOfWar4", "Schemes");
+    if (!Directory.Exists(dir))
+    {
+      return;
+    }
+    var gone = _all!.Keys.Where(id => !File.Exists(Path.Combine(dir, id + ".scheme"))).ToList();
+    foreach (var id in gone)
+    {
+      _all.Remove(id);
+    }
+    if (gone.Count > 0)
+    {
+      Write();
+      Plugin.Logger.LogInfo($"Scheme extras: dropped the texts of {gone.Count} deleted scheme(s)");
+    }
+  }
+
+  static void Write()
+  {
+    try
+    {
+      Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+      File.WriteAllText(FilePath, JsonSerializer.Serialize(_all));
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning("Scheme extras: couldn't write " + FilePath + ": " + e.Message);
+    }
+  }
+}

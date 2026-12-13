@@ -141,13 +141,18 @@ internal static partial class Studio
 
     // --- Saving ---
 
-    internal static void Save()
+    /// <summary>The diorama saved when the Painter closes with copies or effects in it (loaded like any other).</summary>
+    internal const string AutosaveName = "Autosave (Painter closed)";
+
+    internal static void Save() => Save(null);
+
+    internal static bool Save(string? name)
     {
       var (origin, toCam) = Parade.Frame();
       var title = Painter?.SelectedPreset?.SchemeData?.Title ?? "Diorama";
       var f = new File
       {
-        Name = $"{title} {DateTime.Now:yyyy-MM-dd HH-mm}",
+        Name = name ?? $"{title} {DateTime.Now:yyyy-MM-dd HH-mm}",
         Scheme = title,
         Backdrop = Plugin.Cfg.Backdrop.Value,
         Light = Lighting.Current,
@@ -163,7 +168,7 @@ internal static partial class Studio
       if (f.Pieces.Count == 0)
       {
         StudioPanel.Say("Add copies or effects first, then save the diorama.");
-        return;
+        return false;
       }
       Directory.CreateDirectory(Dir);
       var bad = Path.GetInvalidFileNameChars();
@@ -172,6 +177,7 @@ internal static partial class Studio
       _list = null;
       _index = List.FindIndex(x => !x.BuiltIn && x.Name == f.Name);
       StudioPanel.Say($"Saved \"{f.Name}\" ({f.Pieces.Count} pieces)");
+      return true;
     }
 
     internal static void Delete()

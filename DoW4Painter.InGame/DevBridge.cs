@@ -76,6 +76,19 @@ internal static class DevBridge
       case "shot":
         ScreenCapture.CaptureScreenshot(Path.Combine(Dir, arg == "" ? "dev-shot.png" : arg));
         return $"ok {Screen.width}x{Screen.height}";
+      case "state":
+      {
+        // state: where the game is, for scripts that wait on it (instead of fixed sleeps). "starting" until the main
+        // menu has been reached once; then the UI state, loading progress, Painter and focus.
+        var lm = SchemeExtras.BattleHook.Manager;
+        if (lm == null)
+        {
+          return $"starting focus {Native.GameFocused()}";
+        }
+        var ui = lm.UiStateMachine;
+        return $"ui {ui?.CurrentStateId ?? "-"} transition {(string.IsNullOrEmpty(ui?.InTransitionId) ? "-" : ui!.InTransitionId)} loading {lm.IsLoading} {lm.LoadingProgress:0.00} "
+          + $"battle {(lm._currentBattleSetup != null ? lm._currentBattleSetup.ScenarioModes.ToString().Replace(" ", "") : "-")} painter {Studio.Painter != null} focus {Native.GameFocused()}";
+      }
       case "click":
         return Click(new Vector2(float.Parse(arg), Screen.height - float.Parse(arg2)));
       case "ui":
@@ -126,6 +139,20 @@ internal static class DevBridge
       case "community":
         Palette.AddCommunity(arg);
         return "ok";
+      case "mirrorstyle":
+        return arg == "" ? Palette.MirrorEdited() : Palette.MirrorNamed((arg + " " + arg2).Trim());
+      case "gradtest":
+      {
+        // gradtest <rotationX> <rotationY> [center]: a black and white gradient style "Grad X/Y" painted on the selected parts
+        var g = (arg + " " + arg2).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var rx = g.Length > 0 ? g[0] : "0";
+        var ry = g.Length > 1 ? g[1] : "0";
+        var center = g.Length > 2 ? g[2] : "0.5";
+        var json = "{\"type\":\"Gradient\",\"color\":\"#101010\",\"smoothness\":0.3,\"gradient\":{\"type\":\"Normal\",\"rotationX\":" + rx + ",\"rotationY\":" + ry + ",\"center\":" + center + ",\"width\":1,\"color\":\"#F0F0F0\",\"smoothness\":0.3}}";
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        Palette.AddBuilt($"Grad {rx}/{ry}", doc.RootElement.Clone());
+        return $"gradient {rx}/{ry} built";
+      }
       case "studio":
         return StudioCmd(arg, arg2);
       case "probe":
@@ -139,6 +166,15 @@ internal static class DevBridge
     switch (action)
     {
       case "free": Studio.FreeCam.Toggle(); return "free " + Studio.FreeCam.On;
+      case "freeat":
+      {
+        // freeat x,y,z [tx,ty,tz]: the free camera at a point, looking at another (default: the model's middle)
+        var v = arg.Split(new[] { " " }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.Split(',').Select(x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray()).ToArray();
+        var at = new Vector3(v[0][0], v[0][1], v[0][2]);
+        var target = v.Length > 1 ? new Vector3(v[1][0], v[1][1], v[1][2]) : (Studio.Model != null ? Studio.Model.position + Vector3.up * 10f : Vector3.zero);
+        Studio.FreeCam.Start(at, Quaternion.LookRotation(target - at));
+        return "free cam at " + at + " looking at " + target;
+      }
       case "battlefield": Studio.FreeCam.BattlefieldView(); return "ok";
       case "pose": Studio.Pose.Next(int.TryParse(arg, out var by) ? by : 1); return Studio.Pose.Name;
       case "poses": Studio.Pose.Refresh(); return Studio.Pose.Count + " animations";
@@ -277,9 +313,257 @@ internal static class DevBridge
       case "tpose":
         Studio.TPose.Toggle();
         return "t-pose " + Studio.TPose.On;
-      case "selectall": return Studio.Parts.SelectAll();
+      case "selectall": return Studio.Parts.SelectAll(arg == "raw");
+      case "rotate":
+      {
+        // rotate <yaw>,<times>: turn the model as the right mouse button does
+        var rv = arg.Split(',');
+        var times = rv.Length > 1 ? int.Parse(rv[1]) : 1;
+        for (var i = 0; i < times; i++)
+        {
+          Studio.Scene?.RotateDisplayedPuppet(0f, float.Parse(rv[0], System.Globalization.CultureInfo.InvariantCulture));
+        }
+        return "rotated " + times;
+      }
       case "partmasks": return Studio.Parts.DescribeMasks();
+      case "unitsinfo": return Units.Describe();
+      case "guardsetup": return Units.GuardSetup();
+      case "partnames": return Units.PartNames(arg);
+      case "export": return Studio.Export.Run(arg);
+      case "texts": return Units.FindTexts(arg);
+      case "vehicleinfo": return Units.VehicleInfo(arg);
+      case "unitsexp":
+      {
+        // unitsexp archetype:dataId,... : inject units into the list of the faction on show, then refresh it
+        Units.DevInject.Clear();
+        foreach (var pair in arg.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+          var kv = pair.Split(':');
+          Units.DevInject.Add((kv[0], kv[1]));
+        }
+        Studio.Painter?.RefreshModelsForFaction();
+        return string.Join("\n", Units.Added.Where(x => x.StartsWith("inject")));
+      }
       case "maskclean": return string.Join(" | ", MaskClean.Report);
+      case "decalfit": return Studio.Decals.FitToSelection();
+      case "selectat":
+      {
+        // selectat <x> <y> [add]: the Painter selects the part at the screen point (from the top left), as a click does
+        var xy = arg.Split(' ');
+        Studio.Scene?.SelectBodyPart(new Vector2(float.Parse(xy[0]), Screen.height - float.Parse(xy[1])), xy.Length > 2 && xy[2] == "add", Color.yellow);
+        return "selecting";
+      }
+      case "selmods":
+      {
+        // selmods: the scene's selected parts and its selection / highlight / hover modifier counts
+        var scn = Studio.Scene;
+        var mods = new List<string>();
+        for (var mi = 0; scn?._selectionModifiers != null && mi < scn._selectionModifiers.Count; mi++)
+        {
+          mods.Add(scn._selectionModifiers[mi]?.Cast<Il2CppSystem.Object>().GetIl2CppType().Name ?? "null");
+        }
+        return scn == null ? "no scene" : $"selected {scn._selectedBodyParts?.Count} selectionMods {scn._selectionModifiers?.Count} [{string.Join(",", mods)}] highlightMods {scn._highlightModifiers?.Count} hoverParts {scn._materialSlotHoverParts?.Count} hovered {scn._hoveredBodyPart} bakerDirty {scn._bakerDirty}";
+      }
+      case "skinbones":
+      {
+        // bones: each skinned renderer of the unit on show, its bones, and its mesh's vertex attributes
+        var lines = new List<string>();
+        foreach (var c in Studio.Model!.GetComponentsInChildren(Il2CppInterop.Runtime.Il2CppType.Of<SkinnedMeshRenderer>(), true))
+        {
+          var smr = c.Cast<SkinnedMeshRenderer>();
+          var m = smr.sharedMesh;
+          var attrs = new List<string>();
+          for (var ai = 0; m != null && ai < m.vertexAttributeCount; ai++)
+          {
+            var d0 = m.GetVertexAttribute(ai);
+            attrs.Add($"{d0.attribute} {d0.format}x{d0.dimension} s{d0.stream}");
+          }
+          var bones = smr.bones;
+          var names = new List<string>();
+          for (var bi = 0; bones != null && bi < bones.Length; bi++)
+          {
+            names.Add($"{bi}:{bones[bi]?.name}");
+          }
+          lines.Add($"{smr.name} mesh {m?.name} {m?.vertexCount} v, readable {m?.isReadable}, attrs [{string.Join(", ", attrs)}] bones {names.Count}: {string.Join(" ", names)}");
+        }
+        return string.Join(" || ", lines);
+      }
+      case "regionprops":
+      {
+        // regionprops: every region-mask property on the unit's renderer materials and the bakers' materials
+        var lines = new List<string>();
+        void Props(string who, Material? mat)
+        {
+          if (mat == null)
+          {
+            return;
+          }
+          var found = new List<string>();
+          foreach (var pn in mat.GetPropertyNames(MaterialPropertyType.Matrix))
+          {
+            found.Add($"{pn}=matrix {mat.GetMatrix(pn).ToString().Replace("\n", " ")}");
+          }
+          foreach (var pn in mat.GetPropertyNames(MaterialPropertyType.Vector))
+          {
+            if (pn.Contains("Region") || pn.Contains("Mask"))
+            {
+              found.Add($"{pn}={mat.GetVector(pn)}");
+            }
+          }
+          foreach (var pn in mat.GetTexturePropertyNames())
+          {
+            if (pn.Contains("Region") || pn.Contains("Mask"))
+            {
+              found.Add($"{pn}={mat.GetTexture(pn)?.name}");
+            }
+          }
+          lines.Add($"{who} '{mat.name}' shader {mat.shader?.name}: {string.Join("; ", found)}");
+        }
+        foreach (var c in Studio.Model!.GetComponentsInChildren(Il2CppInterop.Runtime.Il2CppType.Of<Renderer>(), true))
+        {
+          var r = c.Cast<Renderer>();
+          Props("renderer " + r.name, r.sharedMaterial);
+        }
+        var bk = Studio.Scene?._bakers;
+        for (var bi = 0; bk != null && bi < bk.Count; bi++)
+        {
+          Props("baker source " + bk[bi]?._modelData?.name, bk[bi]?.SourceMaterial);
+          Props("model data " + bk[bi]?._modelData?.name, bk[bi]?._modelData?._material);
+        }
+        return string.Join(" || ", lines);
+      }
+      case "uvcompare":
+      {
+        // uvcompare: the main renderer's UVs as BakeMesh gives them against the graphics card's, for a few vertices
+        var lines = new List<string>();
+        foreach (var c in Studio.Model!.GetComponentsInChildren(Il2CppInterop.Runtime.Il2CppType.Of<SkinnedMeshRenderer>(), true))
+        {
+          var smr = c.Cast<SkinnedMeshRenderer>();
+          var baked = new Mesh();
+          smr.BakeMesh(baked, true);
+          var cpu = baked.uv;
+          var gpu = AutoParts.ReadAttribute(smr.sharedMesh, UnityEngine.Rendering.VertexAttribute.TexCoord0, out var dim);
+          var cpuPos = baked.vertices;
+          var gpuPos = AutoParts.ReadAttribute(smr.sharedMesh, UnityEngine.Rendering.VertexAttribute.Position, out var pd);
+          var sample = new List<string>();
+          for (var vi = 0; vi < cpu.Length && sample.Count < 6; vi += Math.Max(1, cpu.Length / 6))
+          {
+            sample.Add($"v{vi}: cpu uv {cpu[vi]} gpu uv ({gpu![vi * dim]:0.00}, {gpu[vi * dim + 1]:0.00}) | cpu pos {cpuPos[vi]} gpu pos ({gpuPos![vi * pd]:0.00}, {gpuPos[vi * pd + 1]:0.00}, {gpuPos[vi * pd + 2]:0.00})");
+          }
+          lines.Add($"{smr.name}: {cpu.Length} cpu, {gpu?.Length / Math.Max(1, dim)} gpu: {string.Join(" ; ", sample)}");
+          UnityEngine.Object.Destroy(baked);
+        }
+        return string.Join(" || ", lines);
+      }
+      case "autowait": return AutoParts.Waiting();
+      case "masklookup":
+      {
+        // masklookup: each baker's model data region mask lookup table and the material's region mask settings
+        var lines = new List<string>();
+        var bk = Studio.Scene?._bakers;
+        for (var bi = 0; bk != null && bi < bk.Count; bi++)
+        {
+          var md = bk[bi]?._modelData;
+          var lk = md?._regionMaskLookup;
+          var vals = new List<string>();
+          for (var li = 0; lk != null && li < lk.Length; li++)
+          {
+            vals.Add(lk[li].ToString());
+          }
+          var mat = md?._material;
+          var extra = mat == null ? "" : $" R {(mat.HasProperty("_RegionMaskR") ? mat.GetVector("_RegionMaskR").ToString() : "-")} G {(mat.HasProperty("_RegionMaskG") ? mat.GetVector("_RegionMaskG").ToString() : "-")} steps {(mat.HasProperty("_RegionMaskSteps") ? mat.GetVector("_RegionMaskSteps").ToString() : "-")}";
+          lines.Add($"{md?.name}: lookup {lk?.Length} [{string.Join(",", vals)}]{extra}");
+        }
+        return string.Join(" || ", lines);
+      }
+      case "selinfo":
+      {
+        // selinfo: each selection layer's colour and regions
+        var scn = Studio.Scene;
+        var lines = new List<string>();
+        for (var mi = 0; scn?._selectionModifiers != null && mi < scn._selectionModifiers.Count; mi++)
+        {
+          var layer = scn._selectionModifiers[mi]?.TryCast<KingArt.Dow.ArmyPainter.ArmyPainterBrushLayer>();
+          var regs = new List<string>();
+          for (var ri = 0; layer?._regions != null && ri < layer._regions.Count; ri++)
+          {
+            regs.Add($"{layer._regions[ri].x}/{layer._regions[ri].y}");
+          }
+          lines.Add(layer == null ? "not a brush layer" : $"colour {layer.color} body {(int)layer.bodyPartMask:X8} material {(int)layer.materialTypeMask:X8} regions [{string.Join(" ", regs)}] same list as selection {layer._regions?.Pointer == scn._selectedBodyParts?.Pointer}");
+        }
+        return lines.Count == 0 ? "no selection layers" : string.Join("\n", lines);
+      }
+      case "selwipe":
+      {
+        // selwipe: the selection layers removed and a bake asked for
+        Studio.Scene?._selectionModifiers?.Clear();
+        Studio.Scene?.SetBakerDirty();
+        Studio.Painter?.SetPreviewDirty();
+        return "wiped";
+      }
+      case "clearclick":
+      {
+        // clearclick: a click of the game's own on an empty corner of the screen (does the game deselect on a miss?)
+        Studio.Scene?.SelectBodyPart(new Vector2(5, 5), false, Color.yellow);
+        return "clicked the corner";
+      }
+      case "boxselect":
+      {
+        // boxselect x0 y0 x1 y1 [add]: box select over that screen rectangle (from the top left)
+        var v = arg.Split(' ');
+        float x0 = float.Parse(v[0]), y0 = Screen.height - float.Parse(v[1]), x1 = float.Parse(v[2]), y1 = Screen.height - float.Parse(v[3]);
+        return Studio.Parts.SelectIn(Rect.MinMaxRect(Mathf.Min(x0, x1), Mathf.Min(y0, y1), Mathf.Max(x0, x1), Mathf.Max(y0, y1)), v.Length > 4 && v[4] == "add");
+      }
+      case "boxshare": Studio.Parts.BoxShare = float.Parse(arg, System.Globalization.CultureInfo.InvariantCulture); return "box share " + Studio.Parts.BoxShare;
+      case "quick":
+      {
+        // quick body,kind,add|select : step the quick select's body and kind pickers, then select (or add)
+        var q = arg.Split(',');
+        Studio.Parts.PickBody(int.Parse(q[0]));
+        Studio.Parts.PickKind(int.Parse(q[1]));
+        return Studio.Parts.BodyText + " | " + Studio.Parts.KindText + " | " + (q.Length > 2 ? Studio.Parts.SelectMatching(q[2] == "add") : "");
+      }
+      case "clickadds": Studio.Parts.ToggleClickAdds(); return "click adds " + Studio.Parts.ClickAdds;
+      case "partclear": return Studio.Parts.ClearKept();
+      case "partlist": return Studio.Parts.DescribeList();
+      case "partstep": return Studio.Parts.Step(int.Parse(arg == "" ? "1" : arg), false) + " | " + Studio.Parts.ListText;
+      case "highlight":
+      {
+        // highlight <body>/<material>[,...]: the Painter selects and highlights exactly these parts
+        var list = new Il2CppSystem.Collections.Generic.List<Vector2Int>();
+        foreach (var item in arg.Split(','))
+        {
+          var bm = item.Split('/');
+          list.Add(new Vector2Int(int.Parse(bm[0]), int.Parse(bm[1])));
+        }
+        Studio.Scene?.SetSelectedBodyParts(list);
+        Studio.Scene?.HighlightBodyParts(list, Color.yellow, false);
+        return $"highlighted {list.Count}";
+      }
+      case "selection":
+      {
+        // selection: the Painter's selected parts (body part / material type) and the game's masks for each
+        var sel = Studio.Scene?.GetSelectedBodyParts();
+        var items = new List<string>();
+        for (var i = 0; sel != null && i < sel.Count; i++)
+        {
+          items.Add($"{sel[i].x}/{sel[i].y} ({(int)Studio.Scene!.GetBodyPartMask(sel[i].x):X8}/{(int)Studio.Scene.GetMaterialTypeMask(sel[i].y):X8})");
+        }
+        return $"{items.Count} selected: {string.Join(", ", items)}";
+      }
+      case "decalowncolours": return Studio.Decals.OwnColours();
+      case "decalskip":
+      {
+        // decalskip <x> <y>: the picked decal leaves out the part at that screen point (from the top left)
+        var xy = arg.Split(' ');
+        return Studio.DecalPlace.Skip(new Vector2(float.Parse(xy[0]), Screen.height - float.Parse(xy[1])));
+      }
+      case "decalstretch":
+      {
+        // decalstretch dx,dy: wider/narrower (x) or taller/shorter (y) by a step, as the panel's - + buttons
+        var v = arg.Split(',');
+        return Studio.Decals.StretchBy(int.Parse(v[0]), int.Parse(v[1]));
+      }
       case "decaltileby":
       {
         // decaltileby dx,dy: one more or fewer tile across / down (as the panel's - + buttons)
@@ -333,6 +617,7 @@ internal static class DevBridge
       }
       case "bones": return Studio.TPose.DescribeBones(arg == "" ? 6 : int.Parse(arg));
       case "decalconfig": return Studio.Decals.DescribeConfig();
+      case "decalpack": return Studio.DecalStore.PackTest(arg);
       case "decalcheck": return Studio.DecalPlace.Check(Studio.Decals.Places());
       case "decalfree":
       {
@@ -383,6 +668,321 @@ internal static class DevBridge
         }
         Studio.DecalShare.Fetch(arg, id);
         return $"asking the site for {arg} onto {id}";
+      }
+      case "decalfinish":
+      {
+        // decalfinish <metal> <gloss>: metallic and smoothness (0-1) for the picked decal's bake (negative: the game's)
+        var words = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length > 0 && words[0] == "render")
+        {
+          // decalfinish render <metal> <gloss> [red] | render off: the finish on every decal as the baker draws it
+          if (words.Length > 1 && words[1] == "off")
+          {
+            Studio.DecalFinish.RenderTest = null;
+          }
+          else
+          {
+            // decalfinish render <metal> <gloss> [red] [all]: "all" also clears the decal's skipped targets (ignore)
+            var v = words.Skip(1).Where(x => x != "red" && x != "all").Select(x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            Studio.DecalFinish.RenderTest = (v.Length > 0 ? v[0] : 1f, v.Length > 1 ? v[1] : 1f, words.Contains("red"), words.Contains("all"));
+          }
+          Studio.Painter?.SetPreviewDirty();
+          return "render test " + (Studio.DecalFinish.RenderTest?.ToString() ?? "off");
+        }
+        var f = words.Select(x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        return Studio.DecalFinish.Set(f.Length > 0 ? f[0] : -1, f.Length > 1 ? f[1] : 0.5f) + " | " + Studio.DecalFinish.Text;
+      }
+      case "schemeinfo":
+      {
+        // schemeinfo [clearmap]: the shown scheme's data (styles, mode), and with clearmap the service's dynamic scheme
+        // mapping cleared and the lists refreshed (a redeem preview that stuck to a game scheme)
+        var vm = Studio.Painter;
+        var svc = vm?.ArmyPainterSchemeService;
+        var d = vm?.SelectedPreset?.SchemeData;
+        var before = d == null ? "none" : $"'{d.Title}' id {d.Identifier} advanced {d.EditedInAdvancedMode} styles {d.AdvancedStyles?.Count ?? 0} based on '{d.BasedOnScheme}'";
+        if (arg == "clearmap" && svc != null)
+        {
+          svc.ClearSchemeDynamicMapping();
+          svc.RefreshDynamicSchemesNoRead();
+          vm!.RefreshSchemes();
+        }
+        return before + (arg == "clearmap" ? " | mapping cleared" : "");
+      }
+      case "rva":
+      {
+        // rva <type-name regex>: every method of the matching interop types with its address in GameAssembly.dll
+        // (relative), for decompiling those functions alone; written to rva.txt next to dev-out.txt
+        var re = new System.Text.RegularExpressions.Regex(arg);
+        var module = System.Diagnostics.Process.GetCurrentProcess().Modules.Cast<System.Diagnostics.ProcessModule>()
+          .FirstOrDefault(m => m.ModuleName.Equals("GameAssembly.dll", StringComparison.OrdinalIgnoreCase));
+        if (module == null)
+        {
+          return "GameAssembly.dll not found";
+        }
+        var lines = new List<string>();
+        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+        {
+          Type[] types;
+          try
+          {
+            types = asm.GetTypes();
+          }
+          catch (System.Reflection.ReflectionTypeLoadException e)
+          {
+            types = e.Types.Where(t => t != null).ToArray()!;
+          }
+          foreach (var t in types.Where(t => t.FullName != null && !t.ContainsGenericParameters && re.IsMatch(t.FullName)))
+          {
+            foreach (var f in t.GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public))
+            {
+              if (!f.Name.StartsWith("NativeMethodInfoPtr_") || f.FieldType != typeof(IntPtr))
+              {
+                continue;
+              }
+              var info = (IntPtr)f.GetValue(null)!;
+              if (info == IntPtr.Zero)
+              {
+                continue;
+              }
+              // Il2CppMethodInfo starts with the method's code pointer.
+              var code = System.Runtime.InteropServices.Marshal.ReadIntPtr(info);
+              var rva = code == IntPtr.Zero ? 0 : code.ToInt64() - module.BaseAddress.ToInt64();
+              lines.Add($"{t.FullName}\t{f.Name["NativeMethodInfoPtr_".Length..]}\t0x{rva:x}");
+            }
+          }
+        }
+        File.WriteAllLines(Path.Combine(Dir, "rva.txt"), lines);
+        return $"{lines.Count} methods written to rva.txt";
+      }
+      case "runshot":
+      {
+        // runshot <file>: the screenshot run's model picture (no UI, the run's framing) saved next to dev-out.txt
+        var png = BrowserPanel.RunPicture();
+        if (png == null)
+        {
+          return "no picture";
+        }
+        File.WriteAllBytes(Path.Combine(BepInEx.Paths.ConfigPath, "DoW4Painter", arg == "" ? "runshot.png" : arg), png);
+        return $"saved ({png.Length / 1024} KB)";
+      }
+      case "browse":
+        // browse <url>: the in-game browser panel opens the page
+        BrowserPanel.Show(arg == "" ? null : arg);
+        return "showing " + arg;
+      case "browsejs":
+        // browsejs <script>: runs in the panel's page; the result as JSON (e.g. a screenshot run's status line)
+        return BrowserPanel.Script(arg);
+      case "unitpal":
+      {
+        // unitpal list | save [name] | add <id> | delete <id>: the unit palette of the unit on show
+        var w = arg.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+        switch (w.Length > 0 ? w[0] : "list")
+        {
+          case "save":
+            UnitPalette.SaveSelected(w.Length > 1 ? w[1] : null);
+            break;
+          case "savestyle":
+          {
+            // savestyle <n>: the open scheme's Custom Style n saved for the unit (as "+" does with a selected style)
+            var styles = Studio.Painter?._workingScheme?.AdvancedStyles;
+            var si = w.Length > 1 ? int.Parse(w[1]) : 0;
+            if (styles == null || si >= styles.Count || UnitPalette.Archetype is not { } ua)
+            {
+              return $"no custom style {si} ({styles?.Count ?? 0} in the scheme)";
+            }
+            UnitPalette.SaveMaterial(ua, styles[si], null);
+            break;
+          }
+          case "add":
+            UnitPalette.Add(w.Length > 1 ? w[1] : "");
+            break;
+          case "delete":
+            UnitPalette.Delete(w.Length > 1 ? w[1] : "");
+            break;
+        }
+        return $"{UnitPalette.Title} ({UnitPalette.Archetype}): " + string.Join(", ", UnitPalette.Items.Select(e => $"{e.Id} {e.Name}"));
+      }
+      case "copyscheme":
+      {
+        // copyscheme: the shown scheme copied as the tile's Copy box does
+        var data = Studio.Painter?.SelectedPreset?.SchemeData;
+        return data == null ? "no scheme shown" : SchemeCopy.Copy(data);
+      }
+      case "styletools":
+      {
+        // styletools: the style under the cursor, the effect layer titles and the Adjust state
+        var slot = Studio.StyleTools.Hovered(out var part);
+        var titles = Studio.SchemeAdjust.LayerTitles();
+        return $"pivots {Studio.StyleTools.PivotsInstalled} part {part} slot {(slot == null ? "-" : slot.ArmyPainterMaterial.DisplayName + " " + slot.Identifier + " targets " + (slot.TargetList?.Count ?? 0))} "
+          + $"layers [{string.Join("|", titles)}] module active {Palette.Module?.IsActive} state {Studio.Painter?.AdvancedModule?.CurrentState} scheme edit {Studio.Painter?._inEditMode} "
+          + $"revert {Assets.Code.ArmyPainter.ArmyPainterRevertUtil.REVERT_ENABLED} snapshots {Studio.Painter?.RevertUtil?._schemeSnapshots?.Count} "
+          + $"adjust {Studio.SchemeAdjust.Offset(Studio.SchemeAdjust.Kind.Dirt):0.00}/{Studio.SchemeAdjust.Offset(Studio.SchemeAdjust.Kind.Gloss):0.00}/{Studio.SchemeAdjust.Offset(Studio.SchemeAdjust.Kind.Metallic):0.00}/{Studio.SchemeAdjust.Offset(Studio.SchemeAdjust.Kind.Glow):0.00}";
+      }
+      case "cfg":
+      {
+        // cfg <section (_ for space)> <key> [value]: a setting of this plugin, read or changed (saved to its .cfg)
+        var a = arg.Trim().Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        var def = a.Length >= 2 ? new BepInEx.Configuration.ConfigDefinition(a[0].Replace('_', ' '), a[1]) : null;
+        if (def == null || !Plugin.ConfigFile.ContainsKey(def))
+        {
+          return "cfg <section (_ for space)> <key> [value]";
+        }
+        var entry = Plugin.ConfigFile[def];
+        if (a.Length == 3)
+        {
+          entry.SetSerializedValue(a[2]);
+        }
+        return $"{def.Section}.{def.Key} = {entry.GetSerializedValue()}";
+      }
+      case "record":
+      {
+        // record <seconds> [fps] [name]: frames at a fixed game-time rate to Videos\DoW4 Painter\<name>
+        var ra = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (ra.Length == 0)
+        {
+          return "recorder: " + Studio.Recorder.Status;
+        }
+        return Studio.Recorder.Record(float.Parse(ra[0], System.Globalization.CultureInfo.InvariantCulture), ra.Length > 1 ? int.Parse(ra[1]) : 30, ra.Length > 2 ? ra[2] : "shot");
+      }
+      case "orbit":
+      {
+        // orbit cx,cy,cz radius height a0 a1 seconds [lookUp]
+        var oa = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var c = oa[0].Split(',').Select(x => float.Parse(x, inv)).ToArray();
+        float O(int i, float d) => oa.Length > i ? float.Parse(oa[i], inv) : d;
+        return Studio.Recorder.Orbit(new Vector3(c[0], c[1], c[2]), O(1, 20f), O(2, 6f), O(3, -30f), O(4, 30f), O(5, 6f), O(6, 3f));
+      }
+      case "dolly":
+      {
+        // dolly ax,ay,az bx,by,bz lookAx,lookAy,lookAz lookBx,lookBy,lookBz seconds
+        var da = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        Vector3 V(string s) { var p = s.Split(',').Select(x => float.Parse(x, inv)).ToArray(); return new Vector3(p[0], p[1], p[2]); }
+        return Studio.Recorder.Dolly(V(da[0]), V(da[1]), V(da[2]), V(da[3]), float.Parse(da[4], inv));
+      }
+      case "photostudio":
+      {
+        // photostudio light|spot|remove|next|bg|painter|camera|colour | set strength|turn|height|distance <value>
+        var ps = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        switch (ps.FirstOrDefault())
+        {
+          case "light": Studio.PhotoStudio.Add(false); break;
+          case "spot": Studio.PhotoStudio.Add(true); break;
+          case "remove": Studio.PhotoStudio.Remove(); break;
+          case "next": Studio.PhotoStudio.Pick(1); break;
+          case "bg": Studio.PhotoStudio.NextBackground(); break;
+          case "painter": Studio.PhotoStudio.TogglePainterLights(); break;
+          case "camera": Studio.PhotoStudio.FromCamera(); break;
+          case "colour": Studio.PhotoStudio.NextColour(); break;
+          case "set" when ps.Length >= 3 && Studio.PhotoStudio.Picked is { } lamp:
+          {
+            var v = float.Parse(ps[2], System.Globalization.CultureInfo.InvariantCulture);
+            switch (ps[1])
+            {
+              case "strength": lamp.Strength = v; break;
+              case "turn": lamp.Turn = v; break;
+              case "height": lamp.Height = v; break;
+              case "distance": lamp.Distance = v; break;
+            }
+            Studio.PhotoStudio.Adjusted();
+            break;
+          }
+        }
+        var pl = Studio.PhotoStudio.Picked;
+        return $"{Studio.PhotoStudio.BackgroundText}; {Studio.PhotoStudio.PickedText}; {Studio.PhotoStudio.ColourText}; {Studio.PhotoStudio.PainterLightsText}"
+          + (pl != null ? $"; strength {pl.Strength:0.##} turn {pl.Turn:0} height {pl.Height:0} distance {pl.Distance:0.0} at {pl.Go.transform.position} intensity {pl.Light.intensity:0}" : "");
+      }
+      case "anime":
+      {
+        // anime | anime set <property> <value>: the Anime look on/off, or one of its shader settings
+        var a = arg.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (a.Length >= 1 && a[0] == "comic")
+        {
+          return Studio.Anime.ToggleComic();
+        }
+        if (a.Length >= 1 && a[0] == "rim")
+        {
+          return Studio.Anime.ToggleRim();
+        }
+        if (a.Length >= 1 && a[0] == "scope")
+        {
+          return Studio.Anime.ToggleScope();
+        }
+        if (a.Length >= 1 && a[0] == "point")
+        {
+          return Studio.Anime.SetPoint(a.Length > 1 ? a[1] : "");
+        }
+        if (a.Length >= 3 && a[0] == "set")
+        {
+          return Studio.Anime.Set(a[1], float.Parse(a[2], System.Globalization.CultureInfo.InvariantCulture));
+        }
+        return Studio.Anime.Toggle();
+      }
+      case "styletip":
+        Studio.StyleTools.Tick(Native.CursorInGame());
+        return $"cursor {Native.CursorInGame()} " + StudioPanel.TipState();
+      case "revert":
+        Studio.Painter?.RevertScheme();
+        return $"reverted; snapshots {Studio.Painter?.RevertUtil?._schemeSnapshots?.Count}";
+      case "styleedit":
+        return Studio.StyleTools.Edit() ?? "edit sent";
+      case "stylecopy":
+        return Studio.StyleTools.Copy() ?? "nothing copied";
+      case "stylepaste":
+        return Studio.StyleTools.Paste(arg == "values") ?? "pasted";
+      case "adjust":
+      {
+        // adjust <dirt|gloss|metallic|glow> <offset -1..1> | adjust reset | adjust scope
+        var a = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (a.Length > 0 && a[0] == "reset")
+        {
+          return Studio.SchemeAdjust.Reset();
+        }
+        if (a.Length > 0 && a[0] == "scope")
+        {
+          Studio.SchemeAdjust.ToggleScope();
+          return Studio.SchemeAdjust.ScopeText;
+        }
+        if (a.Length < 2 || !Enum.TryParse<Studio.SchemeAdjust.Kind>(a[0], true, out var kind))
+        {
+          return "adjust <dirt|gloss|metallic|glow> <offset> | reset | scope";
+        }
+        Studio.SchemeAdjust.Set(kind, float.Parse(a[1], System.Globalization.CultureInfo.InvariantCulture));
+        Studio.SchemeAdjust.Tick(false);
+        return $"{kind} {Studio.SchemeAdjust.Offset(kind):0.00}";
+      }
+      case "modextras":
+      {
+        // modextras toggle <mod> <label> | flip <mod> | set <mod> <text> | get <mod> | export: SchemeExtras on the shown scheme
+        var w = arg.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        var sub = w.Length > 0 ? w[0] : "";
+        var mod = w.Length > 1 ? w[1] : "";
+        var scheme = SchemeExtras.Current;
+        switch (sub)
+        {
+          case "toggle":
+            SchemeExtras.AddToggle(mod, w.Length > 2 ? w[2] : mod);
+            return $"{SchemeExtras.Toggles.Count} toggle(s)";
+          case "flip":
+            SchemeExtras.Flip(mod);
+            return $"{mod} on {scheme}: {(scheme != null && SchemeExtras.IsOn(mod, scheme) ? "on" : "off")}";
+          case "set":
+            return scheme == null ? "no custom scheme on show" : $"{SchemeExtras.Set(mod, scheme, w.Length > 2 ? w[2] : null)}";
+          case "get":
+            return scheme == null ? "no custom scheme on show" : $"{scheme}: {SchemeExtras.Get(mod, scheme) ?? "(none)"}";
+          case "export":
+            return scheme == null ? "no custom scheme on show" : $"{scheme}: {SchemeExtras.Export(scheme) ?? "(none)"}";
+          case "setid":
+          {
+            // modextras setid <mod> <scheme id> [text]: a test value on any scheme (not kept for game schemes)
+            var rest = (w.Length > 2 ? w[2] : "").Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+            return rest.Length == 0 ? "modextras setid <mod> <scheme> [text]" : $"{SchemeExtras.Set(mod, rest[0], rest.Length > 1 ? rest[1] : null)} {rest[0]}";
+          }
+          case "battle":
+            return string.Join("; ", SchemeExtras.BattleArmies());
+        }
+        return "modextras toggle <mod> <label> | flip <mod> | set <mod> <text> | get <mod> | export";
       }
       case "decalsymbol":
       {
@@ -547,7 +1147,9 @@ internal static class DevBridge
           return $"kept '{data.Title}': on show or active";
         }
         vm.SchemesManager.DeleteScheme(arg);
-        return $"deleted '{data.Title}' ({arg})";
+        // The game asks first (Delete Scheme: Confirm at 1378, 840 on 2560 x 1440); unconfirmed, the scheme stays (Dec 10:
+        // three test schemes from the morning were still there in the evening).
+        return $"asked to delete '{data.Title}' ({arg}): confirm the game's dialog (click 1378 840)";
       }
       case "decalplace":
         // decalplace [n]: the n-th missing place (default the picked one) added to the scheme being edited
@@ -619,6 +1221,17 @@ internal static class DevBridge
           .Where(g => g.Key.Contains(arg, StringComparison.OrdinalIgnoreCase)).OrderByDescending(g => g.Count()).Take(40).Select(g => $"{g.Count()} {g.Key}"));
       case "layers": return string.Join(", ", Enumerable.Range(0, 32).Select(i => $"{i}={LayerMask.LayerToName(i)}").Where(x => !x.EndsWith("=")));
       case "pickmodel": if (Studio.Painter != null) { Studio.Painter.SelectedModel = arg; } return "model " + Studio.Painter?.SelectedModel;
+      case "pickfaction":
+      {
+        // pickfaction <index>: the Painter's faction dropdown entry (4: Astra Militarum when the Guard is added)
+        var entries = Studio.Painter?.AvailableFactions;
+        if (entries == null || !int.TryParse(arg, out var fi) || fi < 0 || fi >= entries.Count)
+        {
+          return $"no faction {arg} of {entries?.Count}";
+        }
+        Studio.Painter!.SelectedFaction = entries[fi];
+        return "faction " + entries[fi].Text;
+      }
       case "picksub": if (Studio.Painter != null) { Studio.Painter.SelectedSubModel = arg; } return "sub " + Studio.Painter?.SelectedSubModel;
       case "effectlist": return Studio.Effects.List(int.TryParse(arg, out var el) ? el : 60);
       case "freezefx": Studio.Parade.FreezeEffects(); return "frozen " + Studio.Parade.EffectsFrozen;
@@ -675,6 +1288,52 @@ internal static class DevBridge
       case "frame":
         Studio.FreeCam.Reframe("dev");
         return "ok " + Studio.Cam?.transform.position;
+      case "tree":
+      {
+        // tree <name part> [depth]: the first active object whose path has the text, and its children: components, size, layout
+        var ta = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var depth = ta.Length > 1 && int.TryParse(ta[^1], out var dd) ? dd : 3;
+        var want = ta.Length > 1 && int.TryParse(ta[^1], out _) ? string.Join(" ", ta[..^1]) : arg;
+        Transform? root = null;
+        foreach (var o in Object.FindObjectsByType(Il2CppType.Of<RectTransform>(), FindObjectsSortMode.None))
+        {
+          var t = o.Cast<RectTransform>();
+          if (t.gameObject.activeInHierarchy && PathOf(t).EndsWith(want, StringComparison.OrdinalIgnoreCase))
+          {
+            root = t;
+            break;
+          }
+        }
+        if (root == null)
+        {
+          return "not found: " + want;
+        }
+        var tl = new List<string>();
+        void Walk(Transform t, int level)
+        {
+          var rt = t.TryCast<RectTransform>();
+          var comps = new List<string>();
+          foreach (var c in t.GetComponents(Il2CppType.Of<Component>()))
+          {
+            var n = c.GetIl2CppType().Name;
+            if (n != "RectTransform" && n != "CanvasRenderer")
+            {
+              comps.Add(n);
+            }
+          }
+          var txt = t.GetComponent(Il2CppType.Of<TMPro.TMP_Text>())?.Cast<TMPro.TMP_Text>()?.text;
+          tl.Add($"{new string(' ', level * 2)}{t.name}{(t.gameObject.activeSelf ? "" : " (off)")} [{string.Join(",", comps)}] size {(rt != null ? rt.rect.size.ToString() : "-")} pos {(rt != null ? rt.anchoredPosition.ToString() : "-")}{(string.IsNullOrEmpty(txt) ? "" : " text '" + txt + "'")}");
+          if (level < depth)
+          {
+            for (var i = 0; i < t.childCount; i++)
+            {
+              Walk(t.GetChild(i), level + 1);
+            }
+          }
+        }
+        Walk(root, 0);
+        return PathOf(root) + "\n" + string.Join("\n", tl.Take(120));
+      }
       case "obj":
       {
         var go = GameObject.Find(arg);

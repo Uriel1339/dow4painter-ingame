@@ -39,7 +39,9 @@ internal static class MaskClean
         md._regionMaskTexture = done;
         return;
       }
-      if (md._regionMaskTexture is { } mask && Clean(mask) is { } clean)
+      var names = __instance.Library?._materialTypeMapping;
+      var materials = names == null ? null : Enumerable.Range(0, names.Length).Select(i => names[i] ?? "").ToArray();
+      if (md._regionMaskTexture is { } mask && Clean(mask, Studio.Scene?._archetype?.Identifier, materials) is { } clean)
       {
         Cleaned[md.name] = clean;
         md._regionMaskTexture = clean;
@@ -51,7 +53,125 @@ internal static class MaskClean
     }
   }
 
-  static Texture2D? Clean(Texture2D mask)
+  /// <summary>Runs of one id (4-connected) smaller than minIsland take the id most of their border carries; with
+  /// onlyIfBigElsewhere, only when their id also has a run of minIsland or more (stray bits of a big part go, small
+  /// parts of their own stay). Returns how many runs were merged.</summary>
+  /// <summary>A game byte array copied in one block (element by element took seconds for a 4096 x 2048 map).</summary>
+  internal static byte[] Bytes(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte> data)
+  {
+    var raw = new byte[data.Length];
+    // The array's elements follow its header (class, monitor, bounds, length: four pointers).
+    System.Runtime.InteropServices.Marshal.Copy(IntPtr.Add(data.Pointer, 4 * IntPtr.Size), raw, 0, raw.Length);
+    return raw;
+  }
+
+  internal static int MergeSmallRuns(int[] ids, int w, int h, int minIsland, bool onlyIfBigElsewhere)
+  {
+    // Islands: runs of one id (4-connected). A run smaller than MinIsland takes the id most of its border carries, but
+    // only when its id also has a run of MinIsland or more somewhere: stray bits of a big part go, small parts of their
+    // own (rivets, trim) stay (Dec 10: merging every small run took the Titan's main map from 159 parts to 37).
+    var islands = 0;
+    var changed = 0;
+    var comp = new int[w * h];
+    var queue = new int[w * h];
+    var sizes = new List<int> { 0 };
+    var compId = new List<int> { -1 };
+    var biggest = new Dictionary<int, int>();
+    for (var start = 0; start < ids.Length; start++)
+    {
+      if (comp[start] != 0 || ids[start] < 0)
+      {
+        continue;
+      }
+      var id = ids[start];
+      var label = sizes.Count;
+      int head = 0, tail = 0;
+      queue[tail++] = start;
+      comp[start] = label;
+      while (head < tail)
+      {
+        var i = queue[head++];
+        int x = i % w, y = i / w;
+        for (var k = 0; k < 4; k++)
+        {
+          var nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0);
+          var ny = y + (k == 2 ? 1 : k == 3 ? -1 : 0);
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h)
+          {
+            continue;
+          }
+          var j2 = ny * w + nx;
+          if (comp[j2] == 0 && ids[j2] == id)
+          {
+            comp[j2] = label;
+            queue[tail++] = j2;
+          }
+        }
+      }
+      sizes.Add(tail);
+      compId.Add(id);
+      biggest[id] = Math.Max(biggest.TryGetValue(id, out var b0) ? b0 : 0, tail);
+    }
+    // Border votes of each small run whose id has a big run elsewhere.
+    var votes = new Dictionary<int, Dictionary<int, int>>();
+    for (var i = 0; i < ids.Length; i++)
+    {
+      var c = comp[i];
+      if (c == 0 || sizes[c] >= minIsland || (onlyIfBigElsewhere && biggest[compId[c]] < minIsland))
+      {
+        continue;
+      }
+      int x = i % w, y = i / w;
+      for (var k = 0; k < 4; k++)
+      {
+        var nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0);
+        var ny = y + (k == 2 ? 1 : k == 3 ? -1 : 0);
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h)
+        {
+          continue;
+        }
+        var nid = ids[ny * w + nx];
+        if (nid > 0 && nid != compId[c])
+        {
+          if (!votes.TryGetValue(c, out var v))
+          {
+            votes[c] = v = new Dictionary<int, int>();
+          }
+          v[nid] = v.TryGetValue(nid, out var n0) ? n0 + 1 : 1;
+        }
+      }
+    }
+    var into = new Dictionary<int, int>();
+    foreach (var (c, v) in votes)
+    {
+      var best = -1;
+      var most = 0;
+      foreach (var (nid, n1) in v)
+      {
+        if (n1 > most)
+        {
+          most = n1;
+          best = nid;
+        }
+      }
+      if (best > 0)
+      {
+        into[c] = best;
+        islands++;
+      }
+    }
+    for (var i = 0; i < ids.Length; i++)
+    {
+      if (comp[i] != 0 && into.TryGetValue(comp[i], out var nid))
+      {
+        ids[i] = nid;
+        changed++;
+      }
+    }
+    return islands;
+  }
+
+  static Texture2D? Clean(Texture2D mask, string? archetype = null, string[]? materials = null)
   {
     int w = mask.width, h = mask.height;
     var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
@@ -67,12 +187,7 @@ internal static class MaskClean
       var read = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
       read.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
       read.Apply(false);
-      var data = read.GetRawTextureData();
-      raw = new byte[data.Length];
-      for (var i = 0; i < raw.Length; i++)
-      {
-        raw[i] = data[i];
-      }
+      raw = Bytes(read.GetRawTextureData());
       UnityEngine.Object.Destroy(read);
     }
     finally
@@ -143,106 +258,9 @@ internal static class MaskClean
       ids = next;
     }
 
-    // Islands: runs of one id (4-connected). A run smaller than MinIsland takes the id most of its border carries, but
-    // only when its id also has a run of MinIsland or more somewhere: stray bits of a big part go, small parts of their
-    // own (rivets, trim) stay (Dec 10: merging every small run took the Titan's main map from 159 parts to 37).
-    var islands = 0;
-    var comp = new int[w * h];
-    var queue = new int[w * h];
-    var sizes = new List<int> { 0 };
-    var compId = new List<int> { -1 };
-    var biggest = new Dictionary<int, int>();
-    for (var start = 0; start < ids.Length; start++)
-    {
-      if (comp[start] != 0 || ids[start] < 0)
-      {
-        continue;
-      }
-      var id = ids[start];
-      var label = sizes.Count;
-      int head = 0, tail = 0;
-      queue[tail++] = start;
-      comp[start] = label;
-      while (head < tail)
-      {
-        var i = queue[head++];
-        int x = i % w, y = i / w;
-        for (var k = 0; k < 4; k++)
-        {
-          var nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0);
-          var ny = y + (k == 2 ? 1 : k == 3 ? -1 : 0);
-          if (nx < 0 || ny < 0 || nx >= w || ny >= h)
-          {
-            continue;
-          }
-          var j2 = ny * w + nx;
-          if (comp[j2] == 0 && ids[j2] == id)
-          {
-            comp[j2] = label;
-            queue[tail++] = j2;
-          }
-        }
-      }
-      sizes.Add(tail);
-      compId.Add(id);
-      biggest[id] = Math.Max(biggest.TryGetValue(id, out var b0) ? b0 : 0, tail);
-    }
-    // Border votes of each small run whose id has a big run elsewhere.
-    var votes = new Dictionary<int, Dictionary<int, int>>();
-    for (var i = 0; i < ids.Length; i++)
-    {
-      var c = comp[i];
-      if (c == 0 || sizes[c] >= MinIsland || biggest[compId[c]] < MinIsland)
-      {
-        continue;
-      }
-      int x = i % w, y = i / w;
-      for (var k = 0; k < 4; k++)
-      {
-        var nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0);
-        var ny = y + (k == 2 ? 1 : k == 3 ? -1 : 0);
-        if (nx < 0 || ny < 0 || nx >= w || ny >= h)
-        {
-          continue;
-        }
-        var nid = ids[ny * w + nx];
-        if (nid > 0 && nid != compId[c])
-        {
-          if (!votes.TryGetValue(c, out var v))
-          {
-            votes[c] = v = new Dictionary<int, int>();
-          }
-          v[nid] = v.TryGetValue(nid, out var n0) ? n0 + 1 : 1;
-        }
-      }
-    }
-    var into = new Dictionary<int, int>();
-    foreach (var (c, v) in votes)
-    {
-      var best = -1;
-      var most = 0;
-      foreach (var (nid, n1) in v)
-      {
-        if (n1 > most)
-        {
-          most = n1;
-          best = nid;
-        }
-      }
-      if (best > 0)
-      {
-        into[c] = best;
-        islands++;
-      }
-    }
-    for (var i = 0; i < ids.Length; i++)
-    {
-      if (comp[i] != 0 && into.TryGetValue(comp[i], out var nid))
-      {
-        ids[i] = nid;
-        changed++;
-      }
-    }
+    var islands = MergeSmallRuns(ids, w, h, MinIsland, true);
+    // Part numbers the unit type's own model doesn't have become its nearest (ArchetypeParts).
+    var remapped = ArchetypeParts.Remap(ids, archetype, materials);
 
     var outBytes = new byte[raw.Length];
     for (var i = 0; i < ids.Length; i++)
@@ -270,7 +288,7 @@ internal static class MaskClean
     };
     clean.LoadRawTextureData((Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>)outBytes);
     clean.Apply(false, false);
-    var line = $"{mask.name} {w}x{h}: {changed} texels cleaned ({islands} islands under {MinIsland} texels)";
+    var line = $"{mask.name} {w}x{h}: {changed} texels cleaned ({islands} islands under {MinIsland} texels){remapped}";
     Report.Add(line);
     Plugin.Logger.LogInfo("Mask clean: " + line);
     return clean;

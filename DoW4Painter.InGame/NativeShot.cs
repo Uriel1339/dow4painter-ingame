@@ -27,12 +27,24 @@ internal static class NativeShot
 
   static IEnumerator Run(Canvas? hide, Action<byte[]?, Texture2D?> done)
   {
-    var aside = Plugin.Cfg.OnRight && hide != null;
+    // The mods' own panels (Studio, freehand brush bar, this panel) leave the picture (Garessta, Dec 10: the Studio panel
+    // showed in the share screenshots).
+    var hidden = new List<Canvas>();
+    foreach (var o in Object.FindObjectsByType(Il2CppInterop.Runtime.Il2CppType.Of<Canvas>(), FindObjectsSortMode.None))
+    {
+      var c = o.Cast<Canvas>();
+      if (c.isRootCanvas && c.enabled && c.gameObject.name.StartsWith("DoW4"))
+      {
+        c.enabled = false;
+        hidden.Add(c);
+      }
+    }
+    var aside = Plugin.Cfg.OnRight && hide != null && hide.enabled;
     if (aside)
     {
       hide!.enabled = false;
-      yield return null;
     }
+    yield return null;
     yield return new WaitForEndOfFrame();
     byte[]? png = null;
     Texture2D? crop = null;
@@ -69,6 +81,13 @@ internal static class NativeShot
       if (aside && hide != null && !hide.WasCollected)
       {
         hide.enabled = true;
+      }
+      foreach (var c in hidden)
+      {
+        if (c != null && !c.WasCollected)
+        {
+          c.enabled = true;
+        }
       }
       _busy = false;
     }

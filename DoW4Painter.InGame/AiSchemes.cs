@@ -106,6 +106,7 @@ internal static class AiSchemes
     {
       return;
     }
+    SchemeCopy.Tick();
     Tiles("MenuModule_ScrollGrid_PainterPresets_Custom", manager.CustomCollection);
     Tiles("MenuModule_ScrollGrid_PainterPresets_CustomAdvanced", manager.CustomAdvancedCollection);
   }
@@ -130,6 +131,7 @@ internal static class AiSchemes
       if (data != null)
       {
         Box(tile, data);
+        SchemeCopy.Box(tile);
       }
     }
   }
@@ -173,13 +175,23 @@ internal static class AiSchemes
   /// <summary>Tiles are reused for other schemes as the list scrolls: the scheme is looked up again at click time.</summary>
   static void Clicked(Transform tile)
   {
+    if (DataOf(tile) is { } data)
+    {
+      Toggle(data);
+      Box(tile, data);
+    }
+  }
+
+  /// <summary>The scheme a tile of your schemes shows right now (null when it shows none).</summary>
+  internal static ArmyPainterSchemeData? DataOf(Transform tile)
+  {
     var manager = SharingHooks.Painter?.SchemesManager;
     var grid = tile.parent;
     var collection = grid?.parent?.name == "MenuModule_ScrollGrid_PainterPresets_CustomAdvanced" ? manager?.CustomAdvancedCollection : manager?.CustomCollection;
     var schemes = collection?.Schemes;
     if (grid == null || schemes == null)
     {
-      return;
+      return null;
     }
     var n = 0;
     for (var i = 0; i < grid.childCount && n < schemes.Count; i++)
@@ -191,16 +203,11 @@ internal static class AiSchemes
       }
       if (t.Pointer == tile.Pointer)
       {
-        var data = schemes[n]?.SchemeData;
-        if (data != null)
-        {
-          Toggle(data);
-          Box(tile, data);
-        }
-        return;
+        return schemes[n]?.SchemeData;
       }
       n++;
     }
+    return null;
   }
 
   // --- The skirmish lobby and the battle ---

@@ -18,7 +18,7 @@ namespace DoW4Painter.Freehand;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.uriel1339.dow4painter.freehand";
-  public const string Version = "0.4.3";
+  public const string Version = "0.4.4";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -81,28 +81,35 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> BattleAi;
   internal readonly ConfigEntry<bool> DecalsOnTop;
 
+  // DoW4 MCM (in-game settings menu, Nexus mod 32) reads these: ranges show as sliders, "Advanced" starts a setting
+  // collapsed, RequiresRestart says the game must restart for a change (as in the In-Game plugin, Dec 11).
+  const string Adv = "Advanced";
+  const string Restart = "DoW4.MCM.RequiresRestart";
+
+  static ConfigDescription D(string text, AcceptableValueBase? values = null, params object[] tags) => new(text, values, tags);
+
   internal Settings(ConfigFile c)
   {
-    Enabled = c.Bind("General", "Enabled", true, "Freehand painting in the Army Painter. false: the mod does nothing (no hooks).");
+    Enabled = c.Bind("General", "Enabled", true, D("Freehand painting in the Army Painter. false: the mod does nothing (no hooks).", null, Restart));
     ToggleVk = c.Bind("Brush", "ToggleKey", 0x79, "Windows virtual-key code that turns the brush on and off in the Painter (0x79 = F10).");
-    Size = c.Bind("Brush", "Size", 24f, "Brush radius in screen pixels at the start ([ and ] change it).");
-    Opacity = c.Bind("Brush", "Opacity", 1f, "Brush opacity at the start, 0.05 to 1 (- and = change it).");
-    Hardness = c.Bind("Brush", "Hardness", 0.6f, "Share of the brush radius at full strength before the soft edge, 0 to 1.");
+    Size = c.Bind("Brush", "Size", 24f, D("Brush radius in screen pixels at the start ([ and ] change it).", new AcceptableValueRange<float>(2f, 300f)));
+    Opacity = c.Bind("Brush", "Opacity", 1f, D("Brush opacity at the start, 0.05 to 1 (- and = change it).", new AcceptableValueRange<float>(0.05f, 1f)));
+    Hardness = c.Bind("Brush", "Hardness", 0.6f, D("Share of the brush radius at full strength before the soft edge, 0 to 1.", new AcceptableValueRange<float>(0f, 1f)));
     Colors = c.Bind("Brush", "Colors",
       "Red=#9A1115,Blue=#0D407F,Yellow=#DDA20B,Green=#2E6B2A,Black=#141414,White=#EDEDE6,Silver=#8E9497,Gold=#B4892B",
       "The recent colours at the start (keys 1 to 8 while the brush is on): Name=#RRGGBB, comma separated.");
     Hud = c.Bind("Brush", "Panel", true, "Show the brush bar, the colour picker and the brush ring while the Painter is open.");
     Folded = c.Bind("Brush", "Folded", false, "The brush bar folded to a small Freehand tab (its - button; the tab or F10 unfolds it).");
-    MaskSize = c.Bind("Paint", "MaskSize", 2048, "Paint resolution per model (texels per side, 256 to 4096). Saved paint keeps the size it was made at.");
+    MaskSize = c.Bind("Paint", "MaskSize", 2048, D("Paint resolution per model (texels per side, 256 to 4096). Saved paint keeps the size it was made at.", new AcceptableValueList<int>(256, 512, 1024, 2048, 4096)));
     AutoSave = c.Bind("Paint", "AutoSave", true, "Save the paint to disk after every stroke.");
-    RebakesPerSecond = c.Bind("Paint", "RebakesPerSecond", 10f, "Most re-bakes per second while a stroke is painted (one more when it ends).");
+    RebakesPerSecond = c.Bind("Paint", "RebakesPerSecond", 10f, D("Most re-bakes per second while a stroke is painted (one more when it ends).", new AcceptableValueRange<float>(1f, 30f), Adv));
     PartBakes = c.Bind("Paint", "PartBakes", true, "On units of 4 or more parts (big vehicles, God Machines' Warlord Titan), only the parts under the brush bake again while a stroke is painted; the whole unit when it ends.");
     BattlePaint = c.Bind("Battle", "Paint", true, "Show your paint on your units in single-player skirmish battles (never in multiplayer). Battles use each unit's far-view model with its own texture layout: the paint is carried over through the surface (LodMap).");
     DecalsOnTop = c.Bind("Paint", "DecalsOnTop", true, "Decals go over your paint, as transfers go on after painting. false: the paint covers decals too, to paint over or around them by hand.");
     BattleAi = c.Bind("Battle", "AiArmies", false, "Also on AI armies that use one of your painted schemes.");
-    DevBridge = c.Bind("Dev", "Bridge", false, "For testing: run commands from BepInEx/config/DoW4Painter.Freehand/dev-cmd.txt (see DevBridge.cs).");
-    UvChannel = c.Bind("Dev", "UvChannel", 0, "Mesh UV channel the hit test reads (0 = uv0, the one the Painter's bake uses).");
-    Channel = c.Bind("Dev", "MaskChannel", "RGBA", "Phase 0 only (route layer): how the mask texture holds coverage: RGBA, R, G, B, A, R8 or A8.");
-    Rebake = c.Bind("Dev", "RebakeWay", "dirty", "How the model is re-baked after a stroke: dirty (ArmyPainterSceneManager.SetBakerDirty, next frame), direct, refresh, preview, apply, base, load.");
+    DevBridge = c.Bind("Dev", "Bridge", false, D("For testing: run commands from BepInEx/config/DoW4Painter.Freehand/dev-cmd.txt (see DevBridge.cs).", null, Adv, Restart));
+    UvChannel = c.Bind("Dev", "UvChannel", 0, D("Mesh UV channel the hit test reads (0 = uv0, the one the Painter's bake uses).", new AcceptableValueRange<int>(0, 7), Adv));
+    Channel = c.Bind("Dev", "MaskChannel", "RGBA", D("Phase 0 only (route layer): how the mask texture holds coverage: RGBA, R, G, B, A, R8 or A8.", null, Adv));
+    Rebake = c.Bind("Dev", "RebakeWay", "dirty", D("How the model is re-baked after a stroke: dirty (ArmyPainterSceneManager.SetBakerDirty, next frame), direct, refresh, preview, apply, base, load.", null, Adv));
   }
 }
