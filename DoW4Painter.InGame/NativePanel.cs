@@ -795,6 +795,57 @@ internal static class NativePanel
     return box.gameObject;
   }
 
+  /// <summary>
+  /// The "Made with mods" tags of the scheme on show, for the site's share form (dow4painter.com 0.58.0 pre-ticks them):
+  /// this mod's decal changes and freehand paint, Imperial Red Beams switched on, a Warlord Titan on show, an Astra
+  /// Militarum army. Comma separated; empty when none.
+  /// </summary>
+  internal static string ModTags(string army)
+  {
+    var tags = new List<string>();
+    try
+    {
+      var id = SharingHooks.Painter?.SelectedPreset?.SchemeData?.Identifier ?? "";
+      if (id != "")
+      {
+        if (Studio.DecalStore.Export(id) != null)
+        {
+          tags.Add("custom-decals");
+        }
+        var paint = Path.Combine(BepInEx.Paths.ConfigPath, "DoW4Painter.Freehand", "paint", id);
+        if (Directory.Exists(paint) && Directory.EnumerateFiles(paint, "*", SearchOption.AllDirectories).Any())
+        {
+          tags.Add("freehand-paint");
+        }
+        if (SchemeExtras.Export(id) is { } json
+          && JsonSerializer.Deserialize<Dictionary<string, string>>(json) is { } mods
+          && mods.Any(m => m.Key.Contains("redbeam", StringComparison.OrdinalIgnoreCase)
+            && !new[] { "", "0", "off", "false" }.Contains((m.Value ?? "").Trim().ToLowerInvariant())))
+        {
+          tags.Add("beam-colours");
+        }
+        if (SchemeExtras.MarkVII(id) != null)
+        {
+          tags.Add("mark-vii-helmets");
+        }
+      }
+      var shown = Studio.Scene?._archetype?.Identifier ?? "";
+      if (shown.Contains("warlord", StringComparison.OrdinalIgnoreCase))
+      {
+        tags.Add("warlord-titan");
+      }
+      if (army.Contains("guard", StringComparison.OrdinalIgnoreCase) || army.Contains("militarum", StringComparison.OrdinalIgnoreCase))
+      {
+        tags.Add("imperial-guard");
+      }
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogInfo("Share: mod tags: " + e.Message);
+    }
+    return string.Join(",", tags);
+  }
+
   /// <summary>The Share view's facts from the game: the code just created, the scheme's name and army.</summary>
   static void FillShare()
   {
@@ -980,6 +1031,7 @@ internal static class NativePanel
       ["description"] = (_notes?.text ?? "").Trim(),
       ["paints"] = JsonSerializer.Serialize(paints.Select(p => new { hex = p.Hex, metal = Math.Round(p.Metal, 2) })),
       ["agree"] = "1",
+      ["mods"] = ModTags(army),
     };
     var pngs = Shots.Select(s => s.Png).ToList();
     _sending = true;

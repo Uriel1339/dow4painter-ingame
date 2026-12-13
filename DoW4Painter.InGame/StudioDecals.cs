@@ -232,6 +232,7 @@ internal static partial class Studio
       }
       t.DecalStyleIdentifier = key;
       t.CustomStencilPattern = "";
+      DecalStore.MarkOwnColours(Working?.Identifier, key);
       Rebake();
       DecalStore.RefreshSlots();
       return "This decal has its own colours now: pick its slot in the Painter's Army-wide decals tab and set them there";
@@ -247,6 +248,60 @@ internal static partial class Studio
         n += list[i].DecalStyleIdentifier == style ? 1 : 0;
       }
       return n > 0;
+    }
+
+    /// <summary>The army-wide type the decals' own types are copied from (the chapter icon): the first changeable one.</summary>
+    internal static SerializedBaseDecalStyle? ArmyWideType(ArmyPainterSchemeDecalValues values)
+    {
+      if (values._definedDecals is not { } defined)
+      {
+        return null;
+      }
+      foreach (var kv in defined)
+      {
+        if (kv.Value?.DecalType == ArmyPainterDecalType.Changeable && !kv.Key.StartsWith(SymbolPrefix))
+        {
+          return kv.Value;
+        }
+      }
+      return null;
+    }
+
+    /// <summary>Decals' own types that show another symbol but keep the army's colours take the army-wide type's colours
+    /// (one type, or every such type of the scheme when <paramref name="only"/> is null). Returns the types changed.</summary>
+    internal static int FollowArmyColours(ArmyPainterSchemeDecalValues values, SerializedBaseDecalStyle? only)
+    {
+      if (ArmyWideType(values) is not { } army || values._definedDecals is not { } defined)
+      {
+        return 0;
+      }
+      var n = 0;
+      var schemeId = DecalStore.SchemeIdOf(values) ?? Working?.Identifier;
+      foreach (var kv in defined)
+      {
+        var style = kv.Value;
+        if (style == null || !kv.Key.StartsWith(SymbolPrefix) || (only != null && style.Pointer != only.Pointer))
+        {
+          continue;
+        }
+        if (only == null && DecalStore.OwnColoursOf(schemeId, kv.Key, style.PickableDecalId))
+        {
+          continue;
+        }
+        style.ColorOverrideMask = army.ColorOverrideMask;
+        if (army.OverrideColors is { } c)
+        {
+          var copy = new ArmyPainterDecalColors();
+          copy.ColorR = c.ColorR;
+          copy.ColorG = c.ColorG;
+          copy.ColorB = c.ColorB;
+          copy.ColorA = c.ColorA;
+          style.OverrideColors = copy;
+        }
+        style.AdvancedOverride = army.AdvancedOverride;
+        n++;
+      }
+      return n;
     }
 
     /// <summary>The type id of a decal's own symbol: one per place ("DoW4PSym_FreeSlot1").</summary>
@@ -989,6 +1044,22 @@ internal static partial class Studio
       return $"The decal now leaves out {what}; Undo brings it back";
     }
 
+    /// <summary>The picked decal shows only on the part clicked: its body part and its material (Andreas, Dec 13: a
+    /// Terminator's knee decal always reached the leg, whatever In / Out; Terminators have no knee part, the pad is a
+    /// material of the leg).</summary>
+    internal static string OnlyPart(Vector2Int part)
+    {
+      if (Blocked != "" || Changing(Picked) is not { } t)
+      {
+        return Blocked != "" ? Blocked : "Pick a decal first";
+      }
+      t.BodyPartMask = (MaskFlag32)~(1 << part.x);
+      t.MaterialTypeMask = (MaskFlag32)~(1 << part.y);
+      Fitted[FitKey(t)] = (int)t.BodyPartMask;
+      Rebake();
+      return $"The decal now shows only on {Parts.PartName(part)}; Undo brings the rest back";
+    }
+
     /// <summary>The picked decal shows only on the parts selected in the Painter (Dan [RC], Dec 10: "I select this
     /// shield, and it would only apply to that shield"): its masks skip every body part and material type the selection
     /// doesn't have.</summary>
@@ -1040,15 +1111,70 @@ internal static partial class Studio
       return $"The decal now shows only on the {selected.Count} selected part{(selected.Count == 1 ? "" : "s")}; Undo brings the rest back";
     }
 
-    /// <summary>In and Out: the decal moves along its own facing, into or off the surface (Shift: bigger steps).</summary>
+    /// <summary>In and Out: the decal moves along its own facing, into or off the surface (Shift: bigger steps). The offset is
+    /// kept per place, and moving, turning or resizing (which centre the projection on the surface again) adds it back
+    /// (Dan [RC], Dec 13: "the in and out thing resets when moving").</summary>
     internal static void Sink(int direction)
     {
       if (Blocked == "" && Changing(Picked) is { } t)
       {
         var step = (Native.KeyHeld(0x10) ? 0.05f : 0.01f) * direction;
         t.Position += t.Rotation * Vector3.forward * step;
+        var (scheme, archetype) = (Working?.Identifier, Scene?._archetype?.Identifier ?? "");
+        SetSink(scheme, archetype, t.TargetIdentifier, t.DecalStyleIdentifier, SinkOf(scheme, archetype, t.TargetIdentifier, t.DecalStyleIdentifier) + step);
         Rebake();
       }
+    }
+
+    // In and Out per place: "<scheme id>|<unit type>|<place>|<decal type>" -> metres along the decal's facing.
+    static readonly Dictionary<string, float> Sunk = new();
+
+    internal static float SinkOf(string? scheme, string archetype, string target, string style) =>
+      Sunk.TryGetValue(scheme + "|" + archetype + "|" + target + "|" + style, out var s) ? s : 0f;
+
+    internal static void SetSink(string? scheme, string archetype, string target, string style, float sink)
+    {
+      var key = scheme + "|" + archetype + "|" + target + "|" + style;
+      if (Mathf.Abs(sink) < 1e-5f)
+      {
+        Sunk.Remove(key);
+      }
+      else
+      {
+        Sunk[key] = sink;
+      }
+    }
+
+    /// <summary>The picked unit's In and Out of a place, for FitDepth.</summary>
+    internal static float SinkFor(ArmyPainterSerializedDecalTarget t) =>
+      SinkOf(Working?.Identifier, Scene?._archetype?.Identifier ?? "", t.TargetIdentifier, t.DecalStyleIdentifier);
+
+    /// <summary>A decal with colours of its own takes the army decal's colours again (Dan [RC], Dec 13: "how do you reset a
+    /// decal to the default color"). It keeps its own symbol.</summary>
+    internal static string ArmyColours()
+    {
+      if (Blocked != "" || Changing(Picked) is not { } t)
+      {
+        return Blocked != "" ? Blocked : "Pick a decal first";
+      }
+      if (!t.DecalStyleIdentifier.StartsWith(SymbolPrefix))
+      {
+        return "This decal uses the army decal's colours already";
+      }
+      if (Working?.DecalValues is not { } values || values._definedDecals is not { } defined
+        || !defined.TryGetValue(t.DecalStyleIdentifier, out var style) || style == null)
+      {
+        return "Edit or create an advanced user scheme first";
+      }
+      DecalStore.MarkArmyColours(Working?.Identifier, t.DecalStyleIdentifier);
+      if (FollowArmyColours(values, style) == 0)
+      {
+        return "This scheme has no army decal to take the colours from";
+      }
+      Plugin.Logger.LogInfo($"Decals: {t.TargetIdentifier} ({t.DecalStyleIdentifier}) takes the army decal's colours again");
+      Rebake();
+      DecalStore.RefreshSlots();
+      return "This decal has the army decal's colours again";
     }
 
     internal static void Turn(int index, float degrees)
@@ -1092,6 +1218,7 @@ internal static partial class Studio
         return;
       }
       Snapshot();
+      SetSink(Working?.Identifier, Scene?._archetype?.Identifier ?? "", t.TargetIdentifier, t.DecalStyleIdentifier, 0);
       if (t.TargetIdentifier.StartsWith(DecalPlace.FreePrefix) && Current().Targets is { } list && Working is { } w)
       {
         list.RemoveAt(index);
@@ -1372,6 +1499,55 @@ internal static partial class Studio
       Rebake();
       DecalStore.RefreshSlots();
       return $"Placed {Words(style)}; move, resize or turn it below";
+    }
+
+    /// <summary>
+    /// A copy of the picked decal on the unit's other side (Andreas, Dec 13: "I don't see a decal mirroring option"): the
+    /// position across the unit's left-right plane (model x = 0) and the turn mirrored the same way, so the symbol still
+    /// reads the right way round; size, depth, bend, tiling and symbol as the original.
+    /// </summary>
+    internal static string MirrorCopy()
+    {
+      if (Blocked != "")
+      {
+        return Blocked;
+      }
+      var (_, list) = Current();
+      var archetype = Scene?._archetype?.Identifier ?? "";
+      if (list == null || Working is not { } w)
+      {
+        return "Edit or create an advanced user scheme to add decals.";
+      }
+      if (At(Picked) is not { } t)
+      {
+        return "Pick a decal first";
+      }
+      var made = Free(w.DecalValues, list, archetype, t.DecalStyleIdentifier);
+      if (made == null)
+      {
+        return "This unit has no decal to copy";
+      }
+      Snapshot();
+      var p = t.Position;
+      var q = t.Rotation;
+      made.DecalStyleIdentifier = t.DecalStyleIdentifier;
+      made.Position = new Vector3(-p.x, p.y, p.z);
+      made.Rotation = new Quaternion(q.x, -q.y, -q.z, q.w);
+      made.Scale = t.Scale;
+      made.BendX = t.BendX;
+      made.BendY = t.BendY;
+      made.Tiling = t.Tiling;
+      made.CustomStencilPattern = t.CustomStencilPattern;
+      made.UseInvertedColors = t.UseInvertedColors;
+      // The original's depth as it is: a depth fit from the mirrored spot pulled the copy off the shoulder (Dec 13 test).
+      list.Add(made);
+      Picked = list.Count - 1;
+      DecalStore.Touch(w, archetype);
+      Rebake();
+      DecalStore.RefreshSlots();
+      return Math.Abs(p.x) < 0.01f
+        ? "Mirrored copy added, but the decal sits on the middle line: move it to one side"
+        : "Mirrored copy added on the other side; move or turn it below if the sides differ";
     }
 
     /// <summary>A free place of a style: a copy of the unit's place of that style (else any of its places, else a place

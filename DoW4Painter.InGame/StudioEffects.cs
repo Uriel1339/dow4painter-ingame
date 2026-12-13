@@ -69,7 +69,12 @@ internal static partial class Studio
         }
       }
       _index = 0;
-      Preview();
+      Warm();
+      GridChanged = true;
+      if (PreviewMode)
+      {
+        Show();
+      }
     }
 
     internal static void Next(int by)
@@ -79,12 +84,17 @@ internal static partial class Studio
       if (n > 0)
       {
         _index = (_index + by + n) % n;
-        Preview();
+        Warm();
+        GridChanged = true;
+        if (PreviewMode)
+        {
+          Show();
+        }
       }
     }
 
     /// <summary>Loads the chosen effect so its real name shows.</summary>
-    static void Preview()
+    static void Warm()
     {
       var list = InGroup;
       if (list.Count > 0 && list[Math.Clamp(_index, 0, list.Count - 1)] is { Prefab: null } e)
@@ -306,8 +316,16 @@ internal static partial class Studio
         then();
         yield break;
       }
-      if (_loading)
+      // Another load first (the name shown for < > and the preview ask for the same effect): wait for it, then use it.
+      var queued = 0f;
+      while (_loading && queued < 12f)
       {
+        queued += Time.unscaledDeltaTime;
+        yield return null;
+      }
+      if (e.Prefab != null && !e.Prefab.WasCollected)
+      {
+        then();
         yield break;
       }
       _loading = true;
@@ -371,7 +389,81 @@ internal static partial class Studio
         return;
       }
       var e = list[Math.Clamp(_index, 0, list.Count - 1)];
+      // The effect on preview stays where it is.
+      if (Parade.KeepPreview(Key(e)))
+      {
+        return;
+      }
       Driver.Instance?.StartCoroutine(Load(e, () => Parade.AddEffect(e.Prefab!, e.Name, Key(e), null, 0f, true)));
+    }
+
+    // ---- Preview, grid (Andreas, Dec 13: "a 'preview' button to see what the effect does and how it appears, so you
+    // don't constantly click 'place' and then 'clear' ... a scroll table like decals for the effects ... rows of 4") ----
+
+    /// <summary>Preview on: the chosen effect plays where it would go; < >, the grid and the group arrows show the next
+    /// one in its place; Place keeps it; Preview again takes it away.</summary>
+    internal static bool PreviewMode { get; private set; }
+
+    /// <summary>The grid needs building again (another group).</summary>
+    internal static bool GridChanged = true;
+
+    internal static string TogglePreview()
+    {
+      PreviewMode = !PreviewMode;
+      if (!PreviewMode)
+      {
+        Parade.RemovePreview();
+        return "Preview off";
+      }
+      Show();
+      return "Preview on: < > or a name in the list shows each effect; Place keeps the one on show";
+    }
+
+    /// <summary>The chosen effect on preview (the one before goes).</summary>
+    static void Show()
+    {
+      Scan();
+      var list = InGroup;
+      if (list.Count == 0)
+      {
+        return;
+      }
+      var e = list[Math.Clamp(_index, 0, list.Count - 1)];
+      Parade.RemovePreview();
+      Driver.Instance?.StartCoroutine(Load(e, () =>
+      {
+        if (PreviewMode)
+        {
+          Parade.RemovePreview();
+          Parade.AddEffect(e.Prefab!, e.Name, Key(e), null, 0f, true, preview: true);
+        }
+      }));
+    }
+
+    /// <summary>The names of the group's effects, for the grid.</summary>
+    internal static List<string> Names()
+    {
+      Scan();
+      return InGroup.Select(e => e.Name).ToList();
+    }
+
+    internal static int Index => _index;
+
+    /// <summary>A name in the grid: chosen, and shown (preview on).</summary>
+    internal static void Choose(int index)
+    {
+      var n = InGroup.Count;
+      if (index < 0 || index >= n)
+      {
+        return;
+      }
+      _index = index;
+      Warm();
+      if (!PreviewMode)
+      {
+        PreviewMode = true;
+      }
+      Show();
     }
 
     static string Key(Entry e) => e.Ref.RuntimeKey?.ToString() ?? "";
@@ -397,7 +489,7 @@ internal static partial class Studio
     internal static bool EffectsFrozen => _effectsFrozen;
 
     /// <summary>An effect in the parade: placed where the picked piece or the model stands, raised a little.</summary>
-    internal static void AddEffect(GameObject prefab, string name, string key, Vector3? place, float turn, bool playing)
+    internal static void AddEffect(GameObject prefab, string name, string key, Vector3? place, float turn, bool playing, bool preview = false)
     {
       var model = Model;
       var at = place ?? (_selected != null ? _selected.Root.transform.position : model != null ? model.position + model.forward * 1.5f : Vector3.zero);
@@ -434,7 +526,119 @@ internal static partial class Studio
       {
         Freeze(s, true);
       }
+      if (preview)
+      {
+        s.Preview = true;
+        _preview = s;
+        StudioPanel.Say($"Preview: {name}. Place keeps it.");
+        return;
+      }
+      _effectPick = Statues.Count(x => x.IsEffect && !x.Preview) - 1;
       StudioPanel.Say($"Effect placed: {name}. Arrange moves it; Remove takes it away.");
+    }
+
+    static Statue? _preview;
+    static int _effectPick;
+
+    /// <summary>The effect on preview goes away.</summary>
+    internal static void RemovePreview()
+    {
+      if (_preview == null)
+      {
+        return;
+      }
+      Statues.Remove(_preview);
+      Destroy(_preview);
+      if (_selected == _preview)
+      {
+        _selected = null;
+      }
+      _preview = null;
+    }
+
+    /// <summary>Place with an effect on preview: that one stays (true), placed where it plays.</summary>
+    internal static bool KeepPreview(string key)
+    {
+      if (_preview == null || _preview.EffectKey != key)
+      {
+        return false;
+      }
+      _preview.Preview = false;
+      _preview = null;
+      _effectPick = Statues.Count(x => x.IsEffect && !x.Preview) - 1;
+      StudioPanel.Say("Effect placed. The next one you pick shows as a preview again.");
+      Effects.GridChanged = true;
+      return true;
+    }
+
+    static List<Statue> PlacedEffects => Statues.Where(x => x.IsEffect && !x.Preview).ToList();
+
+    /// <summary>"Placed: 2/5 · name": the placed effect the arrows below act on (Andreas, Dec 13: "a list of current
+    /// active effects and being able to move them around - similar to the decals and spotlights").</summary>
+    internal static string EffectPickedText
+    {
+      get
+      {
+        var list = PlacedEffects;
+        if (list.Count == 0)
+        {
+          return "No effects placed";
+        }
+        _effectPick = Math.Clamp(_effectPick, 0, list.Count - 1);
+        return $"Placed {_effectPick + 1}/{list.Count} · {list[_effectPick].Unit}";
+      }
+    }
+
+    internal static void PickEffect(int by)
+    {
+      var n = PlacedEffects.Count;
+      if (n > 0)
+      {
+        _effectPick = ((_effectPick + by) % n + n) % n;
+        _selected = PlacedEffects[_effectPick];
+      }
+    }
+
+    /// <summary>The picked effect moved (metres, along the camera's right and forward on the ground; up) or turned.</summary>
+    internal static void NudgeEffect(float right, float forward, float up, float turn)
+    {
+      var list = PlacedEffects;
+      if (list.Count == 0)
+      {
+        StudioPanel.Say("Place an effect first");
+        return;
+      }
+      var s = list[Math.Clamp(_effectPick, 0, list.Count - 1)];
+      var cam = Studio.Cam;
+      var r = cam != null ? cam.transform.right : Vector3.right;
+      var f = cam != null ? cam.transform.forward : Vector3.forward;
+      r.y = 0;
+      f.y = 0;
+      r = r.sqrMagnitude > 1e-4f ? r.normalized : Vector3.right;
+      f = f.sqrMagnitude > 1e-4f ? f.normalized : Vector3.forward;
+      s.Root.transform.position += r * right + f * forward + Vector3.up * up;
+      if (turn != 0)
+      {
+        s.Root.transform.Rotate(Vector3.up, turn, Space.World);
+      }
+    }
+
+    internal static void RemovePickedEffect()
+    {
+      var list = PlacedEffects;
+      if (list.Count == 0)
+      {
+        return;
+      }
+      var s = list[Math.Clamp(_effectPick, 0, list.Count - 1)];
+      Statues.Remove(s);
+      Destroy(s);
+      if (_selected == s)
+      {
+        _selected = null;
+      }
+      _effectPick = Math.Max(0, _effectPick - 1);
+      StudioPanel.Say("Effect removed: " + s.Unit);
     }
 
     /// <summary>Particles that go off when they hit something (artillery shells bursting on landing) get a ground to

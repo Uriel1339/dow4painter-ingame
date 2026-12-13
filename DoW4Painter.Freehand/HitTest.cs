@@ -20,6 +20,15 @@ internal sealed class Part
   public int[] Tri = Array.Empty<int>();
   public V3 Min, Max;
   public ArmyPainterModelBakerScope? Baker;
+  /// <summary>The mesh's own vertices (a skinned mesh's rest pose; a rigid mesh in its local space), in the order of V;
+  /// null when the game's mesh can't be read. Mirror works on these: the rest pose is symmetric, the posed model isn't.</summary>
+  public V3[]? Rest;
+  public bool Skinned;
+  /// <summary>Per triangle: its connected piece (vertices welded by rest position), e.g. a gun modelled into the body mesh.</summary>
+  public int[]? Island;
+  public V3[]? IslandMin, IslandMax;
+  /// <summary>Per island: its own plane of symmetry (normal, plane offset along it, share of vertices that mirror onto the piece).</summary>
+  public Dictionary<int, (V3 Normal, float At, float Score)>? Symmetry;
   V3? _centre;
   TriGrid? _grid;
   bool _gridTried;
@@ -119,8 +128,14 @@ internal static class Mesh3D
   }
 
   // What a mesh keeps whatever its pose (UVs and triangles), per renderer: read once, not on every stroke (God Machines'
-  // Titan, 3 million triangles: reading them again per stroke stalled the game for seconds, Dec 10).
-  static readonly Dictionary<int, (int Vertices, int Channel, V2[] Uv, V2[] Uv0, int[] Tri)> Static = new();
+  // Titan, 3 million triangles: reading them again per stroke stalled the game for seconds, Dec 10). Kept with the mesh
+  // it was read from: Rem-Forge Mark VII swaps a body's mesh for a copy with the head folded away, same vertex count.
+  static readonly Dictionary<int, (int Vertices, int Channel, int Mesh, V2[] Uv, V2[] Uv0, int[] Tri)> Static = new();
+
+  /// <summary>Meshes another mod adds to the model (Rem-Forge Mark VII's helmets, "RemForge_MkVII"): they block the
+  /// brush, but get no baker of the Painter's (their paint is the other mod's own bake). With the Painter's only baker
+  /// as a guess, helmet strokes landed on the body texture at helmet UVs.</summary>
+  internal static bool Foreign(Renderer r) => r.name.StartsWith("RemForge_");
 
   internal static IReadOnlyList<Part> Current => Parts;
 
@@ -165,11 +180,13 @@ internal static class Mesh3D
     foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<Renderer>(), false))
     {
       var r = c.Cast<Renderer>();
-      if (!r.enabled || !r.gameObject.activeInHierarchy || r.forceRenderingOff)
+      // Shadow casters only (Rem-Forge's fallback hides the original body this way) are not on screen.
+      if (!r.enabled || !r.gameObject.activeInHierarchy || r.forceRenderingOff || r.shadowCastingMode == ShadowCastingMode.ShadowsOnly)
       {
         continue;
       }
       Mesh? mesh = null;
+      var source = 0;
       // World = rotation and position (BakeMesh with useScale already holds the scale), or the full matrix.
       Func<UnityEngine.Vector3, V3> toWorld;
       var smr = r.TryCast<SkinnedMeshRenderer>();
@@ -186,6 +203,7 @@ internal static class Mesh3D
           Temp[id] = mesh;
         }
         smr.BakeMesh(mesh, true);
+        source = smr.sharedMesh.GetInstanceID();
         var p = r.transform.position;
         var q = r.transform.rotation;
         var pos = new V3(p.x, p.y, p.z);
@@ -201,6 +219,7 @@ internal static class Mesh3D
           skipped.Add(r.name + " (not readable)");
           continue;
         }
+        source = mesh.GetInstanceID();
         var m = r.localToWorldMatrix;
         toWorld = v => new V3(m.m00 * v.x + m.m01 * v.y + m.m02 * v.z + m.m03, m.m10 * v.x + m.m11 * v.y + m.m12 * v.z + m.m13, m.m20 * v.x + m.m21 * v.y + m.m22 * v.z + m.m23);
       }
@@ -208,7 +227,7 @@ internal static class Mesh3D
       {
         continue;
       }
-      var part = Read(mesh, toWorld, uvChannel, r.GetInstanceID());
+      var part = Read(mesh, toWorld, uvChannel, r.GetInstanceID(), source);
       if (part == null)
       {
         skipped.Add(r.name + " (no UVs)");
@@ -218,10 +237,12 @@ internal static class Mesh3D
       part.RendererId = r.GetInstanceID();
       if (!BakerOf.TryGetValue(part.RendererId, out var baker))
       {
-        baker = Match(r, bakers);
+        baker = Match(r, bakers, !Foreign(r));
         BakerOf[part.RendererId] = baker;
       }
       part.Baker = baker;
+      part.Skinned = smr != null;
+      part.Rest = RestOf(part.RendererId, smr != null ? smr.sharedMesh : mesh, part.V.Length) ?? (smr != null ? RestByBones(smr, part.RendererId, part.V.Length) : null);
       Parts.Add(part);
     }
     LastBuildMs = watch.Elapsed.TotalMilliseconds;
@@ -335,7 +356,7 @@ internal static class Mesh3D
     return string.Join(Environment.NewLine, lines);
   }
 
-  static Part? Read(Mesh mesh, Func<UnityEngine.Vector3, V3> toWorld, int uvChannel, int rendererId)
+  static Part? Read(Mesh mesh, Func<UnityEngine.Vector3, V3> toWorld, int uvChannel, int rendererId, int source)
   {
     var verts = mesh.vertices;
     var n = verts.Length;
@@ -356,7 +377,7 @@ internal static class Mesh3D
     }
     part.Min = min;
     part.Max = max;
-    if (Static.TryGetValue(rendererId, out var kept) && kept.Vertices == n && kept.Channel == uvChannel)
+    if (Static.TryGetValue(rendererId, out var kept) && kept.Vertices == n && kept.Channel == uvChannel && kept.Mesh == source)
     {
       part.Uv = kept.Uv;
       part.Uv0 = kept.Uv0;
@@ -393,13 +414,13 @@ internal static class Mesh3D
       }
     }
     part.Tri = tris.ToArray();
-    Static[rendererId] = (n, uvChannel, part.Uv, part.Uv0, part.Tri);
+    Static[rendererId] = (n, uvChannel, source, part.Uv, part.Uv0, part.Tri);
     return part;
   }
 
   /// <summary>The baker whose textures this renderer's material shows (the Painter binds each baker's output to its
-  /// model's materials); with a single baker, that one.</summary>
-  static ArmyPainterModelBakerScope? Match(Renderer r, List<ArmyPainterModelBakerScope> bakers)
+  /// model's materials); with a single baker, that one (not for another mod's meshes: <paramref name="guess"/> false).</summary>
+  static ArmyPainterModelBakerScope? Match(Renderer r, List<ArmyPainterModelBakerScope> bakers, bool guess = true)
   {
     if (bakers.Count == 0)
     {
@@ -453,7 +474,7 @@ internal static class Mesh3D
         }
       }
     }
-    return bakers.Count == 1 ? bakers[0] : null;
+    return guess && bakers.Count == 1 ? bakers[0] : null;
   }
 
   /// <summary>The nearest surface under a camera ray (both faces count).</summary>
@@ -519,6 +540,529 @@ internal static class Mesh3D
       }
     }
     return best;
+  }
+
+  // Rest-pose vertices per renderer (they don't change; null when the mesh can't be read).
+  static readonly Dictionary<int, V3[]?> RestCache = new();
+
+  static V3[]? RestOf(int rendererId, Mesh? mesh, int n)
+  {
+    if (RestCache.TryGetValue(rendererId, out var kept) && (kept == null || kept.Length == n))
+    {
+      return kept;
+    }
+    V3[]? rest = null;
+    try
+    {
+      if (mesh != null && !mesh.WasCollected && mesh.isReadable && mesh.vertexCount == n)
+      {
+        var vs = mesh.vertices.AsSpan();
+        rest = new V3[n];
+        for (var i = 0; i < n; i++)
+        {
+          rest[i] = new V3(vs[i].x, vs[i].y, vs[i].z);
+        }
+      }
+    }
+    catch (Exception)
+    {
+      rest = null;
+    }
+    RestCache[rendererId] = rest;
+    return rest;
+  }
+
+  // Rest poses made by posing the skeleton (meshes the game doesn't let us read).
+  static readonly Dictionary<int, V3[]?> RestBaked = new();
+
+  /// <summary>
+  /// A skinned mesh's rest pose when its vertices can't be read: every bone is put where the mesh's bind poses say it
+  /// stood when the mesh was skinned, the mesh is copied (BakeMesh), and the bones go back, all within this frame.
+  /// </summary>
+  static V3[]? RestByBones(SkinnedMeshRenderer smr, int rendererId, int n)
+  {
+    if (RestBaked.TryGetValue(rendererId, out var kept) && (kept == null || kept.Length == n))
+    {
+      return kept;
+    }
+    V3[]? rest = null;
+    var bones = smr.bones;
+    var saved = new List<(Transform T, UnityEngine.Vector3 P, Quaternion R, UnityEngine.Vector3 S)>();
+    try
+    {
+      var bind = smr.sharedMesh.bindposes;
+      if (bones != null && bind != null && bones.Length == bind.Length && bones.Length > 0)
+      {
+        var order = new List<(int Depth, int I)>();
+        for (var i = 0; i < bones.Length; i++)
+        {
+          if (bones[i] == null)
+          {
+            continue;
+          }
+          var d = 0;
+          for (var t = bones[i].parent; t != null; t = t.parent)
+          {
+            d++;
+          }
+          order.Add((d, i));
+        }
+        order.Sort((a, b) => a.Depth.CompareTo(b.Depth));
+        var toWorld = smr.transform.localToWorldMatrix;
+        foreach (var (_, i) in order)
+        {
+          var t = bones[i];
+          saved.Add((t, t.localPosition, t.localRotation, t.localScale));
+        }
+        foreach (var (_, i) in order)
+        {
+          var m = toWorld * bind[i].inverse;
+          bones[i].SetPositionAndRotation(m.GetColumn(3), m.rotation);
+        }
+        var baked = new Mesh();
+        smr.BakeMesh(baked, true);
+        var vs = baked.vertices.AsSpan();
+        if (vs.Length == n)
+        {
+          rest = new V3[n];
+          for (var i = 0; i < n; i++)
+          {
+            rest[i] = new V3(vs[i].x, vs[i].y, vs[i].z);
+          }
+        }
+        Object.Destroy(baked);
+      }
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogInfo("Rest pose: " + e.Message);
+      rest = null;
+    }
+    finally
+    {
+      for (var k = saved.Count - 1; k >= 0; k--)
+      {
+        var (t, pos, rot, scale) = saved[k];
+        t.localPosition = pos;
+        t.localRotation = rot;
+        t.localScale = scale;
+      }
+    }
+    RestBaked[rendererId] = rest;
+    return rest;
+  }
+
+  /// <summary>Connected pieces of a part's rest mesh (vertices welded by position): an island per triangle and its box.</summary>
+  static void Islands(Part p, float weld)
+  {
+    if (p.Island != null || p.Rest is not { } rest)
+    {
+      return;
+    }
+    var tri = p.Tri;
+    var parent = new int[rest.Length];
+    for (var i = 0; i < parent.Length; i++)
+    {
+      parent[i] = i;
+    }
+    int Find(int x)
+    {
+      while (parent[x] != x)
+      {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+      }
+      return x;
+    }
+    void Union(int a, int b)
+    {
+      a = Find(a);
+      b = Find(b);
+      if (a != b)
+      {
+        parent[a] = b;
+      }
+    }
+    // Vertices split at UV seams share a position: weld them.
+    var at = new Dictionary<(int, int, int), int>();
+    var q = 1f / MathF.Max(weld, 1e-6f);
+    for (var i = 0; i < rest.Length; i++)
+    {
+      var key = ((int)MathF.Round(rest[i].X * q), (int)MathF.Round(rest[i].Y * q), (int)MathF.Round(rest[i].Z * q));
+      if (at.TryGetValue(key, out var first))
+      {
+        Union(i, first);
+      }
+      else
+      {
+        at[key] = i;
+      }
+    }
+    for (var i = 0; i + 2 < tri.Length; i += 3)
+    {
+      Union(tri[i], tri[i + 1]);
+      Union(tri[i], tri[i + 2]);
+    }
+    var ids = new Dictionary<int, int>();
+    var island = new int[tri.Length / 3];
+    var mins = new List<V3>();
+    var maxs = new List<V3>();
+    for (var t = 0; t < island.Length; t++)
+    {
+      var root = Find(tri[t * 3]);
+      if (!ids.TryGetValue(root, out var id))
+      {
+        id = ids.Count;
+        ids[root] = id;
+        mins.Add(new V3(float.MaxValue));
+        maxs.Add(new V3(float.MinValue));
+      }
+      island[t] = id;
+      for (var k = 0; k < 3; k++)
+      {
+        var v = rest[tri[t * 3 + k]];
+        mins[id] = V3.Min(mins[id], v);
+        maxs[id] = V3.Max(maxs[id], v);
+      }
+    }
+    p.Island = island;
+    p.IslandMin = mins.ToArray();
+    p.IslandMax = maxs.ToArray();
+  }
+
+  /// <summary>A piece's plane of symmetry. Its candidates are planes through the piece's centre across each of its
+  /// principal axes (a gun lies at an angle in the rest pose), shifted a little either way; on up to 400 of its vertices,
+  /// the plane whose mirror lands most often on another of its vertices wins (a gun's barrel axis isn't one; its width is).</summary>
+  static (V3 Normal, float At, float Score) PieceSymmetry(Part p, int island, float tol)
+  {
+    p.Symmetry ??= new Dictionary<int, (V3, float, float)>();
+    if (p.Symmetry.TryGetValue(island, out var kept))
+    {
+      return kept;
+    }
+    var rest = p.Rest!;
+    var tri = p.Tri;
+    var verts = new HashSet<int>();
+    for (var t = 0; t < p.Island!.Length; t++)
+    {
+      if (p.Island[t] == island)
+      {
+        verts.Add(tri[t * 3]);
+        verts.Add(tri[t * 3 + 1]);
+        verts.Add(tri[t * 3 + 2]);
+      }
+    }
+    var cell = tol * 2;
+    var q = 1f / cell;
+    (int, int, int) Key(V3 v) => ((int)MathF.Floor(v.X * q), (int)MathF.Floor(v.Y * q), (int)MathF.Floor(v.Z * q));
+    var grid = new HashSet<(int, int, int)>();
+    var centre = V3.Zero;
+    foreach (var i in verts)
+    {
+      grid.Add(Key(rest[i]));
+      centre += rest[i];
+    }
+    centre /= Math.Max(1, verts.Count);
+    bool Near(V3 v)
+    {
+      var (x, y, z) = Key(v);
+      for (var dx = -1; dx <= 1; dx++)
+      {
+        for (var dy = -1; dy <= 1; dy++)
+        {
+          for (var dz = -1; dz <= 1; dz++)
+          {
+            if (grid.Contains((x + dx, y + dy, z + dz)))
+            {
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    }
+    // Covariance of the piece's vertices and its eigenvectors (Jacobi).
+    double xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+    foreach (var i in verts)
+    {
+      var d = rest[i] - centre;
+      xx += d.X * d.X; xy += d.X * d.Y; xz += d.X * d.Z; yy += d.Y * d.Y; yz += d.Y * d.Z; zz += d.Z * d.Z;
+    }
+    var axes = Eigenvectors(new[,] { { xx, xy, xz }, { xy, yy, yz }, { xz, yz, zz } });
+    var list = verts.ToList();
+    var step = Math.Max(1, list.Count / 400);
+    var sample = new List<V3>();
+    for (var k = 0; k < list.Count; k += step)
+    {
+      sample.Add(rest[list[k]]);
+    }
+    var best = (Normal: V3.UnitX, At: 0f, Score: 0f);
+    foreach (var n0 in axes.Concat(new[] { V3.UnitX, V3.UnitY, V3.UnitZ }))
+    {
+      var n = V3.Normalize(n0);
+      float lo = float.MaxValue, hi = float.MinValue;
+      foreach (var v in sample)
+      {
+        var d = V3.Dot(v, n);
+        lo = MathF.Min(lo, d);
+        hi = MathF.Max(hi, d);
+      }
+      var extent = hi - lo;
+      if (extent <= cell * 2)
+      {
+        continue;
+      }
+      var mid = V3.Dot(centre, n);
+      for (var k = -20; k <= 20; k++)
+      {
+        var at = mid + k * extent * 0.005f;
+        var hits = 0;
+        foreach (var v in sample)
+        {
+          if (Near(v - 2f * (V3.Dot(v, n) - at) * n))
+          {
+            hits++;
+          }
+        }
+        var score = sample.Count > 0 ? (float)hits / sample.Count : 0;
+        if (score > best.Score)
+        {
+          best = (n, at, score);
+        }
+      }
+    }
+    p.Symmetry[island] = best;
+    return best;
+  }
+
+  /// <summary>The eigenvectors of a symmetric 3x3 matrix (Jacobi rotations).</summary>
+  static V3[] Eigenvectors(double[,] a)
+  {
+    var v = new double[,] { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+    for (var sweep = 0; sweep < 32; sweep++)
+    {
+      var off = Math.Abs(a[0, 1]) + Math.Abs(a[0, 2]) + Math.Abs(a[1, 2]);
+      if (off < 1e-12)
+      {
+        break;
+      }
+      for (var pi = 0; pi < 2; pi++)
+      {
+        for (var qi = pi + 1; qi < 3; qi++)
+        {
+          if (Math.Abs(a[pi, qi]) < 1e-15)
+          {
+            continue;
+          }
+          var theta = (a[qi, qi] - a[pi, pi]) / (2 * a[pi, qi]);
+          var t = Math.Sign(theta) / (Math.Abs(theta) + Math.Sqrt(theta * theta + 1));
+          if (theta == 0)
+          {
+            t = 1;
+          }
+          var c = 1 / Math.Sqrt(t * t + 1);
+          var sn = t * c;
+          for (var k = 0; k < 3; k++)
+          {
+            var akp = a[k, pi];
+            var akq = a[k, qi];
+            a[k, pi] = c * akp - sn * akq;
+            a[k, qi] = sn * akp + c * akq;
+          }
+          for (var k = 0; k < 3; k++)
+          {
+            var apk = a[pi, k];
+            var aqk = a[qi, k];
+            a[pi, k] = c * apk - sn * aqk;
+            a[qi, k] = sn * apk + c * aqk;
+          }
+          for (var k = 0; k < 3; k++)
+          {
+            var vkp = v[k, pi];
+            var vkq = v[k, qi];
+            v[k, pi] = c * vkp - sn * vkq;
+            v[k, qi] = sn * vkp + c * vkq;
+          }
+        }
+      }
+    }
+    return new[]
+    {
+      new V3((float)v[0, 0], (float)v[1, 0], (float)v[2, 0]),
+      new V3((float)v[0, 1], (float)v[1, 1], (float)v[2, 1]),
+      new V3((float)v[0, 2], (float)v[1, 2], (float)v[2, 2]),
+    };
+  }
+
+  /// <summary>The closest rest-pose surface point of a part to q within maxDist (optionally on one island only).</summary>
+  static (int Tri, float U, float W, float D2)? ClosestRest(Part p, V3 q, float maxDist, int island)
+  {
+    if (p.Rest is not { } rest)
+    {
+      return null;
+    }
+    var tri = p.Tri;
+    var best = maxDist * maxDist;
+    (int, float, float, float)? found = null;
+    for (var t = 0; t * 3 + 2 < tri.Length; t++)
+    {
+      if (island >= 0 && p.Island != null && p.Island[t] != island)
+      {
+        continue;
+      }
+      var a = rest[tri[t * 3]];
+      var b = rest[tri[t * 3 + 1]];
+      var c = rest[tri[t * 3 + 2]];
+      if (V3.DistanceSquared(V3.Clamp(q, V3.Min(a, V3.Min(b, c)), V3.Max(a, V3.Max(b, c))), q) > best)
+      {
+        continue;
+      }
+      var (pt, u, w) = ClosestOnTriangle(q, a, b, c);
+      var d2 = V3.DistanceSquared(pt, q);
+      if (d2 < best)
+      {
+        best = d2;
+        found = (t, u, w, d2);
+      }
+    }
+    return found;
+  }
+
+  /// <summary>A posed hit on a part's triangle at barycentric weights (u for b, w for c).</summary>
+  static Hit HitOn(Part p, int t, float u, float w)
+  {
+    var tri = p.Tri;
+    int i0 = tri[t * 3], i1 = tri[t * 3 + 1], i2 = tri[t * 3 + 2];
+    var b0 = 1 - u - w;
+    var a = p.V[i0];
+    var b = p.V[i1];
+    var c = p.V[i2];
+    var n = V3.Cross(b - a, c - a);
+    return new Hit
+    {
+      Part = p,
+      Tri = t,
+      Pos = a * b0 + b * u + c * w,
+      Normal = n.LengthSquared() > 1e-24f ? V3.Normalize(n) : V3.UnitY,
+      Uv = p.Uv[i0] * b0 + p.Uv[i1] * u + p.Uv[i2] * w,
+      Uv0 = p.Uv0[i0] * b0 + p.Uv0[i1] * u + p.Uv0[i2] * w,
+    };
+  }
+
+  /// <summary>Barycentric weights (of b and c) of a point on triangle abc.</summary>
+  static (float U, float W) Bary(V3 p, V3 a, V3 b, V3 c)
+  {
+    var v0 = b - a;
+    var v1 = c - a;
+    var v2 = p - a;
+    float d00 = V3.Dot(v0, v0), d01 = V3.Dot(v0, v1), d11 = V3.Dot(v1, v1), d20 = V3.Dot(v2, v0), d21 = V3.Dot(v2, v1);
+    var den = d00 * d11 - d01 * d01;
+    if (MathF.Abs(den) < 1e-30f)
+    {
+      return (0, 0);
+    }
+    return ((d11 * d20 - d01 * d21) / den, (d00 * d21 - d01 * d20) / den);
+  }
+
+  /// <summary>Last mirror decision, for the dev bridge.</summary>
+  internal static string LastMirror = "";
+
+  /// <summary>
+  /// The mirror of a hit, found on the rest pose (Andreas, Dec 13: painting a Necron's right arm put paint on its spine;
+  /// "the expected behavior would be the same part on the other arm ... the same orb on the opposite side" of the gun).
+  /// First the unit's left-right plane (rest x = 0) across all skinned meshes: the other arm, leg, shoulder. If no surface
+  /// lies there, the hit's own piece (a gun, a banner) across its own middle, along x, then z. Only a point that sits on
+  /// the surface (within a fraction of a percent of the unit's size) counts: no guessing on the posed model.
+  /// <paramref name="available"/> is false when the part's mesh couldn't be read (the caller falls back).
+  /// </summary>
+  internal static Hit? MirrorInRest(Hit h, float radius, out bool available)
+  {
+    var p = h.Part;
+    LastMirror = "";
+    available = p.Rest != null;
+    if (p.Rest is not { } rest)
+    {
+      return null;
+    }
+    var tri = p.Tri;
+    var t0 = h.Tri * 3;
+    var (u0, w0) = Bary(h.Pos, p.V[tri[t0]], p.V[tri[t0 + 1]], p.V[tri[t0 + 2]]);
+    var r = rest[tri[t0]] * (1 - u0 - w0) + rest[tri[t0 + 1]] * u0 + rest[tri[t0 + 2]] * w0;
+    // Sizes in rest units: the unit's rest box (its skinned meshes, or this rigid mesh) and the brush radius scaled
+    // from posed to rest.
+    var min = new V3(float.MaxValue);
+    var max = new V3(float.MinValue);
+    var pmin = new V3(float.MaxValue);
+    var pmax = new V3(float.MinValue);
+    foreach (var q in Parts)
+    {
+      if (q.Rest == null || q.Skinned != p.Skinned || (!p.Skinned && q != p))
+      {
+        continue;
+      }
+      foreach (var v in q.Rest)
+      {
+        min = V3.Min(min, v);
+        max = V3.Max(max, v);
+      }
+      pmin = V3.Min(pmin, q.Min);
+      pmax = V3.Max(pmax, q.Max);
+    }
+    var size = V3.Distance(min, max);
+    var scale = size / MathF.Max(1e-6f, V3.Distance(pmin, pmax));
+    var tol = MathF.Max(size * 0.004f, 1e-5f);
+    var same = radius * scale;
+    // 1. The unit's left-right plane.
+    if (p.Skinned)
+    {
+      if (MathF.Abs(r.X) < same)
+      {
+        LastMirror = $"middle (rest x {r.X:0.000})";
+        return null;
+      }
+      var m = new V3(-r.X, r.Y, r.Z);
+      Part? bestPart = null;
+      (int Tri, float U, float W, float D2)? best = null;
+      foreach (var q in Parts)
+      {
+        if (!q.Skinned || q.Rest == null)
+        {
+          continue;
+        }
+        if (ClosestRest(q, m, best is { } b0 ? MathF.Sqrt(b0.D2) : tol, -1) is { } f)
+        {
+          best = f;
+          bestPart = q;
+        }
+      }
+      if (best is { } b && bestPart != null)
+      {
+        LastMirror = $"unit plane: {bestPart.Name} ({MathF.Sqrt(b.D2) / size * 100:0.00}% off)";
+        return HitOn(bestPart, b.Tri, b.U, b.W);
+      }
+    }
+    // 2. The hit's own piece (a gun, a banner) across its own plane of symmetry, found from its vertices: the axis and
+    // offset where most of them land on another of its vertices (a gun's barrel axis isn't one; its width is).
+    Islands(p, tol * 0.25f);
+    var isl = p.Island![h.Tri];
+    var sym = PieceSymmetry(p, isl, tol);
+    LastMirror = $"piece {isl}: best plane normal {sym.Normal}, {sym.Score * 100:0}% symmetric";
+    if (sym.Score >= 0.5f)
+    {
+      var m = r - 2f * (V3.Dot(r, sym.Normal) - sym.At) * sym.Normal;
+      if (V3.Distance(m, r) < tol * 4)
+      {
+        LastMirror = "on the piece's own middle";
+        return null;
+      }
+      if (ClosestRest(p, m, tol * 2, isl) is { } f)
+      {
+        LastMirror = $"piece {isl} across its own plane ({sym.Score * 100:0}% symmetric, {MathF.Sqrt(f.D2) / size * 100:0.00}% off)";
+        return HitOn(p, f.Tri, f.U, f.W);
+      }
+    }
+    LastMirror += ", no symmetric surface";
+    return null;
   }
 
   /// <summary>The nearest point of the posed model's surface to p within maxDist (symmetry); null when none.</summary>

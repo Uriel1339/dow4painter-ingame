@@ -259,8 +259,9 @@ internal sealed class ModelPaint
     var a = st.Opacity * nw / 255f;
     for (var k = 0; k < Layers.Count; k++)
     {
-      // Paint on decals and paint under them are drawn apart: a stroke leaves the other kind alone.
-      if (Layers[k].OnDecal != st.OnDecal)
+      // Paint on decals and paint under them are drawn apart: a stroke leaves the other kind alone. The eraser takes
+      // both (Andreas, Dec 13: "the eraser doesn't work to remove those metallic paints I applied manually on the decal").
+      if (Layers[k].OnDecal != st.OnDecal && s.Target >= 0)
       {
         continue;
       }

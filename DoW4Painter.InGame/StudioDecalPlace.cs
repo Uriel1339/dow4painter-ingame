@@ -55,7 +55,7 @@ internal static partial class Studio
         StudioPanel.Say(why);
         return;
       }
-      if ((what == "move" || what == "skip") && !Decals.HasPicked)
+      if ((what == "move" || what == "skip" || what == "only") && !Decals.HasPicked)
       {
         StudioPanel.Say("Pick a decal first");
         return;
@@ -63,6 +63,7 @@ internal static partial class Studio
       Armed = Armed == what ? "" : what;
       StudioPanel.ShowBlocker(Armed != "");
       StudioPanel.Say(Armed == "" ? "Cancelled" : Armed == "skip" ? "Click the part the decal should leave out, like the eyes (right-click cancels)"
+        : Armed == "only" ? "Click the part the decal should stay on, like a knee pad (right-click cancels)"
         : "Click the model where the decal goes (right-click cancels)");
     }
 
@@ -87,7 +88,7 @@ internal static partial class Studio
         var what = Armed;
         Armed = "";
         StudioPanel.ShowBlocker(false);
-        StudioPanel.Say(what == "skip" ? Skip(at) : At(at, what == "move"));
+        StudioPanel.Say(what == "skip" ? Skip(at) : what == "only" ? Only(at) : At(at, what == "move"));
       }
       _down = left;
     }
@@ -168,9 +169,24 @@ internal static partial class Studio
       LastPart = null;
       if (Hit(cam.ScreenPointToRay(new Vector3(screen.x, screen.y, 0))) == null || LastPart is not { } part)
       {
-        return "That's not on the model";
+        return OnHelmet ? HelmetText : "That's not on the model";
       }
       return Decals.SkipPart(part);
+    }
+
+    internal static string Only(Vector2 screen)
+    {
+      var cam = Cam;
+      if (cam == null || Model == null)
+      {
+        return "Open the Painter first.";
+      }
+      LastPart = null;
+      if (Hit(cam.ScreenPointToRay(new Vector3(screen.x, screen.y, 0))) == null || LastPart is not { } part)
+      {
+        return OnHelmet ? HelmetText : "That's not on the model";
+      }
+      return Decals.OnlyPart(part);
     }
 
     internal static string At(Vector2 screen, bool move)
@@ -186,7 +202,7 @@ internal static partial class Studio
       var before = LastPart;
       if (Hit(cam.ScreenPointToRay(new Vector3(screen.x, screen.y, 0)), reach) is not { } hit)
       {
-        return "That's not on the model";
+        return OnHelmet ? HelmetText : "That's not on the model";
       }
       var (pos, normal) = hit;
       // Near the model's middle (its own x = 0: the game's places mirror there, the Intercessor's pads at x = -0.5 and
@@ -243,6 +259,11 @@ internal static partial class Studio
           var verts = Copy(posed.vertices, v => V3.Transform(v, rot) + origin);
           var tris = posed.triangles;
           var uvs = posed.uv;
+          // Shadow casters only (Rem-Forge's fallback hides the original body this way) are not on screen.
+          if (smr.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly)
+          {
+            continue;
+          }
           for (var i = 0; i + 2 < tris.Length; i += 3)
           {
             if (Ray3(o, d, verts[tris[i]], verts[tris[i + 1]], verts[tris[i + 2]], out var t, out var u, out var v) && t < bestT)
@@ -262,7 +283,8 @@ internal static partial class Studio
             }
           }
         }
-        if (best == null)
+        OnHelmet = ForeignHit(o, d) < bestT;
+        if (best == null || OnHelmet)
         {
           return null;
         }
@@ -322,6 +344,54 @@ internal static partial class Studio
           UnityEngine.Object.Destroy(m);
         }
       }
+    }
+
+    /// <summary>The last click met Rem-Forge Mark VII's helmet first: a mesh of that mod's own, painted by its own bake,
+    /// over the body's head (folded away). A click there went through to the neck or the back.</summary>
+    internal static bool OnHelmet;
+
+    internal const string HelmetText = "That's the Mark VII helmet from Rem-Forge: decals can't go on it yet";
+
+    /// <summary>The nearest distance along the ray to another mod's mesh on the model (Rem-Forge's "RemForge_MkVII"
+    /// helmets, rigid meshes in model space); infinity when none is hit or none can be read.</summary>
+    static float ForeignHit(V3 o, V3 d)
+    {
+      var best = float.MaxValue;
+      foreach (var c in Model!.GetComponentsInChildren(Il2CppType.Of<MeshRenderer>(), false))
+      {
+        var r = c.Cast<MeshRenderer>();
+        if (!r.enabled || !r.gameObject.activeInHierarchy || !r.name.StartsWith("RemForge_"))
+        {
+          continue;
+        }
+        try
+        {
+          var mesh = r.GetComponent(Il2CppType.Of<MeshFilter>())?.Cast<MeshFilter>()?.sharedMesh;
+          if (mesh == null || !mesh.isReadable)
+          {
+            continue;
+          }
+          var m = r.localToWorldMatrix;
+          var verts = Copy(mesh.vertices, v =>
+          {
+            var w = m.MultiplyPoint3x4(new Vector3(v.X, v.Y, v.Z));
+            return new V3(w.x, w.y, w.z);
+          });
+          var tris = mesh.triangles;
+          for (var i = 0; i + 2 < tris.Length; i += 3)
+          {
+            if (Ray3(o, d, verts[tris[i]], verts[tris[i + 1]], verts[tris[i + 2]], out var t, out _, out _) && t < best)
+            {
+              best = t;
+            }
+          }
+        }
+        catch (Exception e)
+        {
+          Plugin.Logger.LogInfo($"Decal place: {r.name}: {e.Message}");
+        }
+      }
+      return best;
     }
 
     // The picked place's spot for the gold ring (Andreas, Dec 10: "a highlight if the decal menu is open and one
@@ -554,7 +624,8 @@ internal static partial class Studio
       }
       const float margin = 0.01f;
       var mid = 0.5f * (zmin + zmax);
-      t.Position += t.Rotation * new Vector3(0, 0, mid);
+      // Centred on the surface, then pushed in or out as far as In and Out put it.
+      t.Position += t.Rotation * new Vector3(0, 0, mid + Decals.SinkFor(t));
       t.Scale = new Vector3(t.Scale.x, t.Scale.y, Mathf.Max(zmax - zmin + 2 * margin, 0.03f));
     }
 

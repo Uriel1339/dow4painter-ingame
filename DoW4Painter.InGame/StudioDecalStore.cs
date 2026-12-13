@@ -49,7 +49,47 @@ internal static partial class Studio
       public float[]? Tiling { get; set; }
       // Metallic and gloss of the decal, 0 to 1 (DecalFinish; absent: the game's, the finish of the paint under it).
       public float[]? Finish { get; set; }
+      // The place's own type keeps colours of its own (Own colours, or its slot's colours edited in the Painter); false:
+      // it follows the army-wide type's colours (absent before 0.9.1: own when the type is named after the place).
+      public bool? OwnColors { get; set; }
+      // How far the player pushed the decal in (+) or out (-) along its facing with In / Out, in metres; kept when the
+      // decal is moved or resized (Dan [RC], Dec 13: "the in and out thing resets when moving"; absent before 0.9.2).
+      public float? Sink { get; set; }
     }
+
+    // Own types (per scheme) whose colours are the player's own, not the army-wide type's: "<scheme id>|<type id>".
+    static readonly HashSet<string> OwnColourTypes = new();
+    // Own types set back to the army decal's colours ("Use the army decal's colours"): "<scheme id>|<type id>".
+    static readonly HashSet<string> ArmyColourTypes = new();
+
+    internal static bool OwnColoursOf(string? schemeId, string style, string? symbol) => HasOwnColours(schemeId, style, symbol, null);
+
+    internal static void MarkOwnColours(string? schemeId, string style)
+    {
+      if (!string.IsNullOrEmpty(schemeId))
+      {
+        OwnColourTypes.Add(schemeId + "|" + style);
+        ArmyColourTypes.Remove(schemeId + "|" + style);
+      }
+    }
+
+    /// <summary>An own type follows the army decal's colours again (Dan [RC], Dec 13: "how do you reset a decal to the
+    /// default color").</summary>
+    internal static void MarkArmyColours(string? schemeId, string style)
+    {
+      if (!string.IsNullOrEmpty(schemeId))
+      {
+        ArmyColourTypes.Add(schemeId + "|" + style);
+        OwnColourTypes.Remove(schemeId + "|" + style);
+      }
+    }
+
+    /// <summary>A place's own type keeps colours of its own: marked so, or (records before 0.9.1) named after its place
+    /// rather than its symbol.</summary>
+    static bool HasOwnColours(string? schemeId, string style, string? symbol, bool? recorded) =>
+      !(!string.IsNullOrEmpty(schemeId) && ArmyColourTypes.Contains(schemeId + "|" + style))
+      && ((!string.IsNullOrEmpty(schemeId) && OwnColourTypes.Contains(schemeId + "|" + style))
+        || (recorded ?? (symbol == null || style != Decals.SymbolPrefix + symbol)));
 
     static readonly string FilePath = Path.Combine(BepInEx.Paths.ConfigPath, "DoW4Painter", "decals.json");
 
@@ -105,6 +145,7 @@ internal static partial class Studio
     static readonly Dictionary<string, string> AddedFrom = new();
     static IntPtr _editing;
     static ArmyPainterSchemeData? _editingScheme;
+    static string? _editingId;
     static bool _saving;
 
     /// <summary>A change to a unit type's decals in the scheme being edited.</summary>
@@ -112,12 +153,25 @@ internal static partial class Studio
     {
       if (working.Pointer != _editing)
       {
+        // A new working copy of the same scheme in the middle of an edit keeps the unit types changed so far: clearing
+        // them left those changes off the record at the save, and they were back to the game's places on the next load.
+        if (_editing != IntPtr.Zero && Touched.Count > 0 && _editingId == working.Identifier)
+        {
+          Plugin.Logger.LogInfo($"Decals: new working copy of '{working.Title}' ({working.Identifier}) mid-edit; the {Touched.Count} changed unit type(s) stay on the list ({string.Join(", ", Touched)})");
+        }
+        else
+        {
+          Touched.Clear();
+          AddedFrom.Clear();
+        }
         _editing = working.Pointer;
         _editingScheme = working;
-        Touched.Clear();
-        AddedFrom.Clear();
+        _editingId = working.Identifier;
       }
-      Touched.Add(archetype);
+      if (Touched.Add(archetype))
+      {
+        Plugin.Logger.LogInfo($"Decals: editing the {archetype} decals of '{working.Title}' ({working.Identifier})");
+      }
       if (addedTarget != null && army != null)
       {
         AddedFrom[$"{archetype}|{addedTarget}|{addedStyle}"] = army;
@@ -182,6 +236,7 @@ internal static partial class Studio
       if (_saving && Touched.Count > 0)
       {
         Commit(p);
+        _committed = true;
       }
       _saving = false;
       if (_editing != IntPtr.Zero)
@@ -192,12 +247,20 @@ internal static partial class Studio
           Pending.Remove(k);
           PendingOwner.Remove(k);
         }
+        if (Touched.Count > 0 && !_committed)
+        {
+          Plugin.Logger.LogInfo($"Decals: edit of {_editingId} ended without a save; {Touched.Count} changed unit type(s) not kept ({string.Join(", ", Touched)})");
+        }
+        _committed = false;
         _editing = IntPtr.Zero;
         _editingScheme = null;
+        _editingId = null;
         Touched.Clear();
         AddedFrom.Clear();
       }
     }
+
+    static bool _committed;
 
     /// <summary>A deleted scheme's record goes too (the game's own delete, after its confirmation).</summary>
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.DeleteScheme))]
@@ -213,11 +276,23 @@ internal static partial class Studio
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.RemoveCustomScheme))]
     static void Removed(ArmyPainterSchemeData scheme) => Deleted(scheme?.Identifier!);
 
+    static bool _backedUp;
+
     static void Write()
     {
       try
       {
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+        // Two ways back if a record goes wrong: the file as this game session found it, and as it was before this write.
+        if (File.Exists(FilePath))
+        {
+          if (!_backedUp)
+          {
+            File.Copy(FilePath, FilePath + ".session.bak", true);
+            _backedUp = true;
+          }
+          File.Copy(FilePath, FilePath + ".bak", true);
+        }
         File.WriteAllText(FilePath, JsonSerializer.Serialize(All, new JsonSerializerOptions { WriteIndented = true }));
       }
       catch (Exception e)
@@ -228,7 +303,7 @@ internal static partial class Studio
 
     /// <summary>A unit type's places as they are now, as a record (the army base of each added place from this edit or
     /// the record before it).</summary>
-    static List<Place> Snapshot(ArmyPainterSchemeDecalValues source, string archetype, Il2CppSystem.Collections.Generic.List<ArmyPainterSerializedDecalTarget> list, List<Place>? before)
+    static List<Place> Snapshot(ArmyPainterSchemeDecalValues source, string archetype, Il2CppSystem.Collections.Generic.List<ArmyPainterSerializedDecalTarget> list, List<Place>? before, string? schemeId = null)
     {
       var places = new List<Place>();
       for (var i = 0; i < list.Count; i++)
@@ -255,6 +330,7 @@ internal static partial class Studio
           Tiling = new[] { t.Tiling.x, t.Tiling.y },
           Finish = DecalFinish.FinishFor(archetype, t.TargetIdentifier, t.DecalStyleIdentifier,
             before?.FirstOrDefault(b => b.Target == t.TargetIdentifier && b.Style == t.DecalStyleIdentifier)?.Finish),
+          Sink = Decals.SinkOf(_editingId ?? schemeId, archetype, t.TargetIdentifier, t.DecalStyleIdentifier) is var sunk && sunk != 0 ? sunk : null,
         });
         if (t.DecalStyleIdentifier.StartsWith(Decals.SymbolPrefix) && source._definedDecals is { } defined
           && defined.TryGetValue(t.DecalStyleIdentifier, out var own) && own != null)
@@ -264,6 +340,7 @@ internal static partial class Studio
           last.ColorMask = own.ColorOverrideMask;
           last.Colors = Decals.ColorsText(own.OverrideColors);
           last.Override = own.AdvancedOverride;
+          last.OwnColors = HasOwnColours(schemeId, t.DecalStyleIdentifier, own.PickableDecalId, null);
         }
       }
       return places;
@@ -271,7 +348,15 @@ internal static partial class Studio
 
     static void Commit(ArmyPainterViewModel p)
     {
-      var data = p.SelectedPreset?.SchemeData;
+      // The scheme that was edited (one of yours: its own id), else the one on show (a new scheme saved from a base keeps
+      // the base's id until then). The one on show alone could be another scheme by the time the save is seen.
+      var edited = _editingId != null ? p.ArmyPainterSchemeService?.GetCustomScheme(_editingId) : null;
+      var shown = p.SelectedPreset?.SchemeData;
+      if (edited != null && shown != null && edited.Identifier != shown.Identifier)
+      {
+        Plugin.Logger.LogInfo($"Decals: the save is kept for the edited '{edited.Title}' ({edited.Identifier}), not '{shown.Title}' on show");
+      }
+      var data = edited ?? shown;
       // Only the player's own schemes (a scheme just saved can report IsRoot, Dec 9; official ones aren't custom).
       if (data == null || data.DecalValues == null || string.IsNullOrEmpty(data.Identifier)
         || p.ArmyPainterSchemeService?.GetCustomScheme(data.Identifier) == null)
@@ -281,7 +366,7 @@ internal static partial class Studio
       }
       var id = data.Identifier;
       // The edited copy has the changes; the scheme just saved may not have its units' decal data loaded yet (Dec 9).
-      var source = _editingScheme is { WasCollected: false } edited && edited.DecalValues != null ? edited.DecalValues : data.DecalValues;
+      var source = _editingScheme is { WasCollected: false } copy && copy.DecalValues != null ? copy.DecalValues : data.DecalValues;
       var found = new Dictionary<string, List<Place>>();
       All.TryGetValue(id, out var scheme);
       foreach (var archetype in Touched)
@@ -292,7 +377,7 @@ internal static partial class Studio
         }
         List<Place>? before = null;
         scheme?.TryGetValue(archetype, out before);
-        var places = Snapshot(source, archetype, list, before);
+        var places = Snapshot(source, archetype, list, before, id);
         found[archetype] = places;
       }
       var editingId = _editingScheme is { WasCollected: false } ed ? ed.Identifier ?? "" : "";
@@ -329,12 +414,27 @@ internal static partial class Studio
       }
       foreach (var (archetype, places) in found)
       {
+        // Fewer decals of your own than on record: logged as a warning, so a reset shows in the log (Dan [RC], Dec 13:
+        // "any way you can add more logging? so you can detect the decal restart").
+        var had = scheme.TryGetValue(archetype, out var old) ? Yours(old) : 0;
+        var now = Yours(places);
+        var line = $"Decals: '{data.Title}' ({id}) {archetype}: {places.Count} place(s), {now} of your own (record had {had}), {places.Count(x => x.Sink != null)} pushed in/out";
+        if (now < had)
+        {
+          Plugin.Logger.LogWarning(line + "; fewer of your own than before (removed with Reset, or reset by the game: previous file in decals.json.bak)");
+        }
+        else
+        {
+          Plugin.Logger.LogInfo(line);
+        }
         scheme[archetype] = places;
       }
       DecalFinish.Committed();
       Write();
       Plugin.Logger.LogInfo($"Decals: kept {Touched.Count} unit type(s) of '{data.Title}' ({id})");
     }
+
+    static int Yours(List<Place> places) => places.Count(x => x.Army == "free");
 
     // The game rebuilds a scheme's decal places from its army config when it loads archetype data or reads the scheme,
     // also on the copy being edited (Dan [RC], Dec 10: "existing decals cannot be resized or moved since they eventually
@@ -358,7 +458,7 @@ internal static partial class Studio
             {
               units.TryGetValue(archetype, out before);
             }
-            kept[archetype] = Snapshot(values, archetype, list, before);
+            kept[archetype] = Snapshot(values, archetype, list, before, id);
           }
         }
         return kept;
@@ -397,6 +497,7 @@ internal static partial class Studio
     static void Loaded(ArmyPainterSchemeData __instance, Dictionary<string, List<Place>>? __state)
     {
       Lay(__instance);
+      Relay(__instance, __state, "loaded unit data into");
       PutBack(__instance, __state, "loaded unit data into");
     }
 
@@ -407,7 +508,41 @@ internal static partial class Studio
     static void Read(ArmyPainterSchemeData __instance, Dictionary<string, List<Place>>? __state)
     {
       Lay(__instance);
+      Relay(__instance, __state, "read");
       PutBack(__instance, __state, "read");
+    }
+
+    /// <summary>The scheme being edited, rebuilt by the game: the recorded unit types not changed in this edit are laid
+    /// again (the changed ones come back with PutBack). Without this a rebuilt working copy showed the game's places for
+    /// them, and a change to such a unit later saved those over the record: your decals were gone (Dec 13 reports).</summary>
+    static void Relay(ArmyPainterSchemeData scheme, Dictionary<string, List<Place>>? kept, string what)
+    {
+      try
+      {
+        if (Off() || scheme.DecalValues is not { } values || !Editing(values) || string.IsNullOrEmpty(scheme.Identifier)
+          || !All.TryGetValue(scheme.Identifier, out var units))
+        {
+          return;
+        }
+        var laid = new List<string>();
+        foreach (var (archetype, places) in units)
+        {
+          if (archetype == ArmyTypesKey || (kept != null && kept.ContainsKey(archetype)))
+          {
+            continue;
+          }
+          Lay(values, archetype, places);
+          laid.Add(archetype);
+        }
+        if (laid.Count > 0 && Logged.Add($"relay|{scheme.Pointer}|{what}"))
+        {
+          Plugin.Logger.LogInfo($"Decals: the game {what} '{scheme.Title}' while it's edited; {laid.Count} recorded unit type(s) laid again ({string.Join(", ", laid)})");
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Decals: " + e.Message);
+      }
     }
 
     // Army decal types added to a scheme (Decals.AddArmyType): kept in the record as the pseudo unit "_armytypes" (one place
@@ -697,7 +832,39 @@ internal static partial class Studio
     static void PatternPicked(AdvancedDecalModule __instance) => EditedInPainter(__instance._selectedSlot?.DecalStyle);
 
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedDecalProperties), nameof(ArmyPainterAdvancedDecalProperties.OnFinishAndSaveEdit))]
-    static void ColoursSaved(ArmyPainterAdvancedDecalProperties __instance) => EditedInPainter(__instance._selectedSlot?.DecalStyle);
+    static void ColoursSaved(ArmyPainterAdvancedDecalProperties __instance)
+    {
+      var style = __instance._selectedSlot?.DecalStyle;
+      EditedInPainter(style);
+      try
+      {
+        var w = Painter?._workingScheme;
+        if (style?.Identifier is not { } key || w?.DecalValues is not { } values)
+        {
+          return;
+        }
+        if (key.StartsWith(Decals.SymbolPrefix))
+        {
+          // Colours set in the decal's own slot: they are its own from now on.
+          MarkOwnColours(w.Identifier, key);
+          return;
+        }
+        var n = Decals.FollowArmyColours(values, null);
+        if (n > 0)
+        {
+          Painter?.SetPreviewDirty();
+          if (Scene?._archetype?.Identifier is { Length: > 0 } archetype)
+          {
+            Touch(w, archetype);
+          }
+          Plugin.Logger.LogInfo($"Decals: {n} placed decal type(s) took the army decal's new colours");
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Decals: " + e.Message);
+      }
+    }
 
     // A scheme saved by 0.7.1 with a symbol of its own holds copies of the army-wide type that kept its identifier: the
     // game found "ChapterIcon" twice and stopped reading the scheme's decals (Dec 10). Each copy gets its own identifier
@@ -955,6 +1122,10 @@ internal static partial class Studio
         {
           Lay(values, archetype, places);
         }
+        if (Logged.Add("lay|" + id))
+        {
+          Plugin.Logger.LogInfo($"Decals: record of '{scheme.Title}' ({id}) laid: {units.Count(u => u.Key != ArmyTypesKey)} unit type(s), {units.Where(u => u.Key != ArmyTypesKey).Sum(u => Yours(u.Value))} decal(s) of your own");
+        }
       }
       catch (Exception e)
       {
@@ -1028,14 +1199,25 @@ internal static partial class Studio
         {
           if (Decals.OwnStyle(values, p.Style, symbol) != null && values._definedDecals.TryGetValue(p.Style, out var style))
           {
-            if (p.ColorMask is { } mask && Decals.ColorsOf(p.Colors) is { } colors)
+            var schemeId = SchemeIdOf(values);
+            if (HasOwnColours(schemeId, p.Style, symbol, p.OwnColors))
             {
-              style.ColorOverrideMask = mask;
-              style.OverrideColors = colors;
+              MarkOwnColours(schemeId, p.Style);
+              if (p.ColorMask is { } mask && Decals.ColorsOf(p.Colors) is { } colors)
+              {
+                style.ColorOverrideMask = mask;
+                style.OverrideColors = colors;
+              }
+              if (p.Override is { } over)
+              {
+                style.AdvancedOverride = over;
+              }
             }
-            if (p.Override is { } over)
+            else
             {
-              style.AdvancedOverride = over;
+              // A different symbol on the army's decal: its colours are the army-wide type's (Andreas, Dec 13: players
+              // expect a decal colour change to reach the decals they placed too).
+              Decals.FollowArmyColours(values, style);
             }
           }
         }
@@ -1094,6 +1276,7 @@ internal static partial class Studio
           t.BodyPartMask = (MaskFlag32)body;
           t.MaterialTypeMask = (MaskFlag32)material;
         }
+        Decals.SetSink(SchemeIdOf(values), archetype, p.Target, p.Style, p.Sink ?? 0);
       }
     }
   }

@@ -258,7 +258,7 @@ internal static partial class Studio
     }
 
     internal static List<Diorama.Piece> Pieces(Vector3 origin, Vector3 toCam, float facing) =>
-      Statues.Select(s => new Diorama.Piece
+      Statues.Where(s => !s.Preview).Select(s => new Diorama.Piece
       {
         Kind = s.IsEffect ? "effect" : "unit",
         Role = s.IsEffect ? "" : Diorama.IsHero(s.Archetype, s.SubModel) ? "hero" : s.Size > 4.5f ? "vehicle" : "infantry",

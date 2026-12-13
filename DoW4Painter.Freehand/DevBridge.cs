@@ -204,6 +204,26 @@ internal static class DevBridge
       case "mirror":
         Brush.Mirror = a.Length == 0 ? !Brush.Mirror : a[0] == "on";
         return "mirror " + Brush.Mirror;
+      case "mirrorinfo":
+        return "last mirror: " + Mesh3D.LastMirror;
+      case "mirrortest":
+      {
+        // mirrortest X Y [radius cm]: where a dab at the screen point would be mirrored (nothing is painted)
+        Mesh3D.Build();
+        var cam = Game.Cam ?? throw new InvalidOperationException("no camera");
+        var at = Screen2(a[0], a[1]);
+        var ray = cam.ScreenPointToRay(new Vector3(at.x, at.y, 0));
+        var h = Mesh3D.Raycast(new System.Numerics.Vector3(ray.origin.x, ray.origin.y, ray.origin.z),
+          System.Numerics.Vector3.Normalize(new System.Numerics.Vector3(ray.direction.x, ray.direction.y, ray.direction.z)));
+        if (h is not { } x)
+        {
+          return "miss";
+        }
+        var m = Mesh3D.MirrorInRest(x, a.Length > 2 ? F(a[2]) / 100f : 0.02f, out var available);
+        var s = m is { } y ? cam.WorldToScreenPoint(new Vector3(y.Pos.X, y.Pos.Y, y.Pos.Z)) : Vector3.zero;
+        return $"hit {x.Part.Name} at {x.Pos}; rest data {available}; {Mesh3D.LastMirror}"
+          + (m is { } z ? $" -> {z.Part.Name} at {z.Pos}, screen {s.x:0},{Screen.height - s.y:0} (from the top)" : "");
+      }
       case "paints":
         return a.Length > 0 && a[0] == "save" ? Brush.SavePaintsUsed() : Brush.PaintsUsed();
       case "jitter":

@@ -25,7 +25,12 @@ internal class Driver : MonoBehaviour
   internal static void RunLater(float seconds, Action a) => RunOnMain(() => Later.Add((Time.unscaledTime + seconds, a)));
 
   float _nextScan;
+  /// <summary>Dev (bridge "oldscans on"): the screen scans run on every screen, as before 0.9.1, to compare.</summary>
+  internal static bool OldScans;
   bool _painterOpen;
+
+  /// <summary>The Army Painter is open (for code outside the driver).</summary>
+  internal static bool PainterOpen => Instance != null && Instance._painterOpen;
   string _lastCode = "";
   bool _hotkeyHeld;
   bool _saveHeld;
@@ -53,7 +58,11 @@ internal class Driver : MonoBehaviour
 
   void Update()
   {
+    FrameProbe.Tick();
     Guard(DevBridge.Tick);
+    Guard(RimLight.Tick);
+    Guard(BattleAnime.Tick);
+    Guard(Studio.Anime.BattleFrame);
     while (MainQueue.TryDequeue(out var work))
     {
       Guard(work);
@@ -102,7 +111,7 @@ internal class Driver : MonoBehaviour
       // on the half second in battles (~175 ms) and menus (~80 ms) (Bloomer, Dec 13). Now each runs only on the
       // game screen it is for; before the main menu (no screen name yet) all run.
       var ui = SchemeExtras.BattleHook.Manager?.UiStateMachine?.CurrentStateId ?? "";
-      var any = ui == "";
+      var any = ui == "" || OldScans;
       if (any || ui.Contains("Painter"))
       {
         Guard(() => open = PainterTab.Ensure());
@@ -132,6 +141,7 @@ internal class Driver : MonoBehaviour
           _studioOpen = false;
           Guard(Studio.PainterClosed);
           Guard(StudioPanel.Hide);
+          Guard(RemForgePanel.Home);
         }
         if (BrowserPanel.Visible)
         {
@@ -273,6 +283,11 @@ internal class Driver : MonoBehaviour
       var ctrlKey = Native.KeyHeld(0x11);
       var alt = Native.KeyHeld(0x12);
       var shiftKey = Native.KeyHeld(0x10);
+      if (_painterOpen)
+      {
+        // Ctrl + right-drag tilts the model (Studio.Tilt).
+        Guard(() => Studio.Tilt.Tick(cursor, ctrlKey && !Typing(), Native.KeyHeld(0x02), StudioPanel.Over(cursor)));
+      }
       var edit = keysFree && !ctrlKey && !alt && !shiftKey && Native.KeyHeld(Plugin.Cfg.EditStyleVk.Value);
       if (edit && !_editHeld)
       {
@@ -324,6 +339,9 @@ internal class Driver : MonoBehaviour
       Guard(Studio.TPose.Hold);
       Guard(Studio.Riders.Hold);
       Guard(Studio.Pod.Hold);
+      Guard(Studio.Tilt.HoldLift);
+      Guard(Studio.Tilt.HoldLiftCamera);
+      Guard(RemForgePanel.Tick);
       Guard(StudioPanel.FitScroll);
       Guard(StudioPanel.Mark);
       Guard(Studio.Parade.Tick);
@@ -379,7 +397,8 @@ internal class Driver : MonoBehaviour
       }
       else
       {
-        BrowserPanel.Show(Plugin.Cfg.ShareUrl(code));
+        var tags = NativePanel.ModTags(SharingHooks.Shown().Item2);
+        BrowserPanel.Show(Plugin.Cfg.ShareUrl(code) + (tags != "" ? "&mods=" + Uri.EscapeDataString(tags) : ""));
       }
     }
   }

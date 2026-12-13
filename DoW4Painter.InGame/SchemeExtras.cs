@@ -237,6 +237,9 @@ public static class SchemeExtras
     /// <summary>The battle being loaded or played (single-player or not), or null.</summary>
     internal static KingArt.BattleLib.Config.BattleSetup? CurrentSetup => _lm != null && !_lm.WasCollected ? _lm._currentBattleSetup : null;
 
+    /// <summary>A battle is loading or running (the last battle's setup, still held in the main menu, isn't).</summary>
+    internal static bool InBattle => CurrentSetup is { } s && s.Pointer != _stale;
+
     /// <summary>A multiplayer battle is loading or running (the last battle's setup, still held in the main menu, isn't).</summary>
     internal static bool Multiplayer =>
       CurrentSetup is { } s && s.Pointer != _stale && (s.ScenarioModes & KingArt.BattleLib.Config.ScenarioModes.Multiplayer) != 0;
@@ -342,8 +345,53 @@ public static class SchemeExtras
   }
 
   /// <summary>The mods' texts of a scheme as a JSON object (mod -> text) for the site; null when there are none.</summary>
-  internal static string? Export(string scheme) =>
-    All.TryGetValue(scheme, out var mods) && mods.Count > 0 ? JsonSerializer.Serialize(mods) : null;
+  internal static string? Export(string scheme)
+  {
+    var mods = All.TryGetValue(scheme, out var kept) ? new Dictionary<string, string>(kept) : new Dictionary<string, string>();
+    if (MarkVII(scheme) is { } helmets)
+    {
+      mods[MarkVIIKey] = helmets;
+    }
+    return mods.Count > 0 ? JsonSerializer.Serialize(mods) : null;
+  }
+
+  /// <summary>Rem-Forge Mark VII on a scheme, under this id in the site's "mods" block.</summary>
+  internal const string MarkVIIKey = "dow4painter.compat.markvii";
+
+  /// <summary>Rem-Forge Mark VII's helmets on a scheme (until that mod stores its own setting with the site): read from
+  /// its selection files, never written. {"v":1,"off":[models left out]}, or null when the mod isn't loaded or the
+  /// scheme doesn't use it.</summary>
+  internal static string? MarkVII(string scheme)
+  {
+    try
+    {
+      if (!BepInEx.Unity.IL2CPP.IL2CPPChainloader.Instance.Plugins.ContainsKey("remforge.dow4.markvii"))
+      {
+        return null;
+      }
+      var dir = Path.Combine(BepInEx.Paths.ConfigPath, "RemForge");
+      var on = Path.Combine(dir, "MarkVII.json");
+      if (!File.Exists(on) || new FileInfo(on).Length > 1 << 20
+        || JsonSerializer.Deserialize<string[]>(File.ReadAllText(on)) is not { } schemes || !schemes.Contains(scheme))
+      {
+        return null;
+      }
+      var off = Array.Empty<string>();
+      var models = Path.Combine(dir, "MarkVII.models.json");
+      if (File.Exists(models) && new FileInfo(models).Length <= 1 << 20
+        && JsonSerializer.Deserialize<Dictionary<string, string[]>>(File.ReadAllText(models)) is { } filters
+        && filters.TryGetValue(scheme, out var left))
+      {
+        off = left;
+      }
+      return JsonSerializer.Serialize(new { v = 1, off });
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogInfo("Scheme extras: Rem-Forge Mark VII selection: " + e.Message);
+      return null;
+    }
+  }
 
   /// <summary>The site's texts for a redeemed code, kept for its new scheme. Returns the mods stored.</summary>
   internal static int Import(string scheme, JsonElement data)

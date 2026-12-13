@@ -168,12 +168,61 @@ internal static partial class Studio
     {
       var n = Bodies().Count;
       _bodyPick = n == 0 ? -1 : ((_bodyPick + 1 + by) % (n + 1) + n + 1) % (n + 1) - 1;
+      Preview();
     }
 
     internal static void PickKind(int by)
     {
       var n = Kinds().Count;
       _kindPick = n == 0 ? -1 : ((_kindPick + 1 + by) % (n + 1) + n + 1) % (n + 1) - 1;
+      Preview();
+    }
+
+    /// <summary>
+    /// The parts a quick-select pick would take, shown with the Painter's white hover outline (the one its "current
+    /// model styles" show); Select these / Add these then give them the orange selection (Andreas, Dec 13: "you don't
+    /// know what it will select until you click").
+    /// </summary>
+    static void Preview()
+    {
+      try
+      {
+        var scene = Scene;
+        if (scene == null)
+        {
+          return;
+        }
+        scene.ClearSlotHoverOutline();
+        if (_bodyPick < 0 && _kindPick < 0)
+        {
+          return;
+        }
+        var regions = new Il2CppSystem.Collections.Generic.List<Vector2Int>();
+        foreach (var p in Matching())
+        {
+          regions.Add(p);
+        }
+        if (regions.Count > 0)
+        {
+          scene.AddSlotHoverOutline(regions);
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Quick select preview: " + e.Message);
+      }
+    }
+
+    /// <summary>The preview outline away (a selection was made).</summary>
+    static void EndPreview()
+    {
+      try
+      {
+        Scene?.ClearSlotHoverOutline();
+      }
+      catch (Exception)
+      {
+      }
     }
 
     // The unit's parts are read when first needed (a button), not by the labels: reading them takes seconds on a huge
@@ -239,6 +288,7 @@ internal static partial class Studio
       {
         selection.Add(k);
       }
+      EndPreview();
       Select(selection);
       return $"{(add ? "Added" : "Selected")} {BodyText.Replace("Body: ", "")}, {KindText}: {selection.Count} part{(selection.Count == 1 ? "" : "s")} selected";
     }

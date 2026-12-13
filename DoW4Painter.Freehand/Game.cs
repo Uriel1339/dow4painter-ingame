@@ -84,6 +84,22 @@ internal static class Game
     }
   }
 
+  /// <summary>The Painter is editing a scheme (advanced edit mode).</summary>
+  internal static bool Editing
+  {
+    get
+    {
+      try
+      {
+        return Painter?._inEditMode == true;
+      }
+      catch (Exception)
+      {
+        return false;
+      }
+    }
+  }
+
   /// <summary>The scheme on show: its identifier (the key of the paint on disk).</summary>
   internal static string SchemeId
   {

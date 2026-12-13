@@ -64,6 +64,7 @@ internal static partial class Studio
     {
       return;
     }
+    OnBattlefield(root);
     var p = root.position;
     if (_stage is { } last && (p - last).sqrMagnitude > 1f)
     {
@@ -89,11 +90,49 @@ internal static partial class Studio
 
   static int _modelId;
   static float _settleAt;
+  static Vector3? _structureHome;
+
+  /// <summary>
+  /// Buildings on the battlefield (Andreas, Dec 13: the Thunderhawk stood "waaaay away from the battlefield", while the
+  /// parade's units stood on it): the stage the Painter shows the Thunderhawk and the Drop Pod on stands where the units'
+  /// stage is, so they load there and the camera frames them there. Setting: Studio StructuresOnBattlefield.
+  /// </summary>
+  static void OnBattlefield(Transform modelRoot)
+  {
+    if (Scene is not { } sc || sc._rootStructure is not { } rs || sc._root is not { } units || rs.WasCollected || units.WasCollected)
+    {
+      return;
+    }
+    if (Plugin.Cfg.StructuresOnBattlefield.Value)
+    {
+      _structureHome ??= rs.position;
+      if ((rs.position - units.position).sqrMagnitude > 1f)
+      {
+        rs.position = units.position;
+        Plugin.Logger.LogInfo($"Studio: the buildings' stage ({rs.name}) moved onto the units' stage ({units.name}) at {units.position}");
+      }
+    }
+    else if (_structureHome is { } home && (rs.position - home).sqrMagnitude > 1f)
+    {
+      rs.position = home;
+    }
+  }
+
+  /// <summary>The buildings' stage back where the game had it (the Painter closing).</summary>
+  static void StructuresHome()
+  {
+    if (_structureHome is { } home && Scene?._rootStructure is { WasCollected: false } rs)
+    {
+      rs.position = home;
+    }
+    _structureHome = null;
+  }
 
   /// <summary>Puts everything back when the Painter closes (camera, lights); parade copies are removed.</summary>
   internal static void PainterClosed()
   {
     Scenes.Closed(Scene);
+    StructuresHome();
     _stage = null;
     FreeCam.Off();
     PhotoStudio.Off();

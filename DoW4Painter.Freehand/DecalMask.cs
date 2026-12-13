@@ -26,6 +26,7 @@ internal static class DecalMask
   {
     public ArmyPainterModelBakerScope Baker = null!;
     public List<Shot> Shots = new();
+    public string Scheme = "";
   }
 
   static readonly Dictionary<string, Model> Models = new();
@@ -60,8 +61,89 @@ internal static class DecalMask
     {
       Models[guid] = model = new Model();
     }
+    // One decal fewer on the same model and scheme while editing: a deleted decal (a scheme switch or a bake drawn
+    // without its decals for a moment mustn't clear anything).
+    var scheme = Game.SchemeId;
+    var fewer = model.Shots.Count == shots.Count + 1 && model.Baker != null && model.Baker.Pointer == baker.Pointer
+      && model.Scheme == scheme && scheme != "" && Game.Editing;
     model.Baker = baker;
     model.Shots = shots;
+    model.Scheme = scheme;
+    if (fewer)
+    {
+      Trim(model, guid);
+    }
+  }
+
+  /// <summary>
+  /// A decal went away: paint put on decals (drawn over them) stays only where a decal still lies (Andreas, Dec 13: "after
+  /// removing the decal the over-painted decal on the powerfist still remained").
+  /// </summary>
+  static void Trim(Model model, string guid)
+  {
+    try
+    {
+      var mp = Store.Get(Game.SchemeId, guid, false);
+      if (mp == null || !mp.Layers.Any(l => l.OnDecal))
+      {
+        return;
+      }
+      var pos = PositionsFor(model.Baker, guid, mp.Size);
+      if (pos == null)
+      {
+        return;
+      }
+      var lib = model.Baker.Library;
+      var maps = mp.Maps;
+      var cleared = 0;
+      var kept = new Dictionary<int, bool>();
+      foreach (var layer in mp.Layers.Where(l => l.OnDecal))
+      {
+        var cov = layer.Cov;
+        for (var i = 0; i < cov.Length; i++)
+        {
+          if (cov[i] == 0)
+          {
+            continue;
+          }
+          if (!kept.TryGetValue(i, out var under))
+          {
+            under = false;
+            if (i < pos.W * pos.H && pos.Has(i))
+            {
+              var p = new Vector3(pos.P[i * 3], pos.P[i * 3 + 1], pos.P[i * 3 + 2]);
+              foreach (var shot in model.Shots)
+              {
+                if (!Skipped(shot, maps, i) && Sample(shot, lib, p) is { } c && Math.Max(c.r, Math.Max(c.g, c.b)) > 25)
+                {
+                  under = true;
+                  break;
+                }
+              }
+            }
+            kept[i] = under;
+          }
+          if (!under)
+          {
+            cov[i] = 0;
+            cleared++;
+          }
+        }
+      }
+      if (cleared > 0)
+      {
+        mp.MarkDirty();
+        if (Plugin.Cfg.AutoSave.Value)
+        {
+          Store.Save(mp);
+        }
+        Plugin.Logger.LogInfo($"Freehand: a decal went away; {cleared} texels of paint on decals cleared with it");
+      }
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogInfo("Freehand: trimming paint on decals: " + e.Message);
+    }
   }
 
   /// <summary>The colour zone of the decal under a texel, over the whole model (0..255 per texel); null when no decal

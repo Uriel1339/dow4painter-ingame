@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>DoW4Painter.InGame</AssemblyName>
-    <Version>0.9.1</Version>
+    <Version>0.9.2</Version>
     <Product>DoW4 Painter In-Game</Product>
     <Company>dow4painter.com</Company>
     <RootNamespace>DoW4Painter.InGame</RootNamespace>
@@ -33,6 +33,10 @@
     <Reference Include="UnityEngine.AnimationModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.AnimationModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.RTSCamera.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.RTSCamera.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Dow4.Data.Entities.Model"><HintPath>$(GameDir)\BepInEx\interop\Dow4.Data.Entities.Model.dll</HintPath><Private>false</Private></Reference>
+    <!-- Battle units for the anime look's boxes (BattleAnime.cs): Game, BattleView, the spatial service. -->
+    <Reference Include="KingArt.GameLib.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.GameLib.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Dow4.Entities"><HintPath>$(GameDir)\BepInEx\interop\Dow4.Entities.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Vectrics.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Vectrics.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Dow4.Gameplay.Puppet.Standalone"><HintPath>$(GameDir)\BepInEx\interop\Dow4.Gameplay.Puppet.Standalone.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.scriptableobjects.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.scriptableobjects.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Unity.Addressables"><HintPath>$(GameDir)\BepInEx\interop\Unity.Addressables.dll</HintPath><Private>false</Private></Reference>

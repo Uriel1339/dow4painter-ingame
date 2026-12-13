@@ -19,7 +19,7 @@ namespace DoW4Painter.InGame;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.9.1";
+  public const string Version = "0.9.2";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -172,6 +172,8 @@ internal sealed class Settings
   internal readonly ConfigEntry<float> CloseUpDetail;
   internal readonly ConfigEntry<bool> DecalRing;
   internal readonly ConfigEntry<bool> DeselectAfterPaint;
+  internal readonly ConfigEntry<bool> StructuresOnBattlefield;
+  internal readonly ConfigEntry<bool> MoveRemForgePanel;
   internal readonly ConfigEntry<bool> CleanModMasks;
   internal readonly ConfigEntry<bool> ExtraUnits;
   internal readonly ConfigEntry<bool> ShareDecals;
@@ -187,6 +189,10 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> CampaignOtherArmies;
   internal readonly ConfigEntry<bool> AiRandomSchemes;
   internal readonly ConfigEntry<bool> GuardVehicles;
+  internal readonly ConfigEntry<float> RimLight;
+  internal readonly ConfigEntry<string> BattleAnime;
+  internal readonly ConfigEntry<bool> BattleAnimeComic;
+  internal readonly ConfigEntry<bool> BattleAnimeRim;
   internal readonly ConfigEntry<bool> StyleLabel;
   internal readonly ConfigEntry<int> EditStyleVk;
   internal readonly ConfigEntry<bool> StyleCopyKeys;
@@ -232,6 +238,8 @@ internal sealed class Settings
     ShareDecals = c.Bind("Studio", "ShareDecals", true, "Your decal changes and freehand paint go to dow4painter.com with each scheme code you create, and codes you redeem bring theirs (only the decal data, the paint masks and a random key of this install are sent).");
     ExtraUnits = c.Bind("Painter", "ExtraUnits", true, "Units the game has but doesn't list in the Painter: The Lion with the Space Marines, the Canoptek Scarabs with the Necrons, and the Astra Militarum (Imperial Guard) as a fifth army with a Cadian army base.");
     CleanModMasks = c.Bind("Studio", "CleanModMasks", true, "Part masks of mod models (not the game's own, e.g. God Machines' Warlord Titan): one-texel specks and holes take the part around them when the Painter loads the model, so the selection outline and the paint follow the parts.");
+    StructuresOnBattlefield = c.Bind("Studio", "StructuresOnBattlefield", true, "The Thunderhawk and the Drop Pod stand on the battlefield with the other units. Off: the game's own stage for them, 120 m away in the sky (Andreas, Dec 13: \"way away from the battlefield\").");
+    MoveRemForgePanel = c.Bind("Studio", "MoveRemForgePanel", true, "With Rem-Forge Mark VII installed: its helmet panel moves to the left of the Studio panel while the two would overlap (Andreas, Dec 13: \"its kinda in the way of studio\"). Off: it stays where Rem-Forge puts it.");
     DeselectAfterPaint = c.Bind("Studio", "DeselectAfterPaint", true, "After a style paints the selected parts, the selection and its highlight clear, so the paint shows (Andreas, Dec 11). Off: the parts stay selected for the next style.");
     DecalRing = c.Bind("Studio", "DecalRing", true, "The gold ring on the picked decal while the Studio's Decals section is open (the Ring button there switches it).");
     CloseUpDetail = c.Bind("Studio", "CloseUpDetail", 1f, D("Texture size of the unit on show in the Painter, times the game's (1 = the game's 4096 x 2048). 2 is an experiment: it bakes at 8192 x 4096 but currently breaks the textures (faceted shading, blotches), so leave it at 1.", new AcceptableValueRange<float>(1f, 2f), Adv));
@@ -240,6 +248,10 @@ internal sealed class Settings
     HideUiVk = c.Bind("Studio", "PictureKey", 0x76, "Virtual-key code that saves a picture without the UI to Pictures\\DoW4 Painter (0x76 = F7).");
     UiOffVk = c.Bind("Studio", "UiOffKey", 0x75, "Virtual-key code that turns all UI off and on for taking pictures (0x75 = F6).");
     // Armies in your colours (ArmyColours).
+    BattleAnime = c.Bind("Battle", "AnimeLook", "Off", D("Experimental: the Studio's anime look (bands of light and outlines) in single-player battles. Models: on the units only (some units can miss it, some ground around them gets it). WholePicture: the whole battlefield. Never in multiplayer. Your screen only.", new AcceptableValueList<string>("Off", "Models", "WholePicture")));
+    BattleAnimeComic = c.Bind("Battle", "AnimeComicDots", false, D("With AnimeLook: comic dots in the shadows."));
+    BattleAnimeRim = c.Bind("Battle", "AnimeRimLight", false, D("With AnimeLook: a rim of light along the units' outlines."));
+    RimLight = c.Bind("Battle", "RimLight", 1f, D("Strength of the game's rim light on units (the glow along their edges that makes them look lit from behind): 1 = the game's, 0 = off, up to 2. Applies at once, on your screen only.", new AcceptableValueRange<float>(0f, 2f)));
     CampaignOwnScheme = c.Bind("Armies", "CampaignOwnScheme", false, "Campaign battles: your army wears your scheme (your active scheme for its faction) instead of the story colours. Also a checkbox on the campaign screens.");
     CampaignOtherArmies = c.Bind("Armies", "CampaignOtherArmies", false, "Campaign battles: armies of the other factions wear your active scheme for their faction too (armies of your own faction keep the story colours). Also a checkbox on the campaign screens.");
     AiRandomSchemes = c.Bind("Armies", "AiRandomSchemes", false, "AI armies with no scheme chosen (skirmish, battles started by other mods such as conquest campaigns, and campaign enemies with CampaignOtherArmies) wear a random one of your schemes for their faction, the same for the whole battle.");

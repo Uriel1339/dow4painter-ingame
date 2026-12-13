@@ -516,6 +516,12 @@ internal static class Brush
   /// posed model has one within reach; null on the middle plane (the dab covers it already).</summary>
   static Hit? MirrorHit(Hit h, float radius)
   {
+    // The rest pose first (symmetric); the posed model below only for meshes the game doesn't let us read.
+    var rest = Mesh3D.MirrorInRest(h, radius, out var available);
+    if (available)
+    {
+      return rest;
+    }
     var root = Game.Model;
     if (root == null)
     {

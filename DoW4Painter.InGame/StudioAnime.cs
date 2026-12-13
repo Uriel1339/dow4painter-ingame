@@ -25,7 +25,8 @@ internal static partial class Studio
   internal static class Anime
   {
     const string BundleName = "dow4painter-shaders";
-    const int MaxBoxes = 16;
+    // The shader holds 128 boxes (16 until Dec 13: battles need one per model on screen).
+    internal const int MaxBoxes = 128;
     internal static CustomPassInjectionPoint Point = CustomPassInjectionPoint.BeforePostProcess;
 
     static AssetBundleCreateRequest? _bundleLoad;
@@ -254,6 +255,7 @@ internal static partial class Studio
       }
       _material.SetVectorArray("_BoxMin", min);
       _material.SetVectorArray("_BoxMax", max);
+      _material.SetFloat("_ScreenBoxes", 0f);
       // No model found with "models only": nothing to draw on (a box far away), rather than the whole picture.
       if (!WholePicture && boxes.Count == 0)
       {
@@ -370,6 +372,162 @@ internal static partial class Studio
       catch (Exception e)
       {
         Plugin.Logger.LogWarning("Anime look off: " + e.Message);
+      }
+    }
+
+    // ---- Battles (Andreas, Dec 13: the anime look in battles, models only - "make it so") ----
+
+    internal static bool InBattle { get; private set; }
+    static (bool Comic, bool Rim, bool Whole) _painterLook;
+
+    /// <summary>A battle frame: the look on (loading the shader over a few frames), its options and the models' boxes.
+    /// Returns false while the shader is still loading.</summary>
+    internal static bool BattleTick(List<Bounds> boxes, bool comic, bool rim, bool whole = false)
+    {
+      if (_failed != "")
+      {
+        return false;
+      }
+      try
+      {
+        if (_material == null || _material.WasCollected)
+        {
+          if (!Load())
+          {
+            return false;
+          }
+        }
+        if (!On)
+        {
+          Volume().SetActive(true);
+          On = true;
+          InBattle = true;
+          _painterLook = (Comic, RimLight, WholePicture);
+          Plugin.Logger.LogInfo($"Anime look on in battle (comic {comic}, rim {rim})");
+        }
+        Comic = comic;
+        RimLight = rim;
+        WholePicture = false;
+        Apply();
+        Light();
+        _battleBoxes = boxes;
+        _battleWhole = whole;
+        BattleFrame();
+        return true;
+      }
+      catch (Exception e)
+      {
+        Fail(e.Message);
+        return false;
+      }
+    }
+
+    static List<Bounds> _battleBoxes = new();
+    static bool _battleWhole;
+
+    /// <summary>Dev: y counted from the bottom in the shader's screen boxes (1) or not (0).</summary>
+    internal static float FlipY = 1f;
+
+    /// <summary>Battle boxes: 1 = screen rectangles with a depth range (the default), 2 = world boxes against the position
+    /// rebuilt from the depth with the camera's own matrices. In battles the depth this pass reads doesn't hold the units
+    /// (drawn by the entity system after it; Dec 13 test: world boxes, HDRP's and ours alike, reached only the units'
+    /// lower halves), so world boxes miss them; the screen rectangles take some ground around the units with them.</summary>
+    internal static int BoxMode = 1;
+
+    /// <summary>Dev: the GPU projection as for a render texture (true) or the screen (false).</summary>
+    internal static bool IntoTexture = true;
+
+    /// <summary>Every battle frame: the units' boxes as screen rectangles with their depth range (the camera moves).</summary>
+    internal static void BattleFrame()
+    {
+      if (!InBattle || _material == null || _material.WasCollected)
+      {
+        return;
+      }
+      if (_battleWhole)
+      {
+        _material.SetFloat("_BoxCount", 0);
+        return;
+      }
+      var cam = Camera.main;
+      if (cam == null)
+      {
+        return;
+      }
+      var min = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector4>(MaxBoxes);
+      var max = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector4>(MaxBoxes);
+      var n = 0;
+      if (BoxMode == 2)
+      {
+        foreach (var b in _battleBoxes)
+        {
+          if (n >= MaxBoxes)
+          {
+            break;
+          }
+          min[n] = b.min;
+          max[n] = b.max;
+          n++;
+        }
+        if (n == 0)
+        {
+          min[0] = max[0] = new Vector4(1e6f, 1e6f, 1e6f, 0);
+          n = 1;
+        }
+        var vp = GL.GetGPUProjectionMatrix(cam.projectionMatrix, IntoTexture) * cam.worldToCameraMatrix;
+        _material.SetMatrix("_ModInvViewProj", vp.inverse);
+        _material.SetVectorArray("_BoxMin", min);
+        _material.SetVectorArray("_BoxMax", max);
+        _material.SetFloat("_BoxCount", n);
+        _material.SetFloat("_ScreenBoxes", 2f);
+        _material.SetFloat("_ScreenFlipY", FlipY);
+        return;
+      }
+      foreach (var b in _battleBoxes)
+      {
+        if (n >= MaxBoxes)
+        {
+          break;
+        }
+        var lo = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+        var hi = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+        for (var c = 0; c < 8; c++)
+        {
+          var corner = new Vector3((c & 1) == 0 ? b.min.x : b.max.x, (c & 2) == 0 ? b.min.y : b.max.y, (c & 4) == 0 ? b.min.z : b.max.z);
+          var sp = cam.WorldToScreenPoint(corner);
+          lo = Vector3.Min(lo, sp);
+          hi = Vector3.Max(hi, sp);
+        }
+        if (hi.z <= 0.05f)
+        {
+          continue;
+        }
+        // The depth this pass reads holds the ground behind a unit, not the unit: the range reaches 6 m past the box.
+        min[n] = new Vector4(lo.x, lo.y, lo.z - 1f, 0);
+        max[n] = new Vector4(hi.x, hi.y, hi.z + 6f, 0);
+        n++;
+      }
+      if (n == 0)
+      {
+        min[0] = max[0] = new Vector4(-1e6f, -1e6f, -1e6f, 0);
+        n = 1;
+      }
+      _material.SetVectorArray("_BoxMin", min);
+      _material.SetVectorArray("_BoxMax", max);
+      _material.SetFloat("_BoxCount", n);
+      _material.SetFloat("_ScreenBoxes", 1f);
+      _material.SetFloat("_ScreenFlipY", FlipY);
+    }
+
+    internal static void BattleOff()
+    {
+      if (InBattle)
+      {
+        InBattle = false;
+        Off();
+        // The Studio's own choices back for the Painter.
+        (Comic, RimLight, WholePicture) = _painterLook;
+        Plugin.Logger.LogInfo("Anime look off (battle over)");
       }
     }
 

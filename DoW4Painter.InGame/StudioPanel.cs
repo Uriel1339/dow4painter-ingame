@@ -21,6 +21,16 @@ internal static class StudioPanel
   static RectTransform? _scrollRow, _content;
   static GameObject? _head;
   static GameObject? _notice;
+  static TextMeshProUGUI? _previewLabel, _effectGridLabel, _effectPageLabel, _effectPickedLabel;
+  static RectTransform? _effectGrid;
+  static GameObject? _effectPageRow;
+  static int _effectPage;
+  const int EffectsPerPage = 40;
+  static TextMeshProUGUI? _tiltLabel;
+  static TextMeshProUGUI? _liftLabel;
+  static ScrollRect? _scroll;
+  static RectTransform? _remForgeRow;
+  static TextMeshProUGUI? _remForgeLabel;
   const float NoticeHeight = 34;
   const string EarlyNote = "Experimental: The Lion and the Astra Militarum are early additions. Expect rough edges; feedback is welcome (dow4painter.com or Nexus).";
   static bool _open = true;
@@ -171,6 +181,29 @@ internal static class StudioPanel
   }
 
   /// <summary>The pointer (screen pixels from the bottom left) is over the Studio's panel.</summary>
+  /// <summary>The panel's rectangle in screen pixels (overlay canvas), or null while it's hidden.</summary>
+  internal static Rect? ScreenRect()
+  {
+    if (_panel == null || _root == null || !_root.activeSelf)
+    {
+      return null;
+    }
+    var corners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
+    _panel.GetWorldCorners(corners);
+    return Rect.MinMaxRect(corners[0].x, corners[0].y, corners[2].x, corners[2].y);
+  }
+
+  /// <summary>For the bridge: scrolls the panel (1 top, 0 bottom).</summary>
+  internal static string ScrollTo(float at)
+  {
+    if (_scroll == null || _scroll.WasCollected)
+    {
+      return "no panel";
+    }
+    _scroll.verticalNormalizedPosition = Mathf.Clamp01(at);
+    return $"scrolled to {_scroll.verticalNormalizedPosition:0.00}";
+  }
+
   internal static bool Over(Vector2 at) => _panel != null && _root != null && _root.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_panel, at, null);
 
   /// <summary>A line under the buttons for a few seconds.</summary>
@@ -312,6 +345,7 @@ internal static class StudioPanel
     Add<ContentSizeFitter>(body.gameObject).verticalFit = ContentSizeFitter.FitMode.PreferredSize;
     _content = body;
     var scroll = Add<ScrollRect>(viewport.gameObject);
+    _scroll = scroll;
     scroll.content = body;
     scroll.viewport = viewport;
     scroll.horizontal = false;
@@ -344,9 +378,21 @@ internal static class StudioPanel
     _speedLabel = Label(speed, "", 14, TextColor, TextAlignmentOptions.Center);
     Flex(_speedLabel.gameObject, true);
     Btn(speed, "+", () => Studio.FreeCam.Speed = Mathf.Min(40f, Studio.FreeCam.Speed * 1.5f), 30, Look.Normal);
-    var hint = Label(camera, "WASD move · Q/E down, up · right mouse look · Shift fast · F8", 12, Muted);
+    var tilt = Row(camera, 26);
+    _tiltLabel = Btn(tilt, Studio.Tilt.Label, Studio.Tilt.Toggle, 0, Look.Normal).label;
+    Btn(tilt, "Level", () => Say(Studio.Tilt.Level()), 70, Look.Normal);
+    // Lift: the model off the ground (flying poses, jump packs); click the label to put it down.
+    var lift = Row(camera, 26);
+    Btn(lift, "–", () => Studio.Tilt.LiftBy(-1), 30, Look.Normal);
+    _liftLabel = Btn(lift, Studio.Tilt.LiftText, Studio.Tilt.Ground, 0, Look.Normal).label;
+    Btn(lift, "+", () => Studio.Tilt.LiftBy(1), 30, Look.Normal);
+    // Rem-Forge Mark VII's helmet panel: shown only while it's on screen.
+    _remForgeRow = Row(camera, 26);
+    _remForgeLabel = Btn(_remForgeRow, RemForgePanel.Label, RemForgePanel.ToggleHidden, 0, Look.Normal).label;
+    _remForgeRow.gameObject.SetActive(false);
+    var hint = Label(camera, "Ctrl + right-drag tilts the model · Lift: Shift for 50 cm steps, click to land · Free camera: WASD move · Q/E down, up · right mouse look · Shift fast · F8", 12, Muted);
     hint.enableWordWrapping = true;
-    Height(hint.gameObject, 30);
+    Height(hint.gameObject, 44);
 
     Line(body);
     var poseSection = Section(body, "Pose", true);
@@ -548,9 +594,52 @@ internal static class StudioPanel
     Flex(_effectLabel.gameObject, true);
     Btn(effect, ">", () => Studio.Effects.Next(1), 30, Look.Normal);
     var effects = Row(effectsSection, 26);
+    _previewLabel = Btn(effects, "Preview", () => Say(Studio.Effects.TogglePreview()), 0, Look.Normal).label;
     Btn(effects, "Place", Studio.Effects.Place, 0, Look.Normal);
     _freezeEffectsLabel = Btn(effects, "Freeze all", Studio.Parade.FreezeEffects, 0, Look.Normal).label;
     Btn(effects, "Clear", Studio.Parade.ClearEffects, 60, Look.Normal);
+    // Every effect of the group by name, four to a row, a page at a time; a click shows it (Andreas, Dec 13).
+    var effectHead = Row(effectsSection, 22);
+    _effectGridLabel = Btn(effectHead, "Show the list", () =>
+    {
+      var on = _effectGrid != null && !_effectGrid.gameObject.activeSelf;
+      _effectGrid?.gameObject.SetActive(on);
+      _effectPageRow?.SetActive(on);
+      Studio.Effects.GridChanged = true;
+    }, 0, Look.Link).label;
+    var effectPages = Row(effectsSection, 24);
+    Btn(effectPages, "<", () => { _effectPage--; Studio.Effects.GridChanged = true; }, 30, Look.Normal);
+    _effectPageLabel = Label(effectPages, "", 12, Muted, TextAlignmentOptions.Center);
+    Flex(_effectPageLabel.gameObject, true);
+    Btn(effectPages, ">", () => { _effectPage++; Studio.Effects.GridChanged = true; }, 30, Look.Normal);
+    _effectPageRow = effectPages.gameObject;
+    _effectPageRow.SetActive(false);
+    _effectGrid = Node("EffectGrid", effectsSection);
+    var egrid = Add<GridLayoutGroup>(_effectGrid.gameObject);
+    egrid.cellSize = new Vector2(96, 26);
+    egrid.spacing = new Vector2(3, 3);
+    egrid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+    egrid.constraintCount = 4;
+    _effectGrid.gameObject.SetActive(false);
+    // The placed effects one by one: move, raise, turn or remove the one picked.
+    var placedRow = Row(effectsSection, 26);
+    Btn(placedRow, "<", () => Studio.Parade.PickEffect(-1), 30, Look.Normal);
+    _effectPickedLabel = Label(placedRow, "", 12, TextColor, TextAlignmentOptions.Center);
+    _effectPickedLabel.enableWordWrapping = false;
+    _effectPickedLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Flex(_effectPickedLabel.gameObject, true);
+    Btn(placedRow, ">", () => Studio.Parade.PickEffect(1), 30, Look.Normal);
+    var nudge = Row(effectsSection, 24);
+    Btn(nudge, "Left", () => Studio.Parade.NudgeEffect(-0.25f, 0, 0, 0), 0, Look.Normal);
+    Btn(nudge, "Right", () => Studio.Parade.NudgeEffect(0.25f, 0, 0, 0), 0, Look.Normal);
+    Btn(nudge, "Closer", () => Studio.Parade.NudgeEffect(0, -0.25f, 0, 0), 0, Look.Normal);
+    Btn(nudge, "Farther", () => Studio.Parade.NudgeEffect(0, 0.25f, 0, 0), 0, Look.Normal);
+    var nudge2 = Row(effectsSection, 24);
+    Btn(nudge2, "Up", () => Studio.Parade.NudgeEffect(0, 0, 0.25f, 0), 0, Look.Normal);
+    Btn(nudge2, "Down", () => Studio.Parade.NudgeEffect(0, 0, -0.25f, 0), 0, Look.Normal);
+    Btn(nudge2, "-15°", () => Studio.Parade.NudgeEffect(0, 0, 0, -15f), 0, Look.Normal);
+    Btn(nudge2, "+15°", () => Studio.Parade.NudgeEffect(0, 0, 0, 15f), 0, Look.Normal);
+    Btn(nudge2, "Remove", Studio.Parade.RemovePickedEffect, 0, Look.Normal);
 
     var diorama = Section(body, "Diorama", false);
     var pick = Row(diorama, 26);
@@ -637,8 +726,8 @@ internal static class StudioPanel
     _armyTypeLabel.overflowMode = TextOverflowModes.Ellipsis;
     Flex(_armyTypeLabel.gameObject, true);
     Btn(armyRow, ">", () => Studio.Decals.ArmyPickBy(1), 30, Look.Normal);
-    var armyAdd = Row(decals, 24);
-    Btn(armyAdd, "Add this army decal type to all units", () => Say(Studio.Decals.AddArmyType()), 0, Look.Link);
+    var armyAdd = Row(decals, 26);
+    Btn(armyAdd, "Add this army decal type to all units", () => Say(Studio.Decals.AddArmyType()), 0, Look.Normal);
     var decalMove = Row(decals, 26);
     Btn(decalMove, "Left", () => Studio.Decals.Nudge(Vector2.left), 0, Look.Normal);
     Btn(decalMove, "Up", () => Studio.Decals.Nudge(Vector2.up), 0, Look.Normal);
@@ -683,19 +772,25 @@ internal static class StudioPanel
     Flex(_decalFinishLabel.gameObject, true);
     Btn(decalFinish, "-", () => Say(Studio.DecalFinish.StepBy(0, -1)), 26, Look.Normal);
     Btn(decalFinish, "+", () => Say(Studio.DecalFinish.StepBy(0, 1)), 26, Look.Normal);
-    var decalFinishReset = Row(decals, 22);
-    Btn(decalFinishReset, "Metal (left) and gloss (right) of this decal; click to use the game's", () => Say(Studio.DecalFinish.Set(-1, -1)), 0, Look.Link);
+    var decalFinishReset = Row(decals, 26);
+    Btn(decalFinishReset, "Use the game's metal and gloss", () => Say(Studio.DecalFinish.Set(-1, -1)), 0, Look.Normal);
     // Leave out a part (eyes, lenses) by clicking it.
-    var skipRow = Row(decals, 22);
-    Btn(skipRow, "Leave out a part (click it on the model)", () => Studio.DecalPlace.Arm("skip"), 0, Look.Link);
-    var ownRow = Row(decals, 22);
-    Btn(ownRow, "Give this decal its own colours", () => Say(Studio.Decals.OwnColours()), 0, Look.Link);
-    var fitRow = Row(decals, 22);
-    Btn(fitRow, "Only on the parts selected in the Painter", () => Say(Studio.Decals.FitToSelection()), 0, Look.Link);
+    var skipRow = Row(decals, 26);
+    Btn(skipRow, "Leave out a part (click it on the model)", () => Studio.DecalPlace.Arm("skip"), 0, Look.Normal);
+    var onlyRow = Row(decals, 26);
+    Btn(onlyRow, "Only on the part I click (knee pads, shields)", () => Studio.DecalPlace.Arm("only"), 0, Look.Normal);
+    var ownRow = Row(decals, 26);
+    Btn(ownRow, "Give this decal its own colours", () => Say(Studio.Decals.OwnColours()), 0, Look.Normal);
+    var armyColoursRow = Row(decals, 26);
+    Btn(armyColoursRow, "Back to the army decal's colours", () => Say(Studio.Decals.ArmyColours()), 0, Look.Normal);
+    var fitRow = Row(decals, 26);
+    Btn(fitRow, "Only on the parts selected in the Painter", () => Say(Studio.Decals.FitToSelection()), 0, Look.Normal);
     var decalWhere = Row(decals, 26);
     _decalResetLabel = Btn(decalWhere, "Reset", () => Studio.Decals.Act(Studio.Decals.Reset), 0, Look.Normal).label;
     _decalMoveLabel = Btn(decalWhere, "Move to click", () => Studio.DecalPlace.Arm("move"), 0, Look.Normal).label;
     _decalUndoLabel = Btn(decalWhere, "Undo", () => Say(Studio.Decals.Undo()), 0, Look.Normal).label;
+    var decalMirrorRow = Row(decals, 26);
+    Btn(decalMirrorRow, "Mirrored copy on the other side", () => Say(Studio.Decals.MirrorCopy()), 0, Look.Normal);
     _decalHint = Label(decals, "", 12, Muted);
     _decalHint.enableWordWrapping = true;
     Height(_decalHint.gameObject, 74);
@@ -1053,6 +1148,28 @@ internal static class StudioPanel
       FitScroll();
     }
     _freeLabel.text = Studio.FreeCam.On ? "Free cam: on" : "Free camera";
+    RefreshEffects();
+    if (_tiltLabel != null)
+    {
+      _tiltLabel.text = Studio.Tilt.Label;
+      _tiltLabel.color = Studio.Tilt.Active ? Gold : TextColor;
+    }
+    if (_remForgeRow != null && _remForgeLabel != null)
+    {
+      var show = RemForgePanel.Showing;
+      if (_remForgeRow.gameObject.activeSelf != show)
+      {
+        _remForgeRow.gameObject.SetActive(show);
+        FitScroll();
+      }
+      _remForgeLabel.text = RemForgePanel.Label;
+      _remForgeLabel.color = RemForgePanel.Hidden ? Gold : TextColor;
+    }
+    if (_liftLabel != null)
+    {
+      _liftLabel.text = Studio.Tilt.LiftText;
+      _liftLabel.color = Studio.Tilt.Lift > 0 ? Gold : TextColor;
+    }
     _freeLabel.color = Studio.FreeCam.On ? Gold : TextColor;
     RefreshMods();
     _speedLabel!.text = $"Speed {Studio.FreeCam.Speed:0.#} m/s";
@@ -1167,6 +1284,79 @@ internal static class StudioPanel
     {
       _sayUntil = 0;
       _status.text = Studio.Parade.Busy ? Studio.Parade.Activity : "";
+    }
+  }
+
+  /// <summary>Dev: the effects grid shown and built now; how many names it holds.</summary>
+  internal static string EffectGridTest()
+  {
+    if (_effectGrid == null)
+    {
+      return "no grid";
+    }
+    _effectGrid.gameObject.SetActive(true);
+    _effectPageRow?.SetActive(true);
+    Studio.Effects.GridChanged = true;
+    RefreshEffects();
+    return $"grid tiles {_effectGrid.childCount}, page label '{_effectPageLabel?.text}'";
+  }
+
+  /// <summary>The Effects section's labels and, when it is open and something changed, its grid of names.</summary>
+  static void RefreshEffects()
+  {
+    if (_previewLabel != null)
+    {
+      _previewLabel.text = Studio.Effects.PreviewMode ? "Preview: on" : "Preview";
+      _previewLabel.color = Studio.Effects.PreviewMode ? Gold : TextColor;
+    }
+    if (_effectPickedLabel != null)
+    {
+      _effectPickedLabel.text = Studio.Parade.EffectPickedText;
+    }
+    if (_effectGrid == null || _effectGrid.WasCollected)
+    {
+      return;
+    }
+    if (_effectGridLabel != null)
+    {
+      _effectGridLabel.text = _effectGrid.gameObject.activeSelf ? "Hide the list" : "Show the list";
+    }
+    if (!_effectGrid.gameObject.activeSelf || !Studio.Effects.GridChanged)
+    {
+      return;
+    }
+    Studio.Effects.GridChanged = false;
+    var names = Studio.Effects.Names();
+    var pages = Math.Max(1, (names.Count + EffectsPerPage - 1) / EffectsPerPage);
+    _effectPage = ((_effectPage % pages) + pages) % pages;
+    if (_effectPageLabel != null)
+    {
+      _effectPageLabel.text = $"{Studio.Effects.GroupName}: page {_effectPage + 1}/{pages} ({names.Count})";
+    }
+    for (var i = _effectGrid.childCount - 1; i >= 0; i--)
+    {
+      UnityEngine.Object.Destroy(_effectGrid.GetChild(i).gameObject);
+    }
+    var width = _effectGrid.rect.width > 40 ? _effectGrid.rect.width : 393f;
+    var grid = _effectGrid.GetComponent<GridLayoutGroup>();
+    if (grid != null)
+    {
+      grid.cellSize = new Vector2(Mathf.Max(50f, (width - 9f) / 4f), 26f);
+    }
+    for (var i = _effectPage * EffectsPerPage; i < Math.Min(names.Count, (_effectPage + 1) * EffectsPerPage); i++)
+    {
+      var index = i;
+      var (img, label) = Btn(_effectGrid, names[i], () =>
+      {
+        Studio.Effects.Choose(index);
+        Studio.Effects.GridChanged = true;
+      }, 0, Look.Normal);
+      label.fontSize = 11;
+      label.fontStyle = FontStyles.Normal;
+      if (i == Studio.Effects.Index)
+      {
+        img.color = new Color(Gold.r, Gold.g, Gold.b, 0.45f);
+      }
     }
   }
 

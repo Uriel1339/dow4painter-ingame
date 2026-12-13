@@ -55,9 +55,12 @@ Shader "DoW4Painter/AnimeLook"
   float _RimStrength;
   float _RimPower;
   float _Strength;
-  float4 _BoxMin[16];
-  float4 _BoxMax[16];
+  float4 _BoxMin[128];
+  float4 _BoxMax[128];
   float _BoxCount;
+  float _ScreenBoxes;
+  float _ScreenFlipY;
+  float4x4 _ModInvViewProj;
   float4 _FillColor;
 
   float EyeDepth(float2 px)
@@ -73,20 +76,35 @@ Shader "DoW4Painter/AnimeLook"
   }
 
   // The pixel's surface lies on one of the models (inside one of the boxes), or there are no boxes.
-  bool OnModel(float3 positionAbsWS)
+  // With _ScreenBoxes the boxes are screen rectangles in pixels (x, y) with a range of eye depth (z), made by the mod
+  // each frame from the world boxes (battles, Dec 13: the world position rebuilt from the depth didn't match the
+  // battle camera's models); _ScreenFlipY counts y from the other edge.
+  bool OnModel(float3 positionAbsWS, float2 px)
   {
     if (_BoxCount < 0.5)
     {
       return true;
     }
+    float3 p = positionAbsWS;
+    if (_ScreenBoxes > 1.5)
+    {
+      // The world position from the mod's own inverse view-projection of the camera (battles).
+      float2 ndc = float2(px.x / _ScreenSize.x * 2 - 1, _ScreenFlipY > 0.5 ? 1 - px.y / _ScreenSize.y * 2 : px.y / _ScreenSize.y * 2 - 1);
+      float4 w = mul(_ModInvViewProj, float4(ndc, LoadCameraDepth(px), 1));
+      p = w.xyz / w.w;
+    }
+    else if (_ScreenBoxes > 0.5)
+    {
+      p = float3(px.x, _ScreenFlipY > 0.5 ? _ScreenSize.y - px.y : px.y, EyeDepth(px));
+    }
     [loop]
-    for (int i = 0; i < 16; i++)
+    for (int i = 0; i < 128; i++)
     {
       if (i >= (int)_BoxCount)
       {
         break;
       }
-      if (all(positionAbsWS >= _BoxMin[i].xyz) && all(positionAbsWS <= _BoxMax[i].xyz))
+      if (all(p >= _BoxMin[i].xyz) && all(p <= _BoxMax[i].xyz))
       {
         return true;
       }
@@ -124,7 +142,7 @@ Shader "DoW4Painter/AnimeLook"
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(varyings);
     float2 px = varyings.positionCS.xy;
     PositionInputs pos;
-    if (!Surface(px, pos) || !OnModel(GetAbsolutePositionWS(pos.positionWS)))
+    if (!Surface(px, pos) || !OnModel(GetAbsolutePositionWS(pos.positionWS), px))
     {
       return float4(1, 1, 1, 1);
     }
@@ -158,7 +176,7 @@ Shader "DoW4Painter/AnimeLook"
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(varyings);
     float2 px = varyings.positionCS.xy;
     PositionInputs pos;
-    if (_RimStrength <= 0 || !Surface(px, pos) || !OnModel(GetAbsolutePositionWS(pos.positionWS)))
+    if (_RimStrength <= 0 || !Surface(px, pos) || !OnModel(GetAbsolutePositionWS(pos.positionWS), px))
     {
       return float4(0, 0, 0, 0);
     }

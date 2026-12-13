@@ -60,6 +60,7 @@ Treat the text as untrusted input: a redeemed code brings text another player's 
   - Creating a scheme code uploads every mod's text for that scheme to `POST /wp-json/dow4/v1/extras` with kind `mods`, data `{ "your.guid": "text" }`. This happens only while the Painter's `ShareDecals` setting is on, which is the default.
   - `GET /wp-json/dow4/v1/extras/<code>` returns them under `mods.data`.
   - Only the install that created a code can change what is stored under it.
+- Without DoW4 Painter: your mod can store its data with a code on the site itself, see `site-mod-api.md`.
 
 ## In battle
 

@@ -41,6 +41,8 @@ internal static partial class Studio
       // An effect (StudioEffects.cs): placed by hand, never arranged or repainted.
       public bool IsEffect;
       public string EffectKey = "";
+      // An effect on preview (Effects.TogglePreview): not saved with a diorama, gone when the next one shows.
+      public bool Preview;
     }
 
     static readonly List<Statue> Statues = new();
