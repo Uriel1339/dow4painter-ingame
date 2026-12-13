@@ -98,10 +98,32 @@ internal class Driver : MonoBehaviour
       _nextScan = Time.unscaledTime + 0.5f;
       // The Painter is open while its Basic / Advanced tab bar is on screen.
       var open = false;
-      Guard(() => open = PainterTab.Ensure());
+      // Each of these looks through the whole scene (~25 ms a look): run twice a second everywhere, they made a hitch
+      // on the half second in battles (~175 ms) and menus (~80 ms) (Bloomer, Dec 13). Now each runs only on the
+      // game screen it is for; before the main menu (no screen name yet) all run.
+      var ui = SchemeExtras.BattleHook.Manager?.UiStateMachine?.CurrentStateId ?? "";
+      var any = ui == "";
+      if (any || ui.Contains("Painter"))
+      {
+        Guard(() => open = PainterTab.Ensure());
+      }
+      else
+      {
+        PainterTab.Hide();
+      }
+      if (any || ui.Contains("Setup") || ui.Contains("Lobby"))
+      {
+        Guard(AiSchemes.LobbyTick);
+      }
+      if (any || ui.Contains("Campaign"))
+      {
+        Guard(CampaignSwitch.Tick);
+      }
+      else
+      {
+        CampaignSwitch.Hide();
+      }
       _painterOpen = open;
-      Guard(AiSchemes.LobbyTick);
-      Guard(CampaignSwitch.Tick);
       if (!open)
       {
         // The Painter closed: the Studio puts the camera, lights and UI back.

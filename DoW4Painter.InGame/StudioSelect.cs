@@ -401,7 +401,17 @@ internal static partial class Studio
         if (Scene != null && Painter != null)
         {
           Kept.Clear();
+          // The style stays selected: its edit pen sits in the selection frame, and clearing the parts deselected it
+          // (Andreas, Dec 13: the pen "pops up for one split second when you click on a style ... then disappears").
+          var styles = SelectedStyles();
           Select(new Il2CppSystem.Collections.Generic.List<Vector2Int>());
+          foreach (var s in styles)
+          {
+            if (!s.WasCollected)
+            {
+              s.IsSelected = true;
+            }
+          }
           // The highlight stays drawn until the Painter bakes again (Dec 11 test).
           Painter.SetPreviewDirty();
         }
@@ -420,6 +430,41 @@ internal static partial class Studio
         }
         Select(selection);
       }
+    }
+
+    /// <summary>The style swatches selected in the Painter's sections (game sections only; the mod's palettes have no
+    /// selection).</summary>
+    static List<KingArt.UI.ViewModels.BaseInteractableViewModel> SelectedStyles()
+    {
+      var found = new List<KingArt.UI.ViewModels.BaseInteractableViewModel>();
+      var module = Palette.Module;
+      if (module == null)
+      {
+        return found;
+      }
+      try
+      {
+        void From<T>(Assets.Code.UI.com.kingart.dow.ui.ViewModels.HeaderAndSlot<T>? section) where T : KingArt.UI.ViewModels.BaseInteractableViewModel
+        {
+          var slots = section?.Slots;
+          for (var i = 0; slots != null && i < slots.Count; i++)
+          {
+            if (slots[i] is { } s && s.IsSelected)
+            {
+              found.Add(s);
+            }
+          }
+        }
+        From(module.AdvancedSlots);
+        From(module.RootSlots);
+        From(module.BaseSlots);
+        From(module.StructureSlots);
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Parts: selected styles: " + e.Message);
+      }
+      return found;
     }
 
     /// <summary>The Painter selects exactly these parts, as clicks would.</summary>

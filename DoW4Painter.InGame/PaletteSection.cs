@@ -307,6 +307,7 @@ internal static class PaletteSection
   /// <summary>Unity thread, every frame: the name box closes when it loses the keyboard (Enter, Esc or a click elsewhere).</summary>
   internal static void EveryFrame()
   {
+    Palette.EveryFrame();
     // Unity's null check: also true once the box went with its swatch (the palette was redrawn).
     if (_rename == null)
     {
@@ -543,6 +544,10 @@ internal static class PaletteSection
       }
       var id = itemId;
       OnClick(go, () => x.Click(id));
+      if (x == UnitSection)
+      {
+        Pen(go.transform, () => Palette.Edit(id, UnitPalette.Archetype));
+      }
       go.SetActive(true);
     }
     x.Count = items.Count;
@@ -600,6 +605,7 @@ internal static class PaletteSection
           Palette.Add(id);
         }
       });
+      Pen(go.transform, () => Palette.Edit(id, null));
       go.SetActive(true);
       var img = Deep(go.transform, "ImageIconMain")?.GetComponent(Il2CppType.Of<Image>())?.Cast<Image>();
       shown.Add($"{e.Name} {(img == null ? "no image" : "#" + ColorUtility.ToHtmlStringRGB(img.color))}");
@@ -692,7 +698,8 @@ internal static class PaletteSection
     }
     if (!down && !_pressed)
     {
-      var over = SwatchAt(point) != null ? "Click paints · right-click renames or removes"
+      PenHover(point);
+      var over = SwatchAt(point) != null ? "Click paints · pen edits · right-click renames or removes"
         : _addButton != null && _addButton.gameObject.activeInHierarchy && Over(_addButton.gameObject, point) ? "+ saves the selected style" : null;
       if (over != _hoverHint)
       {
@@ -723,6 +730,7 @@ internal static class PaletteSection
       if (_dragging)
       {
         Follow(point);
+        EdgeScroll(point);
         Header(_dragStyle != null ? (Over(_section, point) ? "Drop to save" : "Drop here to save") : null);
       }
       return;
@@ -739,6 +747,42 @@ internal static class PaletteSection
   }
 
   static ScrollRect? _heldScroll;
+
+  /// <summary>While a swatch is dragged, the Styles list scrolls when the cursor is near its top or bottom edge (or past
+  /// it), so a drop target out of view can be reached (Dec 13 report: with many custom styles they couldn't be dragged
+  /// to My Palette any more). The list's own drag-scroll stays off meanwhile (HoldScroll).</summary>
+  static void EdgeScroll(Vector2 point)
+  {
+    var sr = _heldScroll;
+    var vp = Viewport();
+    var canvas = RootCanvas();
+    if (sr == null || sr.WasCollected || vp == null || canvas == null || sr.content == null)
+    {
+      return;
+    }
+    var rt = vp.transform.Cast<RectTransform>();
+    var cam = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+    if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(rt, point, cam, out var local))
+    {
+      return;
+    }
+    var r = rt.rect;
+    if (local.x < r.xMin - 40f || local.x > r.xMax + 40f)
+    {
+      return;
+    }
+    var band = Mathf.Min(140f, r.height * 0.15f);
+    var dir = local.y > r.yMax - band ? 1f : local.y < r.yMin + band ? -1f : 0f;
+    var overflow = sr.content.rect.height - r.height;
+    if (dir == 0f || overflow <= 1f)
+    {
+      return;
+    }
+    // Faster the closer to (or further past) the edge: 400 to 1600 canvas units a second.
+    var depth = dir > 0 ? local.y - (r.yMax - band) : (r.yMin + band) - local.y;
+    var speed = Mathf.Lerp(400f, 1600f, Mathf.Clamp01(depth / (band * 2f)));
+    sr.verticalNormalizedPosition = Mathf.Clamp01(sr.verticalNormalizedPosition + dir * speed * Time.unscaledDeltaTime / overflow);
+  }
 
   /// <summary>Stops (or restores) the Styles list's drag-to-scroll, so dragging a swatch doesn't move the list.</summary>
   static void HoldScroll(bool hold)
@@ -947,6 +991,55 @@ internal static class PaletteSection
       return;
     }
     img.Cast<Image>().color = new Color(((v >> 16) & 255) / 255f, ((v >> 8) & 255) / 255f, (v & 255) / 255f, 1f);
+  }
+
+  /// <summary>The swatch's copy of the game's edit pen (in its selection frame) runs <paramref name="edit"/>; shown while
+  /// the cursor is over the swatch (PenHover), as the game shows it on its own styles.</summary>
+  static void Pen(Transform swatch, Action edit)
+  {
+    var pen = Deep(swatch, "GenericMenuIconButton");
+    if (pen == null)
+    {
+      return;
+    }
+    OnClick(pen.gameObject, edit);
+  }
+
+  static Transform? _penOn;
+
+  static void PenHover(Vector2 point)
+  {
+    var over = SwatchAt(point) ?? UnitSwatchAt(point);
+    if (over != null && _penOn != null && !_penOn.WasCollected && over.Pointer == _penOn.Pointer)
+    {
+      return;
+    }
+    if (_penOn != null && !_penOn.WasCollected)
+    {
+      ShowPen(_penOn, false);
+    }
+    _penOn = over;
+    if (over != null)
+    {
+      ShowPen(over, true);
+    }
+  }
+
+  static void ShowPen(Transform swatch, bool on)
+  {
+    var pen = Deep(swatch, "GenericMenuIconButton");
+    if (pen == null)
+    {
+      return;
+    }
+    // The pen and every frame above it up to the swatch.
+    for (var t = pen; t != null && t.Pointer != swatch.Pointer; t = t.parent)
+    {
+      if (on || t.Pointer == pen.Pointer || t.name == "SelectionFrame")
+      {
+        t.gameObject.SetActive(on);
+      }
+    }
   }
 
   static void OnClick(GameObject go, Action action)

@@ -21,15 +21,21 @@ internal static class CampaignSwitch
   static Image? _own;
   static Image? _others;
 
-  /// <summary>Twice a second outside the Painter: shown while a campaign screen is up.</summary>
+  /// <summary>Off the campaign screens (Driver checks the game's screen name first, without a scene-wide look).</summary>
+  internal static void Hide()
+  {
+    if (_root != null && !_root.WasCollected && _root.activeSelf)
+    {
+      _root.SetActive(false);
+    }
+  }
+
+  /// <summary>Twice a second on the campaign screens: shown while a campaign view is up.</summary>
   internal static void Tick()
   {
     if (!CampaignScreen())
     {
-      if (_root != null && !_root.WasCollected && _root.activeSelf)
-      {
-        _root.SetActive(false);
-      }
+      Hide();
       return;
     }
     if (_root == null || _root.WasCollected)

@@ -576,7 +576,9 @@ internal static class Palette
   /// <summary>Adds a style built from its description (Community or Citadel Palette) and paints the selected parts.</summary>
   internal static void AddBuilt(string name, JsonElement style) => AddMaterial(name, () => Build(style), true);
 
-  internal static void AddMaterial(string name, Func<ArmyPainterMaterial> make, bool paint)
+  /// <summary>The style into the open scheme's Custom Styles (an identical one there is reused); returns it and whether
+  /// it was made. <paramref name="quiet"/>: no status message (the palette's edit pen).</summary>
+  internal static (ArmyPainterMaterial? Target, bool Made) AddMaterial(string name, Func<ArmyPainterMaterial> make, bool paint, bool quiet = false)
   {
     var e = new { Name = name };
     var module = Module;
@@ -585,7 +587,7 @@ internal static class Palette
     if (module == null || scheme == null)
     {
       Status("Open the Advanced painter first, then add the style again.", true, "Open a scheme first");
-      return;
+      return (null, false);
     }
     var styles = scheme.AdvancedStyles;
     var saved = make();
@@ -606,7 +608,7 @@ internal static class Palette
       if (before >= ArmyPainterAdvancedSlotModule.MAX_ADVANCED_SLOTS)
       {
         Status($"Custom Styles is full ({before}). Delete one in the Painter first.", true, "Custom Styles is full");
-        return;
+        return (null, false);
       }
       // Straight into Custom Styles with a new identifier. Not through the Painter's "+": that opens the style editor
       // on a default style, and the editor writes its own values back over the saved ones.
@@ -631,12 +633,259 @@ internal static class Palette
     RefreshSwatch(module, target.Identifier);
     module._setPreviewDirtyAction?.Invoke();
     var check = JsonSerializer.Serialize(Describe(target)) == want;
+    if (quiet)
+    {
+      return (target, made);
+    }
     Status((made ? $"Added \"{e.Name}\" to Custom Styles" : $"\"{e.Name}\" is already in Custom Styles") + (_partsSelected switch { true => " and painted the selected parts with it.", false => ". Select parts first to paint them with it.", null => "; selected parts are painted with it." }),
       flash: paint && _partsSelected == true ? "Painted with " + e.Name : made ? "Added to Custom Styles" : "Select model parts first, then click"
       + (check ? "" : " (some values differ from the saved style: see the log)"));
     if (!check)
     {
       Plugin.Logger.LogInfo("Palette: added style values\n  saved: " + want + "\n  added: " + JsonSerializer.Serialize(Describe(target)));
+    }
+    return (target, made);
+  }
+
+  // --- The edit pen on My Palette and the unit palette (Andreas, Dec 13: "we really need to let players modify ... My
+  // Palette, and that first category which is the unit-specific palette"). The style goes into Custom Styles without
+  // painting anything, the game's own style editor opens on it, and Save Style writes the result back to the palette
+  // entry. A style added only for the edit leaves Custom Styles again when the editor closes. ---
+
+  sealed class PaletteEdit
+  {
+    public string EntryId = "";
+    /// <summary>Null: My Palette; else the unit palette of this archetype.</summary>
+    public string? Archetype;
+    public string Identifier = "";
+    public bool Made;
+  }
+
+  static PaletteEdit? _edit;
+  static string? _removeId;
+  static int _removeAt = -1;
+
+  /// <summary>The pen on a palette swatch: <paramref name="archetype"/> null for My Palette.</summary>
+  internal static void Edit(string entryId, string? archetype)
+  {
+    var e = archetype == null ? Items.Find(x => x.Id == entryId) : UnitPalette.Find(entryId);
+    if (e == null)
+    {
+      return;
+    }
+    if (Studio.Painter?.InEditMode != true)
+    {
+      Status("Click Edit Scheme first, then the pen edits the palette style.", true, "Click Edit Scheme first");
+      PaletteSection.Flash("Click Edit Scheme first");
+      return;
+    }
+    var (target, made) = AddMaterial(e.Name, () => Restore(e), false, true);
+    var module = Module;
+    if (target == null || module == null)
+    {
+      return;
+    }
+    var slots = module.AdvancedSlots?.Slots;
+    AbstractStyleSlotViewModel? slot = null;
+    for (var i = 0; slots != null && i < slots.Count && slot == null; i++)
+    {
+      var s = slots[i]?.TryCast<AbstractStyleSlotViewModel>();
+      if (s != null && s.Identifier == target.Identifier)
+      {
+        slot = s;
+      }
+    }
+    if (slot == null)
+    {
+      Plugin.Logger.LogInfo($"Palette: edit: no Custom Styles swatch for {target.Identifier}");
+      if (made)
+      {
+        RemoveStyle(target.Identifier);
+      }
+      return;
+    }
+    _edit = new PaletteEdit { EntryId = entryId, Archetype = archetype, Identifier = target.Identifier, Made = made };
+    Plugin.Logger.LogInfo($"Palette: editing \"{e.Name}\" ({(archetype == null ? "My Palette" : "unit palette " + archetype)}) as {target.Identifier}{(made ? " (added for the edit)" : "")}");
+    slot.ClickEdit();
+  }
+
+  /// <summary>The style the editor is on as it saves or cancels (null: unknown).</summary>
+  static string? EditorStyle(ArmyPainterAdvancedMaterialPropertiesViewModel editor)
+  {
+    try
+    {
+      return editor.GetSlot()?.ArmyPainterMaterial?.Identifier;
+    }
+    catch (Exception)
+    {
+      return null;
+    }
+  }
+
+  /// <summary>Only the palette edit's own style counts: another style's editor closing ends a palette edit left open
+  /// (the editor closed some other way) without touching the palette.</summary>
+  static PaletteEdit? TakeEdit(string? editing)
+  {
+    var edit = _edit;
+    _edit = null;
+    if (edit != null && editing != null && editing != edit.Identifier)
+    {
+      Plugin.Logger.LogInfo($"Palette: the editor closed on {editing}, not the palette edit's {edit.Identifier}; palette unchanged");
+      return null;
+    }
+    return edit;
+  }
+
+  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterAdvancedMaterialPropertiesViewModel), nameof(ArmyPainterAdvancedMaterialPropertiesViewModel.OnFinishAndSaveEdit))]
+  static void EditSaving(ArmyPainterAdvancedMaterialPropertiesViewModel __instance, out string? __state) => __state = EditorStyle(__instance);
+
+  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedMaterialPropertiesViewModel), nameof(ArmyPainterAdvancedMaterialPropertiesViewModel.OnFinishAndSaveEdit))]
+  static void EditSaved(string? __state)
+  {
+    var edit = TakeEdit(__state);
+    if (edit == null)
+    {
+      return;
+    }
+    try
+    {
+      ArmyPainterMaterial? m = null;
+      var styles = Scheme?.AdvancedStyles;
+      for (var i = 0; styles != null && i < styles.Count && m == null; i++)
+      {
+        if (styles[i]?.Identifier == edit.Identifier)
+        {
+          m = styles[i];
+        }
+      }
+      if (m == null)
+      {
+        Plugin.Logger.LogInfo($"Palette: edit saved, but {edit.Identifier} isn't in Custom Styles any more");
+        return;
+      }
+      var name = UpdateEntry(edit, m);
+      if (name != null)
+      {
+        if (edit.Archetype == null)
+        {
+          Status($"Updated \"{name}\" in My Palette.", flash: "Updated: " + name);
+        }
+        else
+        {
+          Palette.Status($"Updated \"{name}\" in the {UnitPalette.UnitName} palette.");
+          PaletteSection.FlashUnit("updated " + name);
+        }
+      }
+    }
+    catch (Exception ex)
+    {
+      Plugin.Logger.LogError("Palette: edit save failed: " + ex);
+    }
+    finally
+    {
+      if (edit.Made)
+      {
+        // A few frames on, once the editor has closed.
+        _removeId = edit.Identifier;
+        _removeAt = Time.frameCount + 3;
+      }
+    }
+  }
+
+  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterAdvancedMaterialPropertiesViewModel), nameof(ArmyPainterAdvancedMaterialPropertiesViewModel.OnCancelEdit))]
+  static void EditCancelling(ArmyPainterAdvancedMaterialPropertiesViewModel __instance, out string? __state) => __state = EditorStyle(__instance);
+
+  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedMaterialPropertiesViewModel), nameof(ArmyPainterAdvancedMaterialPropertiesViewModel.OnCancelEdit))]
+  static void EditCancelled(string? __state)
+  {
+    var edit = TakeEdit(__state);
+    if (edit != null && edit.Made)
+    {
+      _removeId = edit.Identifier;
+      _removeAt = Time.frameCount + 3;
+    }
+  }
+
+  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedMaterialPropertiesViewModel), nameof(ArmyPainterAdvancedMaterialPropertiesViewModel.DeleteMaterial))]
+  static void EditDeleted()
+  {
+    // Deleted in the editor: gone from Custom Styles already; the palette entry stays.
+    _edit = null;
+  }
+
+  /// <summary>The palette entry takes the edited style's values (and its name, if renamed in the editor).</summary>
+  static string? UpdateEntry(PaletteEdit edit, ArmyPainterMaterial m)
+  {
+    var e = edit.Archetype == null ? Items.Find(x => x.Id == edit.EntryId) : UnitPalette.FindIn(edit.Archetype, edit.EntryId);
+    if (e == null)
+    {
+      return null;
+    }
+    e.Version = ArmyPainterSchemeData.CURRENT_VERSION;
+    e.Flags = (int)ArmyPainterMaterialCopyFlags.All;
+    e.Data = Serialize(m);
+    e.Style = Describe(m);
+    e.Saved = DateTime.UtcNow.ToString("o");
+    if (!string.IsNullOrWhiteSpace(m.DisplayName))
+    {
+      e.Name = m.DisplayName.Trim()[..Math.Min(60, m.DisplayName.Trim().Length)];
+    }
+    if (edit.Archetype == null)
+    {
+      Store();
+      SendList();
+    }
+    else
+    {
+      UnitPalette.Changed();
+    }
+    Plugin.Logger.LogInfo($"Palette: \"{e.Name}\" updated from the style editor ({e.Style["type"]} {e.Style["color"]})");
+    return e.Name;
+  }
+
+  /// <summary>Every frame: a style added only for a palette edit leaves Custom Styles once the editor has closed.</summary>
+  internal static void EveryFrame()
+  {
+    if (_removeAt < 0 || Time.frameCount < _removeAt)
+    {
+      return;
+    }
+    var id = _removeId;
+    _removeAt = -1;
+    _removeId = null;
+    if (id != null)
+    {
+      RemoveStyle(id);
+    }
+  }
+
+  static void RemoveStyle(string identifier)
+  {
+    var module = Module;
+    var styles = Scheme?.AdvancedStyles;
+    if (module == null || styles == null)
+    {
+      return;
+    }
+    try
+    {
+      for (var i = styles.Count - 1; i >= 0; i--)
+      {
+        if (styles[i]?.Identifier == identifier)
+        {
+          styles.RemoveAt(i);
+        }
+      }
+      module.PopulateSlots();
+      module.RefreshBaseValues();
+      module.RefreshBaseTargets();
+      module.RefreshSlotTargets();
+      module._setPreviewDirtyAction?.Invoke();
+      Plugin.Logger.LogInfo($"Palette: {identifier} (added for a palette edit) left Custom Styles");
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogError("Palette: removing the edit's style failed: " + e);
     }
   }
 

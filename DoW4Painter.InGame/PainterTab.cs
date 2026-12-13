@@ -14,9 +14,25 @@ namespace DoW4Painter.InGame;
 internal static class PainterTab
 {
   static GameObject? _tab;
+  static TMP_Text? _label;
   static bool _logged;
 
+  static bool Says(TMP_Text t, string[] words)
+  {
+    var s = (t.text ?? "").Trim();
+    return words.Any(w => string.Equals(s, w, StringComparison.OrdinalIgnoreCase));
+  }
+
   internal static void Forget() => _tab = null;
+
+  /// <summary>Off the Painter's screen: the game reuses the tab bar for other menus, where ours doesn't belong.</summary>
+  internal static void Hide()
+  {
+    if (_tab != null && !_tab.WasCollected && _tab.activeSelf)
+    {
+      _tab.SetActive(false);
+    }
+  }
 
   /// <summary>True when the Unity screen point is on one of the game's own tabs (Basic, Advanced).</summary>
   internal static bool HitsGameTab(Vector2 point)
@@ -102,19 +118,24 @@ internal static class PainterTab
   {
     var wanted = Plugin.Cfg.TabAnchor.Value.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     TMP_Text? label = null;
-    foreach (var obj in Object.FindObjectsByType(Il2CppType.Of<TMP_Text>(), FindObjectsSortMode.None))
+    // The label found last time while it is still up and still says "Advanced": no scan of every text in the scene
+    // (a scan took ~175 ms in a battle, Dec 13 stutter report).
+    if (_label != null && !_label.WasCollected && _label.isActiveAndEnabled && Says(_label, wanted))
     {
-      var t = obj.Cast<TMP_Text>();
-      if (!t.isActiveAndEnabled)
+      label = _label;
+    }
+    else
+    {
+      foreach (var obj in Object.FindObjectsByType(Il2CppType.Of<TMP_Text>(), FindObjectsSortMode.None))
       {
-        continue;
+        var t = obj.Cast<TMP_Text>();
+        if (t.isActiveAndEnabled && Says(t, wanted))
+        {
+          label = t;
+          break;
+        }
       }
-      var s = (t.text ?? "").Trim();
-      if (wanted.Any(w => string.Equals(s, w, StringComparison.OrdinalIgnoreCase)))
-      {
-        label = t;
-        break;
-      }
+      _label = label;
     }
     if (label == null)
     {

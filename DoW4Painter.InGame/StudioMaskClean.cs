@@ -30,7 +30,9 @@ internal static class MaskClean
     try
     {
       var md = __instance._modelData;
-      if (!Plugin.Cfg.CleanModMasks.Value || md == null || md.name == null || md.name.EndsWith("_LOD0") || md.name.Contains("_LOD"))
+      // RemForge Mark VII bakes its helmets through the game's baker with its own masks, one per detail level under one
+      // name: left as they are (cleaning them cached one LOD's mask for all and moved lens and trim paint).
+      if (!Plugin.Cfg.CleanModMasks.Value || md == null || md.name == null || md.name.EndsWith("_LOD0") || md.name.Contains("_LOD") || md.name.StartsWith("RemForge_"))
       {
         return;
       }

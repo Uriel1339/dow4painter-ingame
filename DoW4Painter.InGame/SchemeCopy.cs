@@ -82,7 +82,11 @@ internal static class SchemeCopy
       }
       copy.Identifier = NewId();
       copy.Title = Title(source.Title);
-      Plugin.Logger.LogInfo($"Scheme copy: {from} -> {copy.Identifier} \"{copy.Title}\" (short id {copy.ShortId ?? "none"})");
+      // Not the original's share code: with it the copy showed the original's code and "Update scheme" (Dec 13 report:
+      // "wenn ich den copy benutze, dann übernimmt er den alten code"). Without one, sharing the copy makes a new code.
+      var code = copy.ShortId;
+      copy.ShortId = "";
+      Plugin.Logger.LogInfo($"Scheme copy: {from} -> {copy.Identifier} \"{copy.Title}\" (the original's code {(string.IsNullOrEmpty(code) ? "none" : code)} not copied)");
       // Stored as the game stores a redeemed scheme; Tick finishes once the game lists it.
       svc.StoreSharedScheme(copy);
       _pending = (from, copy, Time.unscaledTime + 10f);

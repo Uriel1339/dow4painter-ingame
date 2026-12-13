@@ -131,6 +131,11 @@ internal static class UnitPalette
 
   internal static Palette.Entry? Find(string id) => Items.Find(x => x.Id == id);
 
+  internal static Palette.Entry? FindIn(string archetype, string id) => All.TryGetValue(archetype, out var list) ? list.Find(x => x.Id == id) : null;
+
+  /// <summary>An entry was changed in place (the edit pen): saved, and the section redraws.</summary>
+  internal static void Changed() => Store();
+
   internal static void Rename(string id, string name)
   {
     if (Find(id) is { } e && !string.IsNullOrWhiteSpace(name))
