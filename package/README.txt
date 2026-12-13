@@ -33,8 +33,9 @@ MORE FOR THE PAINTER (0.6.0)
 - Citadel colours at the end of the Painter's colour list.
 - Pattern surface type in the style editor: the game's patterns plus checks, hazard stripes, stripes,
   dots, diamonds and camo, each tile with a picture and its name.
-- Your schemes on skirmish AI armies: switch on the AI box on a scheme's tile in the Painter's list,
-  then pick the scheme in an AI player's colour list in the skirmish lobby.
+- Schemes in the lobby (0.9.3, DoW4 Scheme Picker included): a Scheme column in the skirmish lobby. Click
+  your row to wear any saved scheme of your faction; click an AI row (single-player skirmish) to give that
+  AI army a scheme. Settings: BepInEx\config\com.dow4painter.schemepicker.cfg.
 
 
 NEW IN 0.8.0

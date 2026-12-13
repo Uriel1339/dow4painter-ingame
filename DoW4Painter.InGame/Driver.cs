@@ -120,10 +120,6 @@ internal class Driver : MonoBehaviour
       {
         PainterTab.Hide();
       }
-      if (any || ui.Contains("Setup") || ui.Contains("Lobby"))
-      {
-        Guard(AiSchemes.LobbyTick);
-      }
       if (any || ui.Contains("Campaign"))
       {
         Guard(CampaignSwitch.Tick);
@@ -158,7 +154,7 @@ internal class Driver : MonoBehaviour
       Guard(PaletteSection.Tick);
       Guard(ColorLibrary.Tick);
       Guard(StudioPanel.Tick);
-      Guard(AiSchemes.Tick);
+      Guard(SchemeCopy.TilesTick);
       Guard(PatternTiles.Tick);
       _studioOpen = true;
       Guard(NativePanel.Tick);

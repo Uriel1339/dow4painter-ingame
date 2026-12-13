@@ -19,7 +19,7 @@ namespace DoW4Painter.InGame;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.9.2";
+  public const string Version = "0.9.3";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -107,15 +107,6 @@ public class Plugin : BasePlugin
     {
       // Optional: without it, the Painter bakes at the game's size.
       Logger.LogWarning("Close-up detail hook unavailable: " + e.Message);
-    }
-    try
-    {
-      harmony.PatchAll(typeof(AiSchemes));
-    }
-    catch (Exception e)
-    {
-      // Optional: without it, skirmish AI armies keep the game's colours.
-      Logger.LogWarning("AI scheme hooks unavailable: " + e.Message);
     }
     try
     {

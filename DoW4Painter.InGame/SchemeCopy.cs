@@ -1,4 +1,5 @@
 using Assets.Code.ArmyPainter.Serialization;
+using Assets.Code.UI.com.kingart.dow.ui.DataBindingItems.ArmyPainter;
 using Il2CppInterop.Runtime;
 using TMPro;
 using UnityEngine;
@@ -9,7 +10,7 @@ namespace DoW4Painter.InGame;
 
 /// <summary>
 /// A safe copy of one of your schemes (DblArchangel on Discord, Dec 11: "not being able to duplicate a custom scheme and
-/// make a 'safe copy' is also kind of bad"). Each tile of your schemes gets a "Copy" box left of its "AI" box; a click
+/// make a 'safe copy' is also kind of bad"). Each tile of your schemes gets a "Copy" box left of the game's checkmark; a click
 /// makes a new scheme "&lt;title&gt; (copy)" with everything the original has: the game's scheme (through the same
 /// compressed form a scheme code carries, stored as the game stores a redeemed scheme), the mod's decal record, other
 /// mods' settings (SchemeExtras) and freehand paint. The original is not touched.
@@ -17,6 +18,70 @@ namespace DoW4Painter.InGame;
 internal static class SchemeCopy
 {
   const string BoxName = "DoW4Painter_Copy";
+
+  /// <summary>Twice a second while the Painter is open: every tile of your schemes has its Copy box.</summary>
+  internal static void TilesTick()
+  {
+    var manager = SharingHooks.Painter?.SchemesManager;
+    if (manager == null)
+    {
+      return;
+    }
+    Tick();
+    Tiles("MenuModule_ScrollGrid_PainterPresets_Custom", manager.CustomCollection);
+    Tiles("MenuModule_ScrollGrid_PainterPresets_CustomAdvanced", manager.CustomAdvancedCollection);
+  }
+
+  static void Tiles(string gridName, ArmyPainterSchemesCollection? collection)
+  {
+    var grid = GameObject.Find(gridName)?.transform.Find("ContentGrid");
+    var schemes = collection?.Schemes;
+    if (grid == null || schemes == null)
+    {
+      return;
+    }
+    var n = 0;
+    for (var i = 0; i < grid.childCount && n < schemes.Count; i++)
+    {
+      var tile = grid.GetChild(i);
+      if (!tile.gameObject.activeSelf)
+      {
+        continue;
+      }
+      if (schemes[n++]?.SchemeData != null)
+      {
+        Box(tile);
+      }
+    }
+  }
+
+  /// <summary>The scheme a tile of your schemes shows right now (null when it shows none).</summary>
+  internal static ArmyPainterSchemeData? DataOf(Transform tile)
+  {
+    var manager = SharingHooks.Painter?.SchemesManager;
+    var grid = tile.parent;
+    var collection = grid?.parent?.name == "MenuModule_ScrollGrid_PainterPresets_CustomAdvanced" ? manager?.CustomAdvancedCollection : manager?.CustomCollection;
+    var schemes = collection?.Schemes;
+    if (grid == null || schemes == null)
+    {
+      return null;
+    }
+    var n = 0;
+    for (var i = 0; i < grid.childCount && n < schemes.Count; i++)
+    {
+      var t = grid.GetChild(i);
+      if (!t.gameObject.activeSelf)
+      {
+        continue;
+      }
+      if (t.Pointer == tile.Pointer)
+      {
+        return schemes[n]?.SchemeData;
+      }
+      n++;
+    }
+    return null;
+  }
 
   /// <summary>The tile's Copy box (made once per tile; tiles are reused as the list scrolls, so a click looks the
   /// scheme up again).</summary>
@@ -27,8 +92,9 @@ internal static class SchemeCopy
       return;
     }
     var rt = Node(BoxName, tile);
-    rt.anchorMin = new Vector2(0.34f, 0.86f);
-    rt.anchorMax = new Vector2(0.58f, 0.98f);
+    // Just left of the game's own corner checkmark (the "AI" box sat here until 0.9.3).
+    rt.anchorMin = new Vector2(0.6f, 0.86f);
+    rt.anchorMax = new Vector2(0.84f, 0.98f);
     rt.offsetMin = rt.offsetMax = Vector2.zero;
     var img = Add<Image>(rt.gameObject);
     img.color = new Color(0.12f, 0.12f, 0.13f, 0.75f);
@@ -48,7 +114,7 @@ internal static class SchemeCopy
     var tileRef = tile;
     b.onClick.AddListener((UnityEngine.Events.UnityAction)(() =>
     {
-      if (AiSchemes.DataOf(tileRef) is { } data)
+      if (DataOf(tileRef) is { } data)
       {
         StudioPanel.Say(Copy(data));
       }

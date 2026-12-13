@@ -5,9 +5,12 @@
 #   .\package.ps1 -Notes changes.md   prepend a changelog to the release notes
 # Freehand painting (0.7.0) ships as its own DLL, verified in game and copied to dow4-mods\Freehand\release beforehand.
 # Run .\sync-freehand.ps1 first, so DoW4Painter.Freehand holds the source of that DLL.
+# DoW4 Scheme Picker (0.9.3, the lobby's Scheme column) ships inside too, from dow4-mods\SchemePicker\release (its own
+# Nexus mod for players without DoW4 Painter; BepInEx loads one copy when both are installed).
 param(
   [string]$Notes = "",
-  [string]$Freehand = (Join-Path $PSScriptRoot "..\..\dow4-mods\Freehand\release\DoW4Painter.Freehand.dll")
+  [string]$Freehand = (Join-Path $PSScriptRoot "..\..\dow4-mods\Freehand\release\DoW4Painter.Freehand.dll"),
+  [string]$SchemePicker = (Join-Path $PSScriptRoot "..\..\dow4-mods\SchemePicker\release\DoW4.SchemePicker.dll")
 )
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
@@ -37,6 +40,9 @@ Copy-Item (Join-Path $out "DoW4Painter.InGame.dll"), (Join-Path $out "Microsoft.
 if (-not (Test-Path $Freehand)) { throw "no Freehand DLL at $Freehand (copy the verified build to dow4-mods\Freehand\release first)" }
 Write-Host "Freehand DLL: $((Get-Item $Freehand).LastWriteTime)"
 Copy-Item $Freehand $target
+if (-not (Test-Path $SchemePicker)) { throw "no Scheme Picker DLL at $SchemePicker (copy the verified build to dow4-mods\SchemePicker\release first)" }
+Write-Host "Scheme Picker DLL: $((Get-Item $SchemePicker).LastWriteTime)"
+Copy-Item $SchemePicker $target
 # The Studio's shaders (anime look, photo studio backgrounds): the AssetBundle built by shaders\build.sh, loaded from
 # next to the DLL (Studio.Anime).
 $shaders = Join-Path $root "shaders\bundles\dow4painter-shaders"
@@ -54,6 +60,7 @@ Compress-Archive -Path (Join-Path $stage "BepInEx") -DestinationPath $zip
 $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 $dllHash = (Get-FileHash (Join-Path $target "DoW4Painter.InGame.dll") -Algorithm SHA256).Hash.ToLower()
 $freehandHash = (Get-FileHash (Join-Path $target "DoW4Painter.Freehand.dll") -Algorithm SHA256).Hash.ToLower()
+$pickerHash = (Get-FileHash (Join-Path $target "DoW4.SchemePicker.dll") -Algorithm SHA256).Hash.ToLower()
 Remove-Item $stage -Recurse -Force
 
 $body = ""
@@ -69,6 +76,7 @@ $body += @"
 - ``DoW4Painter-InGame-$version.zip``: ``$zipHash``
 - ``BepInEx/plugins/DoW4Painter/DoW4Painter.InGame.dll``: ``$dllHash``
 - ``BepInEx/plugins/DoW4Painter/DoW4Painter.Freehand.dll``: ``$freehandHash``
+- ``BepInEx/plugins/DoW4Painter/DoW4.SchemePicker.dll``: ``$pickerHash``
 
 Check a download in PowerShell with ``Get-FileHash <file>``.
 "@
