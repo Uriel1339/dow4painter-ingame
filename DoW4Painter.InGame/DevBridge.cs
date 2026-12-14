@@ -619,6 +619,39 @@ internal static class DevBridge
       case "decalconfig": return Studio.Decals.DescribeConfig();
       case "decalpack": return Studio.DecalStore.PackTest(arg);
       case "decalmirror": return Studio.Decals.MirrorCopy();
+      case "decalcopyall": return Studio.Decals.CopyToAllUnits();
+      // Studio setups: the setup now as JSON (to a file when given), put back from a file, uploaded, or loaded by code.
+      case "setupjson":
+      {
+        var json = Studio.Setup.ToJson(Studio.Setup.Capture());
+        if (arg != "")
+        {
+          File.WriteAllText(arg, json);
+          return $"{json.Length} bytes to {arg}";
+        }
+        return json;
+      }
+      case "setupapply":
+      {
+        var d = System.Text.Json.JsonSerializer.Deserialize<Studio.Setup.Data>(File.ReadAllText(arg), new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        if (d == null)
+        {
+          return "empty";
+        }
+        Studio.Setup.Apply(d, Path.GetFileNameWithoutExtension(arg));
+        return "applying";
+      }
+      case "titan":
+        if (arg == "full" || arg == "small")
+        {
+          if ((arg == "full") != Studio.TitanSize.Full)
+          {
+            Studio.TitanSize.Toggle();
+          }
+        }
+        return $"available {Studio.TitanSize.Available} full {Studio.TitanSize.Full} on show {Studio.TitanSize.OnShow} scale {(Studio.Model is { } tm ? tm.localScale.x : -1):0.###}";
+      case "setupcopy": Studio.Setup.Copy(); return "uploading";
+      case "setupload": Studio.Setup.Load(arg.Trim()); return "loading " + arg.Trim();
       case "scantime":
       {
         // scantime: what the twice-a-second menu scans cost right now.
@@ -795,6 +828,14 @@ internal static class DevBridge
         return Studio.Tilt.LiftText;
       }
       case "remforgepanel": return RemForgePanel.Describe();
+      case "markvii":
+      {
+        // markvii X Y: the Mark VII helmet part under a screen point (top-left pixels, as "click").
+        var xy = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(float.Parse).ToArray();
+        var p = Studio.MarkVII.PartAt(new Vector2(xy[0], Screen.height - xy[1]));
+        return (p is { } part ? $"part {part} {Studio.Parts.PartName(part)}" : "no helmet part") + " | " + Studio.MarkVII.Last;
+      }
+      case "sections": return $"open [{Plugin.Cfg.StudioOpenSections.Value}] hidden [{Plugin.Cfg.StudioHiddenSections.Value}]";
       case "panelscroll": return StudioPanel.ScrollTo(float.Parse(arg, System.Globalization.CultureInfo.InvariantCulture));
       case "quickbody": Studio.Parts.PickBody(int.Parse(arg)); return Studio.Parts.BodyText + " | " + Studio.Parts.KindText;
       case "quickkind": Studio.Parts.PickKind(int.Parse(arg)); return Studio.Parts.BodyText + " | " + Studio.Parts.KindText;
@@ -871,6 +912,42 @@ internal static class DevBridge
         }
         var f = words.Select(x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
         return Studio.DecalFinish.Set(f.Length > 0 ? f[0] : -1, f.Length > 1 ? f[1] : 0.5f) + " | " + Studio.DecalFinish.Text;
+      }
+      case "paintdata":
+      {
+        // paintdata [unit]: the scheme being edited, per unit type, its style targets and parts (where a style painted
+        // on the shown unit went); without a unit: the shown unit's type and the Knight Castellan's
+        var w = Palette.Scheme;
+        var dict = w?.ArchetypeDataDictionary;
+        if (dict == null)
+        {
+          return "no scheme being edited";
+        }
+        var shown = Studio.Scene?._archetype?.Identifier ?? "";
+        static string Has(Assets.Code.ArmyPainter.Serialization.ArmyPainterSchemeData? s, string u) => s == null ? "none" : $"'{s.Title}' {(s.ArchetypeDataDictionary?.ContainsKey(u) == true ? "has" : "lacks")} {u}";
+        var lines = new List<string>
+        {
+          $"'{w!.Title}' shown unit {shown}, slot module unit {Palette.Module?._selectedArchetype?.Identifier}, view model unit {Studio.Painter?.CurrentArchetypeConfig?.Identifier}, model {Studio.Scene?._animation?._model?.Descriptor?.Identifier}",
+          $"view model working {Has(Studio.Painter?._workingScheme, shown)}; slot module working {Has(Palette.Module?._workingScheme, shown)}; palette {Has(Palette.Scheme, shown)}",
+        };
+        foreach (var kv in dict)
+        {
+          if (arg != "" ? !kv.Key.Contains(arg) : kv.Key != shown && kv.Key != "adm_knightcastellan")
+          {
+            continue;
+          }
+          var t = kv.Value?.AdvancedTargets;
+          var parts = 0;
+          var names = new List<string>();
+          for (var i = 0; t != null && i < t.Count; i++)
+          {
+            var cnt = t[i]?.TargetList?.Count ?? 0;
+            parts += cnt;
+            names.Add($"{t[i]?.MaterialIdentifier}x{cnt}");
+          }
+          lines.Add($"{kv.Key}: {t?.Count ?? -1} style targets, {parts} parts: {string.Join(" ", names.Take(16))}");
+        }
+        return string.Join("\n", lines);
       }
       case "schemeinfo":
       {

@@ -1499,6 +1499,132 @@ internal static partial class Studio
         : "Mirrored copy added on the other side; move or turn it below if the sides differ";
     }
 
+    /// <summary>
+    /// The picked decal on every other unit of the army (Andreas, Dec 13: "if you place a kneepad decal to apply it to
+    /// all units"). Units differ in shape, so the decal is measured from the nearest of this unit's own decal places (the
+    /// game's knee, shoulder or chest place) and laid at the same spot relative to the place of the same name on each
+    /// other unit, scaled by how big that place is there. Units without such a place are skipped and named.
+    /// </summary>
+    internal static string CopyToAllUnits()
+    {
+      if (Blocked != "")
+      {
+        return Blocked;
+      }
+      var (_, list) = Current();
+      var archetype = Scene?._archetype?.Identifier ?? "";
+      if (list == null || Working is not { } w || w.DecalValues is not { } values)
+      {
+        return "Edit or create an advanced user scheme to add decals.";
+      }
+      if (At(Picked) is not { } t)
+      {
+        return "Pick a decal first";
+      }
+      ArmyPainterSerializedDecalTarget? anchor = null;
+      var bestD = float.MaxValue;
+      for (var i = 0; i < list.Count; i++)
+      {
+        var a = list[i];
+        if (a == null || a.Pointer == t.Pointer || a.TargetIdentifier.StartsWith(DecalPlace.FreePrefix))
+        {
+          continue;
+        }
+        var d = (a.Position - t.Position).magnitude;
+        if (d < bestD)
+        {
+          bestD = d;
+          anchor = a;
+        }
+      }
+      if (anchor == null)
+      {
+        return "This unit has none of the game's decal places to measure from";
+      }
+      var inv = Quaternion.Inverse(anchor.Rotation);
+      var relPos = inv * (t.Position - anchor.Position);
+      var relRot = inv * t.Rotation;
+      static float Size(Vector3 s) => (Mathf.Abs(s.x) + Mathf.Abs(s.y)) / 2f;
+      var anchorSize = Mathf.Max(0.001f, Size(anchor.Scale));
+      var done = new List<string>();
+      var skipped = new List<string>();
+      var dict = values._archetypeDecalTargets;
+      if (dict == null)
+      {
+        return "This scheme holds no other units' decals";
+      }
+      var keys = new List<string>();
+      foreach (var kv in dict)
+      {
+        keys.Add(kv.Key);
+      }
+      Snapshot();
+      foreach (var key in keys)
+      {
+        if (key == archetype || !dict.TryGetValue(key, out var data) || data?._decalTargets?.Writable is not { } other)
+        {
+          continue;
+        }
+        // The place of the same name, else one of the same decal type on the same side.
+        ArmyPainterSerializedDecalTarget? match = null;
+        for (var i = 0; i < other.Count && match == null; i++)
+        {
+          if (other[i]?.TargetIdentifier == anchor.TargetIdentifier)
+          {
+            match = other[i];
+          }
+        }
+        var side = Side(anchor.TargetIdentifier);
+        for (var i = 0; i < other.Count && match == null; i++)
+        {
+          var o = other[i];
+          if (o != null && !o.TargetIdentifier.StartsWith(DecalPlace.FreePrefix) && o.DecalStyleIdentifier == anchor.DecalStyleIdentifier && Side(o.TargetIdentifier) == side)
+          {
+            match = o;
+          }
+        }
+        if (match == null)
+        {
+          skipped.Add(key);
+          continue;
+        }
+        var k = Mathf.Clamp(Size(match.Scale) / anchorSize, 0.5f, 2.5f);
+        var made = Free(values, other, key, t.DecalStyleIdentifier);
+        if (made == null)
+        {
+          skipped.Add(key);
+          continue;
+        }
+        made.DecalStyleIdentifier = t.DecalStyleIdentifier;
+        made.Position = match.Position + match.Rotation * (relPos * k);
+        made.Rotation = match.Rotation * relRot;
+        made.Scale = t.Scale * k;
+        made.BendX = t.BendX;
+        made.BendY = t.BendY;
+        made.Tiling = t.Tiling;
+        made.CustomStencilPattern = t.CustomStencilPattern;
+        made.UseInvertedColors = t.UseInvertedColors;
+        other.Add(made);
+        DecalFinish.CopyTo(archetype, t.TargetIdentifier, t.DecalStyleIdentifier, key, made.TargetIdentifier);
+        DecalStore.Touch(w, key);
+        done.Add(key);
+      }
+      DecalStore.Touch(w, archetype);
+      Rebake();
+      DecalStore.RefreshSlots();
+      var where = Words(anchor.TargetIdentifier);
+      if (done.Count == 0)
+      {
+        return $"No other unit has a {where} place to copy it to";
+      }
+      return $"Copied to {done.Count} units ({UnitNames(done)}), measured from the {where}"
+        + (skipped.Count > 0 ? $"; not on {UnitNames(skipped)} (no {where} there)" : "") + ". Save the scheme to keep them.";
+    }
+
+    static string Side(string id) =>
+      id.Contains("Left", StringComparison.OrdinalIgnoreCase) || id.EndsWith("_L") ? "L"
+      : id.Contains("Right", StringComparison.OrdinalIgnoreCase) || id.EndsWith("_R") ? "R" : "";
+
     /// <summary>A free place of a style: a copy of the unit's place of that style (else any of its places, else a place
     /// from an army's config), with a new id, every part in its masks and a shallow projection.</summary>
     internal static ArmyPainterSerializedDecalTarget? Free(ArmyPainterSchemeDecalValues values, Il2CppSystem.Collections.Generic.List<ArmyPainterSerializedDecalTarget> list, string archetype, string style, string? id = null)

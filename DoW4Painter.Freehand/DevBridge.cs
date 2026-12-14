@@ -103,6 +103,10 @@ internal static class DevBridge
         return "ok";
       case "status":
         return Status();
+      case "boxes":
+        return Mesh3D.Boxes();
+      case "helmet":
+        return Helmet.Describe() + " | parts: " + Mesh3D.LastInfo;
       case "decals":
         // decals [u|v]: the decals recorded from the Painter's bakes (u, v: flip the box's u or v, calibration)
         if (a.Length > 0 && a[0] == "u")

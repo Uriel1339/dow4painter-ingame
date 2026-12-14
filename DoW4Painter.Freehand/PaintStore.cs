@@ -22,6 +22,8 @@ internal sealed class PaintLayer
   public bool Metal;
   /// <summary>Paint on a decal (a stroke that started on one with In part on): drawn after the decals.</summary>
   public bool OnDecal;
+  /// <summary>Sheen, 0 matte .. 1 mirror. -1: the coat's own (acrylic paint, metallic paint, gloss varnish).</summary>
+  public float Smooth = -1;
   public byte[] Cov;
   public Texture2D? Tex;
   public string TexFormat = "";
@@ -49,7 +51,8 @@ internal sealed class PaintLayer
 }
 
 /// <summary>Which of the model's own masks shapes a stroke.</summary>
-internal enum MaskKind { None, Edges, Recesses }
+/// <summary>Low: where dust and pigment settle (PrimerMap.Low).</summary>
+internal enum MaskKind { None, Edges, Recesses, Low }
 
 /// <summary>How a stroke lays paint down (from the brush settings and the technique preset).</summary>
 internal sealed class StrokeStyle
@@ -71,8 +74,12 @@ internal sealed class StrokeStyle
   public byte[]? Zone;
   /// <summary>The stroke paints on the decals (its layers are drawn after them) and leaves the paint under them alone.</summary>
   public bool OnDecal;
-  /// <summary>What the stroke lays down: paint, a transparent tint or gloss varnish.</summary>
+  /// <summary>What the stroke lays down: paint, a transparent tint or varnish.</summary>
   public LayerKind Kind;
+  /// <summary>Sheen of the coat (varnish: gloss, satin or matte; paint: the brush's sheen), -1: the coat's own.</summary>
+  public float Smooth = -1;
+  /// <summary>Sponge chipping: share of the noise that stays bare (0: off); chips are where the noise is above it.</summary>
+  public float Chips;
   /// <summary>The technique and the colour's name (paints-used list).</summary>
   public string Technique = "";
   public string ColourName = "";
@@ -120,25 +127,31 @@ internal sealed class ModelPaint
 
   public int FindOrAdd(byte r, byte g, byte b) => FindOrAdd(r, g, b, LayerKind.Paint, false);
 
-  /// <summary>The layer a stroke paints into. Paint: the colour's paint layer wherever it is. Tint and gloss go over
-  /// everything painted so far: the last layer if it is the same, else a new one on top.</summary>
-  public int FindOrAdd(byte r, byte g, byte b, LayerKind kind, bool onDecal)
+  public int FindOrAdd(byte r, byte g, byte b, LayerKind kind, bool onDecal) => FindOrAdd(r, g, b, kind, onDecal, false, -1);
+
+  static bool SameSheen(float a, float b) => MathF.Abs(a - b) < 0.01f;
+
+  /// <summary>The layer a stroke paints into. Paint: the paint layer of this colour, metal and sheen wherever it is.
+  /// Tint and varnish go over everything painted so far: the last layer if it is the same, else a new one on top.</summary>
+  public int FindOrAdd(byte r, byte g, byte b, LayerKind kind, bool onDecal, bool metal, float smooth)
   {
     if (kind == LayerKind.Paint)
     {
       for (var i = 0; i < Layers.Count; i++)
       {
-        if (Layers[i].Kind == LayerKind.Paint && Layers[i].OnDecal == onDecal && Layers[i].R == r && Layers[i].G == g && Layers[i].B == b)
+        var l = Layers[i];
+        if (l.Kind == LayerKind.Paint && l.OnDecal == onDecal && l.R == r && l.G == g && l.B == b && l.Metal == metal && SameSheen(l.Smooth, smooth))
         {
           return i;
         }
       }
     }
-    else if (Layers.Count > 0 && Layers[^1] is var last && last.Kind == kind && last.OnDecal == onDecal && (kind == LayerKind.Gloss || (last.R == r && last.G == g && last.B == b)))
+    else if (Layers.Count > 0 && Layers[^1] is var last && last.Kind == kind && last.OnDecal == onDecal
+      && (kind == LayerKind.Gloss ? SameSheen(last.Smooth, smooth) : last.R == r && last.G == g && last.B == b))
     {
       return Layers.Count - 1;
     }
-    Layers.Add(new PaintLayer(r, g, b, Size) { Kind = kind, OnDecal = onDecal });
+    Layers.Add(new PaintLayer(r, g, b, Size) { Kind = kind, OnDecal = onDecal, Metal = kind == LayerKind.Paint && metal, Smooth = smooth });
     return Layers.Count - 1;
   }
 
@@ -148,11 +161,10 @@ internal sealed class ModelPaint
   public void Begin(Color32? colour, StrokeStyle style, bool metal)
   {
     var before = Layers.Count;
-    var target = colour is { } c ? FindOrAdd(c.r, c.g, c.b, style.Kind, style.OnDecal) : -1;
+    var target = colour is { } c ? FindOrAdd(c.r, c.g, c.b, style.Kind, style.OnDecal, metal, style.Smooth) : -1;
     if (target >= 0)
     {
       var tl = Layers[target];
-      tl.Metal = metal;
       if (style.ColourName != "" && !style.ColourName.StartsWith('#'))
       {
         tl.Name = style.ColourName;
@@ -194,6 +206,19 @@ internal sealed class ModelPaint
     }
   }
 
+  /// <summary>Smooth value noise in blobs of about 9 texels (sponge chips), 0..1.</summary>
+  internal static float ChipNoise(int x, int y, int seed)
+  {
+    const float scale = 9f;
+    float fx = x / scale, fy = y / scale;
+    int x0 = (int)MathF.Floor(fx), y0 = (int)MathF.Floor(fy);
+    float tx = fx - x0, ty = fy - y0;
+    tx = tx * tx * (3 - 2 * tx);
+    ty = ty * ty * (3 - 2 * ty);
+    float a = Hash(x0, y0, seed), b = Hash(x0 + 1, y0, seed), c = Hash(x0, y0 + 1, seed), d = Hash(x0 + 1, y0 + 1, seed);
+    return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * ty;
+  }
+
   /// <summary>A dab's weight (0..255) at one texel, through the stroke's filters.</summary>
   public void Touch(int i, byte w)
   {
@@ -218,6 +243,10 @@ internal sealed class ModelPaint
         }
       }
     }
+    if (st.Chips > 0 && ChipNoise(i % Size, i / Size, st.Seed) < st.Chips)
+    {
+      return;
+    }
     float f = w / 255f;
     if (st.Zone != null)
     {
@@ -225,7 +254,12 @@ internal sealed class ModelPaint
     }
     if (st.Mask != MaskKind.None && maps != null)
     {
-      var m = st.Mask == MaskKind.Edges ? maps.Edge[i] / 255f : maps.Cavity[i] / 255f;
+      var m = st.Mask switch
+      {
+        MaskKind.Edges => maps.Edge[i] / 255f,
+        MaskKind.Recesses => maps.Cavity[i] / 255f,
+        _ => maps.Low.Length > i ? maps.Low[i] / 255f : 0f,
+      };
       f *= st.Floor + (1 - st.Floor) * Smooth(st.Lo, st.Hi, m);
     }
     if (st.Stipple > 0 && Hash(i % Size / 3, i / Size / 3, st.Seed) >= st.Stipple)
@@ -444,6 +478,8 @@ internal static class Store
     public string File { get; set; } = "";
     /// <summary>Paint on a decal (drawn after the decals); absent in older saves.</summary>
     public bool OnDecal { get; set; }
+    /// <summary>Sheen 0..1 (varnish: gloss, satin, matte; paint: the brush's sheen); absent: the coat's own.</summary>
+    public float? Smooth { get; set; }
   }
 
   static ModelPaint? Load(string scheme, string model)
@@ -480,7 +516,7 @@ internal static class Store
           continue;
         }
         var c = ParseHex(l.Color);
-        var layer = new PaintLayer(c.r, c.g, c.b, d.Size) { Metal = l.Metal, Kind = l.Kind == "tint" ? LayerKind.Tint : l.Kind == "gloss" ? LayerKind.Gloss : LayerKind.Paint, Name = l.Name ?? "", Techniques = l.Techniques ?? "", OnDecal = l.OnDecal };
+        var layer = new PaintLayer(c.r, c.g, c.b, d.Size) { Metal = l.Metal, Kind = l.Kind == "tint" ? LayerKind.Tint : l.Kind == "gloss" ? LayerKind.Gloss : LayerKind.Paint, Name = l.Name ?? "", Techniques = l.Techniques ?? "", OnDecal = l.OnDecal, Smooth = l.Smooth ?? -1 };
         // The file shows the UV layout the usual way up (v grows upwards).
         for (var y = 0; y < h; y++)
         {
@@ -510,7 +546,7 @@ internal static class Store
   {
     var dir = Dir(mp.Scheme, mp.Model);
     // Blank colours (cleared or erased) aren't written.
-    var kept = mp.Layers.Where(l => l.Cov.Any(b => b != 0)).Select(l => (l.Hex, l.Metal, Kind: l.Kind.ToString().ToLowerInvariant(), l.Name, l.Techniques, l.OnDecal, Cov: (byte[])l.Cov.Clone())).ToList();
+    var kept = mp.Layers.Where(l => l.Cov.Any(b => b != 0)).Select(l => (l.Hex, l.Metal, Kind: l.Kind.ToString().ToLowerInvariant(), l.Name, l.Techniques, l.OnDecal, l.Smooth, Cov: (byte[])l.Cov.Clone())).ToList();
     var d = new FileData { Scheme = mp.Scheme, Model = mp.Model, ModelName = mp.ModelName, VertexCount = mp.VertexCount, UvChannel = Plugin.Cfg.UvChannel.Value, Size = mp.Size, Primer = mp.Primer, PrimerKind = mp.PrimerKind };
     var primerCov = mp.Primer && mp.PrimerCov != null ? (byte[])mp.PrimerCov.Clone() : null;
     var size = mp.Size;
@@ -537,7 +573,7 @@ internal static class Store
     });
   }
 
-  static void Write(string dir, FileData d, List<(string Hex, bool Metal, string Kind, string Name, string Techniques, bool OnDecal, byte[] Cov)> kept, int size, byte[]? primerCov)
+  static void Write(string dir, FileData d, List<(string Hex, bool Metal, string Kind, string Name, string Techniques, bool OnDecal, float Smooth, byte[] Cov)> kept, int size, byte[]? primerCov)
   {
     if (kept.Count == 0 && !d.Primer)
     {
@@ -559,7 +595,7 @@ internal static class Store
       var file = $"layer{i}.png";
       Png.WriteGray(Path.Combine(dir, file + ".tmp"), flipped, size, size);
       File.Move(Path.Combine(dir, file + ".tmp"), Path.Combine(dir, file), true);
-      d.Layers.Add(new LayerData { Color = kept[i].Hex, Metal = kept[i].Metal, Kind = kept[i].Kind, Name = kept[i].Name, Techniques = kept[i].Techniques, OnDecal = kept[i].OnDecal, File = file });
+      d.Layers.Add(new LayerData { Color = kept[i].Hex, Metal = kept[i].Metal, Kind = kept[i].Kind, Name = kept[i].Name, Techniques = kept[i].Techniques, OnDecal = kept[i].OnDecal, Smooth = kept[i].Smooth >= 0 ? kept[i].Smooth : null, File = file });
     }
     var primerPng = Path.Combine(dir, "primer.png");
     if (primerCov != null)
@@ -731,6 +767,28 @@ internal static class Store
     // Back on the undo list as it was (not through PushUndo, which would drop the rest of the redo list).
     Undo.Add(undo);
     return true;
+  }
+
+  /// <summary>Several models cleared as one undo step (the Clear unit button); returns how many had paint.</summary>
+  internal static int ClearUndoable(IEnumerable<ModelPaint> paints)
+  {
+    var parts = new List<UndoPart>();
+    foreach (var mp in paints)
+    {
+      if (mp.Empty)
+      {
+        continue;
+      }
+      var pre = mp.Layers.Select(l => (byte[]?)l.Cov).ToArray();
+      foreach (var l in mp.Layers)
+      {
+        l.Cov = new byte[mp.Size * mp.Size];
+      }
+      mp.MarkDirty();
+      parts.Add(new(mp, pre, mp.Layers.Count));
+    }
+    PushUndo(parts);
+    return parts.Count;
   }
 
   /// <summary>Clearing is undoable: the colours stay (empty) and the undo copy keeps their coverage.</summary>

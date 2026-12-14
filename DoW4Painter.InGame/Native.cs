@@ -146,6 +146,56 @@ internal static class Native
     }
   }
 
+  [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint format);
+
+  /// <summary>Text on the Windows clipboard (CF_UNICODETEXT).</summary>
+  internal static bool CopyText(string text)
+  {
+    if (!OpenClipboard(GameWindow()))
+    {
+      return false;
+    }
+    try
+    {
+      EmptyClipboard();
+      return PutClipboard(13, Encoding.Unicode.GetBytes(text + "\0"));
+    }
+    finally
+    {
+      CloseClipboard();
+    }
+  }
+
+  /// <summary>The Windows clipboard's text, or "" when it has none.</summary>
+  internal static string PasteText()
+  {
+    if (!OpenClipboard(GameWindow()))
+    {
+      return "";
+    }
+    try
+    {
+      var mem = GetClipboardData(13);
+      if (mem == IntPtr.Zero)
+      {
+        return "";
+      }
+      var p = GlobalLock(mem);
+      try
+      {
+        return p == IntPtr.Zero ? "" : Marshal.PtrToStringUni(p) ?? "";
+      }
+      finally
+      {
+        GlobalUnlock(mem);
+      }
+    }
+    finally
+    {
+      CloseClipboard();
+    }
+  }
+
   static bool PutClipboard(uint format, byte[] data)
   {
     var mem = GlobalAlloc(0x0002, (UIntPtr)data.Length);

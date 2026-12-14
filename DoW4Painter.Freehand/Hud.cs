@@ -40,6 +40,9 @@ internal static class Hud
   static int _paletteCount = -1;
   static TMP_FontAsset? _font;
   static float _barHeight;
+  /// <summary>What "Use Painter style" answered, on the status line for a few seconds.</summary>
+  static string _styleSaid = "";
+  static float _styleSaidUntil;
 
   /// <summary>Any window shape (Andreas plays from a phone at times: 1080 x 2248): the canvas is 1440 units high, so
   /// its width follows the aspect. On a wide screen the bar sits between the Painter's menus and the Studio panel;
@@ -133,8 +136,13 @@ internal static class Hud
     b.onClick.AddListener((UnityEngine.Events.UnityAction)click);
     if (text != "")
     {
-      var lr = Box("Text", r, 2, 0, w - 4, h);
-      Labels[key] = Text(lr, text, 16);
+      var lr = Box("Text", r, 3, 0, w - 6, h);
+      var t = Text(lr, text, 16);
+      // Long labels shrink to fit rather than being cut off (Andreas, Dec 13: "you can't really read the options").
+      t.enableAutoSizing = true;
+      t.fontSizeMin = 11;
+      t.fontSizeMax = 16;
+      Labels[key] = t;
     }
     Lit[key] = img;
     return img;
@@ -168,7 +176,7 @@ internal static class Hud
     Add<GraphicRaycaster>(_root);
 
     // The bar: between the Painter's left menus and the Studio panel, above the unit selector.
-    const float height = Gap * 5 + Row * 3 + 32;
+    const float height = Gap * 7 + Row * 5 + 28;
     _bar = Box("Bar", _root.transform, 0, 0, W, height);
     _bar.anchorMin = _bar.anchorMax = new Vector2(0.5f, 0);
     _bar.pivot = new Vector2(0.5f, 0);
@@ -206,7 +214,7 @@ internal static class Hud
     var bw = (W - x - Gap - 4 * 4) / 5;
     Btn(_bar, "pick", x, y, bw, "Pick", () => { Brush.Picking = !Brush.Picking; Brush.Filling = false; });
     x += bw + 4;
-    Btn(_bar, "eraser", x, y, bw, "Eraser", () => Brush.Eraser = !Brush.Eraser);
+    Btn(_bar, "eraser", x, y, bw, "Eraser (X)", () => Brush.Eraser = !Brush.Eraser);
     x += bw + 4;
     Btn(_bar, "fill", x, y, bw, "Fill", () => { Brush.Filling = !Brush.Filling; Brush.Picking = false; });
     x += bw + 4;
@@ -214,25 +222,49 @@ internal static class Hud
     x += bw + 4;
     Btn(_bar, "redo", x, y, bw, "Redo", () => Brush.Redo());
 
-    // Row 2: techniques.
-    y += Row + Gap;
-    var pw = (W - Gap * 2 - 4 * (Brush.Presets.Length - 1)) / Brush.Presets.Length;
-    x = Gap;
-    foreach (var p in Brush.Presets)
+    // The rows below share their width by label length, so every label has room for its words.
+    void Share(params (string Key, string Text, Action Click)[] items)
     {
-      var name = p.Name;
-      Btn(_bar, "preset " + name, x, y, pw, name, () => Brush.UsePreset(name));
-      x += pw + 4;
+      var room = W - 2 * Gap - 4 * (items.Length - 1);
+      var weight = items.Sum(i => Math.Max(5, i.Text.Length) + 3);
+      x = Gap;
+      foreach (var (key, text, click) in items)
+      {
+        var w = room * (Math.Max(5, text.Length) + 3) / weight;
+        Btn(_bar!, key, x, y, w, text, click);
+        x += w + 4;
+      }
     }
 
-    // Row 3: settings and toggles.
+    // Row 2: techniques.
+    y += Row + Gap;
+    Share(Brush.Presets.Where(p => !Brush.Varnishes.Contains(p.Name) && p.Name is not ("Chipping" or "Dust"))
+      .Select(p => p.Name).Select(name => ("preset " + name, name, (Action)(() => Brush.UsePreset(name)))).ToArray());
+
+    // Row 3: varnish and weathering, then what the paint is: metal, sheen, or a Painter style.
+    y += Row + Gap;
+    Share(
+      ("varnish", "Varnish: gloss", () => Brush.NextVarnish()),
+      ("preset Chipping", "Chipping", () => Brush.UsePreset("Chipping")),
+      ("preset Dust", "Dust", () => Brush.UsePreset("Dust")),
+      ("barmetal", "Metal: off", () => Brush.Metal = !Brush.Metal),
+      ("sheen", "Sheen: the paint's own", () => Brush.NextSheen()),
+      ("style", "Use Painter style", () => _styleSaid = Brush.UsePainterStyle()),
+      // All freehand paint out of sight to judge the Painter's styles under it, and the unit's paint gone in one click
+      // (Andreas, Dec 13: "we should likely have a 'hide all freehand' or 'clear all freehand' ... right now we only
+      // have eraser which is manual effort").
+      ("hide", "Hide paint", () => _styleSaid = Brush.ToggleShown()),
+      ("clearunit", "Clear unit", () => _styleSaid = Brush.ClearUnit()));
+
+    // Row 4: size, hardness, opacity, flow.
     y += Row + Gap;
     x = Gap;
+    var lw = (W - 2 * Gap - 3 * Gap) / 4 - 2 * 34;
     void Setting(string key, Action down, Action up)
     {
-      var l = Box("Setting " + key, _bar!, x, y, 100, Row);
+      var l = Box("Setting " + key, _bar!, x, y, lw, Row);
       Labels[key] = Text(l, key, 15);
-      x += 100;
+      x += lw;
       Btn(_bar!, key + "-", x, y, 32, "-", down);
       x += 32 + 2;
       Btn(_bar!, key + "+", x, y, 32, "+", up);
@@ -242,32 +274,26 @@ internal static class Hud
     Setting("edge", () => Brush.Hardness = MathF.Max(0f, MathF.Round(Brush.Hardness - 0.1f, 2)), () => Brush.Hardness = MathF.Min(1f, MathF.Round(Brush.Hardness + 0.1f, 2)));
     Setting("opacity", () => Brush.Opacity = MathF.Max(0.05f, MathF.Round(Brush.Opacity - 0.1f, 2)), () => Brush.Opacity = MathF.Min(1f, MathF.Round(Brush.Opacity + 0.1f, 2)));
     Setting("flow", () => Brush.Flow = MathF.Max(0.05f, MathF.Round(Brush.Flow - 0.1f, 2)), () => Brush.Flow = MathF.Min(1f, MathF.Round(Brush.Flow + 0.1f, 2)));
-    // The short words get less room than the primer and decal settings.
-    var room = W - x - Gap - 3 * 4;
-    float tw = room * 0.2f, tl = room * 0.3f;
-    Btn(_bar, "part", x, y, tw, "In part", () => Brush.StayInPart = !Brush.StayInPart);
-    x += tw + 4;
-    Btn(_bar, "protect", x, y, tw, "Protect", () => Brush.Protect = !Brush.Protect);
-    x += tw + 4;
-    Btn(_bar, "primer", x, y, tl, "Primer: off", () => Brush.NextPrimer());
-    x += tl + 4;
-    // Decals over the paint, or under it to paint over or around them (Andreas, Dec 10).
-    Btn(_bar, "decals", x, y, tl, "Decals: top", () =>
-    {
-      Plugin.Cfg.DecalsOnTop.Value = !Plugin.Cfg.DecalsOnTop.Value;
-      Game.Rebake();
-    });
 
-    // Row 4: status, and the stabiliser, symmetry and paints-used list.
+    // Row 5: where the paint may go, the primer, decals over or under the paint, the stabiliser, symmetry, paints used.
     y += Row + Gap;
-    const float tb = 84, th = 28;
-    _status = Text(Box("Status", _bar, Gap, y, W - 2 * Gap - 3 * (tb + 4), th), "", 14, TextAlignmentOptions.MidlineLeft);
-    x = W - Gap - 3 * tb - 2 * 4;
-    Btn(_bar, "steady", x, y, tb, "Steady (L)", () => Brush.Steady = Brush.Steady > 0 ? 0 : Brush.SteadyOn, th);
-    x += tb + 4;
-    Btn(_bar, "mirror", x, y, tb, "Mirror (M)", () => Brush.Mirror = !Brush.Mirror, th);
-    x += tb + 4;
-    Btn(_bar, "paints", x, y, tb, "Paints", () => TogglePaints(), th);
+    Share(
+      ("part", "Stay in part: on", () => Brush.StayInPart = !Brush.StayInPart),
+      ("protect", "Protect other paint: off", () => Brush.Protect = !Brush.Protect),
+      ("primer", "Primer: zenithal", () => Brush.NextPrimer()),
+      // Decals over the paint, or under it to paint over or around them (Andreas, Dec 10).
+      ("decals", "Decals: on top of paint", () =>
+      {
+        Plugin.Cfg.DecalsOnTop.Value = !Plugin.Cfg.DecalsOnTop.Value;
+        Game.Rebake();
+      }),
+      ("steady", "Steady (L)", () => Brush.Steady = Brush.Steady > 0 ? 0 : Brush.SteadyOn),
+      ("mirror", "Mirror (M)", () => Brush.Mirror = !Brush.Mirror),
+      ("paints", "Paints", () => TogglePaints()));
+
+    // Row 6: status.
+    y += Row + Gap;
+    _status = Text(Box("Status", _bar, Gap, y, W - 2 * Gap, 24), "", 14, TextAlignmentOptions.MidlineLeft);
 
     BuildPicker(height);
     BuildPaints();
@@ -670,20 +696,42 @@ internal static class Hud
       {
         Light("preset " + p.Name, p.Name == Brush.Preset);
       }
-      Say("size", $"Size {Brush.Size:0}px");
-      Say("edge", $"Hard {Brush.Hardness * 100:0}%");
-      Say("opacity", $"Opac {Brush.Opacity * 100:0}%");
+      var varnish = Brush.Varnishes.Contains(Brush.Preset);
+      Light("varnish", varnish);
+      Say("varnish", "Varnish: " + (varnish ? Brush.Preset.ToLowerInvariant() : "off"));
+      Light("barmetal", Brush.Metal);
+      Say("barmetal", Brush.Metal ? "Metal: on" : "Metal: off");
+      Light("sheen", Brush.Sheen >= 0);
+      Say("sheen", Brush.Sheen < 0 ? "Sheen: the paint's own" : "Sheen: " + Brush.SheenName);
+      Light("hide", !BakeHook.Show);
+      Say("hide", BakeHook.Show ? "Hide paint" : "Show paint");
+      Say("style", Brush.PainterStyle is { } ps ? "Use Painter style: " + ps.Name : "Use Painter style");
+      Say("size", $"Size {Brush.Size:0} px");
+      Say("edge", $"Hardness {Brush.Hardness * 100:0}%");
+      Say("opacity", $"Opacity {Brush.Opacity * 100:0}%");
       Say("flow", $"Flow {Brush.Flow * 100:0}%");
       Light("part", Brush.StayInPart);
+      Say("part", Brush.StayInPart ? "Stay in part: on" : "Stay in part: off");
       Light("protect", Brush.Protect);
+      Say("protect", Brush.Protect ? "Protect other paint: on" : "Protect other paint: off");
       var primer = Brush.PrimerShown;
       Light("primer", primer != "");
       Light("decals", Plugin.Cfg.DecalsOnTop.Value);
-      Say("decals", Plugin.Cfg.DecalsOnTop.Value ? "Decals: top" : "Decals: under");
+      Say("decals", Plugin.Cfg.DecalsOnTop.Value ? "Decals: on top of paint" : "Decals: under the paint");
       Say("primer", "Primer: " + (primer == "" ? "off" : primer));
       var painted = Store.InMemory.Count(m => m.Scheme == Game.SchemeId && !m.Empty);
       var mode = Brush.Picking ? " · click the model to pick its colour" : Brush.Filling ? " · click a part to fill it (Shift: the whole unit)" : "";
-      _status!.text = $"{(Brush.Eraser ? "Eraser (E)" : Brush.ColorName + (Brush.Metal ? " (metal)" : ""))} · {Brush.Preset}{mode} · Shift+click: line · Alt+click: pick · F: fill · Ctrl+Z / Ctrl+Y: undo / redo{(painted > 0 ? $" · {painted} painted" : "")}";
+      var said = _styleSaid != "" && Time.unscaledTime < _styleSaidUntil ? _styleSaid + " · " : "";
+      if (_styleSaid != "" && _styleSaidUntil == 0)
+      {
+        _styleSaidUntil = Time.unscaledTime + 4f;
+      }
+      else if (_styleSaid != "" && Time.unscaledTime >= _styleSaidUntil)
+      {
+        _styleSaid = "";
+        _styleSaidUntil = 0;
+      }
+      _status!.text = $"{said}{(Brush.Eraser ? "Eraser (X)" : Brush.ColorName + (Brush.Metal ? " (metal)" : ""))} · {Brush.Preset}{mode} · X: eraser · Shift+click: line · Alt+click: pick · F: fill · Ctrl+Z / Ctrl+Y: undo / redo{(painted > 0 ? $" · {painted} painted" : "")}";
       if (PickerOpen)
       {
         RedrawPalette();

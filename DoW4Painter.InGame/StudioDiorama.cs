@@ -146,7 +146,8 @@ internal static partial class Studio
 
     internal static void Save() => Save(null);
 
-    internal static bool Save(string? name)
+    /// <summary>The parade, camera, light and backdrop now as a diorama (also a studio setup's part).</summary>
+    internal static File Capture(string? name)
     {
       var (origin, toCam) = Parade.Frame();
       var title = Painter?.SelectedPreset?.SchemeData?.Title ?? "Diorama";
@@ -165,6 +166,12 @@ internal static partial class Studio
         f.Camera = Local(cam.transform.position, origin, toCam);
         f.LookAt = Local(cam.transform.position + cam.transform.forward * 10f, origin, toCam);
       }
+      return f;
+    }
+
+    internal static bool Save(string? name)
+    {
+      var f = Capture(name);
       if (f.Pieces.Count == 0)
       {
         StudioPanel.Say("Add copies or effects first, then save the diorama.");

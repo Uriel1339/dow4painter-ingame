@@ -1,5 +1,7 @@
 using Assets.Code.ArmyPainter;
 using Assets.Code.ArmyPainter.Input;
+using Assets.Code.UI.com.kingart.dow.ui.DataBindingItems.ArmyPainter;
+using Assets.Code.UI.com.kingart.dow.ui.ViewModels;
 using HarmonyLib;
 using KingArt.Dow.ArmyPainter;
 using UnityEngine;
@@ -28,6 +30,8 @@ internal static class Brush
   internal static Color32 Color = new(154, 17, 21, 255);
   internal static string ColorName = "Red";
   internal static bool Metal;
+  /// <summary>The paint's sheen, 0 matte .. 1 mirror; -1: the paint's own (acrylic satin-ish, metallic shinier).</summary>
+  internal static float Sheen = -1;
   /// <summary>The last colours used, newest first (keys 1-8, the bar's swatches).</summary>
   internal static readonly List<(string Name, Color32 Color, bool Metal)> Recent = new();
   /// <summary>Strokes stay inside the Painter's selected parts, else the part where they start.</summary>
@@ -63,6 +67,7 @@ internal static class Brush
   static bool _leftWas;
   static readonly Dictionary<int, bool> KeysWas = new();
   internal static string LastStamp = "";
+  internal static string LastLow = "";
 
   internal static void Init()
   {
@@ -244,14 +249,69 @@ internal static class Brush
     // Fine lines: hard, at most 3 px. Dot: one hard dab per click (eyes, lenses, rivets, spot highlights).
     ("Detail", 1f, 0.95f, 1f, MaskKind.None, 0, 1, 0, 0, 3),
     ("Dot", 1f, 1f, 1f, MaskKind.None, 0, 1, 0, 0, 0),
+    // Varnishes beside Gloss (the bar's Varnish button steps through Gloss, Satin, Matte).
+    ("Satin", 1f, 0.6f, 1f, MaskKind.None, 0, 1, 0, 0, 0),
+    ("Matte", 1f, 0.6f, 1f, MaskKind.None, 0, 1, 0, 0, 0),
+    // Weathering: sponge chips on raised edges (pick a dark brown or a metal), and dust or pigment low on the model.
+    ("Chipping", 1f, 0.9f, 1f, MaskKind.Edges, 0.1f, 0.35f, 0f, 0, 0),
+    ("Dust", 0.75f, 0.3f, 0.6f, MaskKind.Low, 0.05f, 0.7f, 0f, 0, 0),
   };
+
+  internal static readonly string[] Varnishes = { "Gloss", "Satin", "Matte" };
+
+  /// <summary>The smoothness a varnish leaves.</summary>
+  internal static float SmoothOf(string preset) => preset switch { "Satin" => 0.5f, "Matte" => 0.08f, _ => 0.95f };
+
+  static string _varnish = "Gloss";
+
+  /// <summary>The bar's Varnish button: the next varnish when one is on, else the last one used.</summary>
+  internal static string NextVarnish()
+  {
+    if (Varnishes.Contains(Preset))
+    {
+      _varnish = Varnishes[(Array.IndexOf(Varnishes, Preset) + 1) % Varnishes.Length];
+    }
+    return UsePreset(_varnish);
+  }
+
+  /// <summary>The bar's Sheen button: the paint's own, matte, satin, gloss.</summary>
+  internal static readonly (string Name, float Value)[] Sheens = { ("own", -1f), ("matte", 0.08f), ("satin", 0.5f), ("gloss", 0.95f) };
+
+  internal static string SheenName => Sheens.FirstOrDefault(x => MathF.Abs(x.Value - Sheen) < 0.01f).Name ?? $"{Sheen:0.00}";
+
+  internal static string NextSheen()
+  {
+    var i = Array.FindIndex(Sheens, x => MathF.Abs(x.Value - Sheen) < 0.01f);
+    Sheen = Sheens[(i + 1) % Sheens.Length].Value;
+    return "sheen " + SheenName;
+  }
+
+  /// <summary>The style last clicked in the Advanced painter's lists (InputBlock.StyleClicked): name, colour, metallic,
+  /// smoothness.</summary>
+  internal static (string Name, Color32 Color, float Metallic, float Smoothness)? PainterStyle;
+
+  /// <summary>The bar's "Use Painter style": the brush paints the last clicked style's colour, metal and sheen.</summary>
+  internal static string UsePainterStyle()
+  {
+    if (PainterStyle is not { } st)
+    {
+      return "Click a style in the Painter's lists first.";
+    }
+    SetColor(st.Color, st.Name, st.Metallic >= 0.5f);
+    Sheen = Math.Clamp(st.Smoothness, 0f, 1f);
+    if (KindOf(Preset) == LayerKind.Gloss)
+    {
+      UsePreset("Base coat");
+    }
+    return $"style {st.Name}: #{st.Color.r:X2}{st.Color.g:X2}{st.Color.b:X2}{(Metal ? " metal" : "")} sheen {Sheen:0.00}";
+  }
 
   /// <summary>Shade, Contrast and Glaze are transparent: they multiply what is under them by their colour (primer,
   /// scheme or earlier paint shows through). Gloss is varnish: smoothness only, no colour.</summary>
   internal static LayerKind KindOf(string preset) => preset switch
   {
     "Shade" or "Contrast" or "Glaze" => LayerKind.Tint,
-    "Gloss" => LayerKind.Gloss,
+    "Gloss" or "Satin" or "Matte" => LayerKind.Gloss,
     _ => LayerKind.Paint,
   };
 
@@ -304,6 +364,9 @@ internal static class Brush
       Kind = Eraser ? LayerKind.Paint : KindOf(Preset),
       Technique = Eraser ? "" : Preset,
       ColourName = ColorName,
+      Smooth = Eraser ? -1 : KindOf(Preset) == LayerKind.Gloss ? SmoothOf(Preset) : Sheen,
+      // Chips: the noise above this stays bare (about a third of the edges).
+      Chips = !Eraser && Preset == "Chipping" ? 0.58f : 0f,
     };
   }
 
@@ -312,8 +375,8 @@ internal static class Brush
   /// <summary>The paint of the model a mesh belongs to, in the scheme on show; the stroke starts there on first touch.</summary>
   static ModelPaint? PaintFor(Part p)
   {
-    var guid = p.Baker?.AssetGUID;
-    if (string.IsNullOrEmpty(guid))
+    var guid = p.Key;
+    if (string.IsNullOrEmpty(guid) || p.AnyBaker is not { } baker)
     {
       return null;
     }
@@ -324,10 +387,14 @@ internal static class Brush
     }
     if (mp.ModelName == "")
     {
-      mp.ModelName = p.Baker!._modelData?.name ?? "";
-      mp.VertexCount = p.Baker.Mesh?.vertexCount ?? 0;
+      mp.ModelName = baker._modelData?.name ?? "";
+      mp.VertexCount = baker.Mesh?.vertexCount ?? 0;
     }
-    mp.Maps ??= ModelMaps.For(p.Baker, mp.Size);
+    mp.Maps ??= ModelMaps.For(guid, baker._modelData, mp.Size);
+    if (_style.Mask == MaskKind.Low && mp.Maps is { Low.Length: 0 } lm)
+    {
+      LastLow = PrimerMap.Low(lm, baker);
+    }
     if (mp.Current == null)
     {
       mp.Begin(Eraser ? null : Color, _style, Metal);
@@ -346,6 +413,11 @@ internal static class Brush
     }
     Stroking = true;
     Touched.Clear();
+    if (!BakeHook.Show)
+    {
+      BakeHook.Show = true;
+      RequestBake();
+    }
     _style = MakeStyle();
     _partsPending = StayInPart;
     if (StayInPart)
@@ -714,8 +786,9 @@ internal static class Brush
           var best = colours.OrderBy(c => Sq(c.Color.r - l.R) + Sq(c.Color.g - l.G) + Sq(c.Color.b - l.B)).FirstOrDefault();
           name = best.Id == null ? l.Hex : (Sq(best.Color.r - l.R) + Sq(best.Color.g - l.G) + Sq(best.Color.b - l.B) == 0 ? Pretty(best.Id) : "near " + Pretty(best.Id));
         }
-        var how = l.Kind == LayerKind.Gloss ? "gloss varnish" : l.Techniques != "" ? l.Techniques : l.Kind == LayerKind.Tint ? "shade or glaze" : "paint";
-        lines.Add($"  {name} ({l.Hex}{(l.Metal ? ", metal" : "")}): {how}, {100.0 * n / Math.Max(1, surface):0.##}% of the model");
+        var how = l.Kind == LayerKind.Gloss ? (l.Techniques != "" ? l.Techniques : "Gloss") + " varnish" : l.Techniques != "" ? l.Techniques : l.Kind == LayerKind.Tint ? "shade or glaze" : "paint";
+        var sheen = l.Kind == LayerKind.Paint && l.Smooth >= 0 ? $", sheen {l.Smooth:0.00}" : "";
+        lines.Add($"  {name} ({l.Hex}{(l.Metal ? ", metal" : "")}{sheen}): {how}, {100.0 * n / Math.Max(1, surface):0.##}% of the model");
       }
     }
     return lines.Count == 1 ? "No paint on this unit in this scheme." : string.Join("\n", lines);
@@ -820,6 +893,10 @@ internal static class Brush
       if (maps == null)
       {
         continue;
+      }
+      if (style.Mask == MaskKind.Low && maps.Low.Length == 0)
+      {
+        LastLow = PrimerMap.Low(maps, b);
       }
       mp.Begin(Eraser ? null : Color, style, Metal);
       Touched.Add(mp);
@@ -1067,7 +1144,8 @@ internal static class Brush
         PickColor((i + 1).ToString());
       }
     }
-    if (Pressed(0x45))
+    // X: eraser (E is the free camera's up key, Andreas Dec 13).
+    if (Pressed(0x58) && !ctrl)
     {
       Eraser = !Eraser;
     }
@@ -1167,6 +1245,41 @@ internal static class Brush
   /// <summary>Units with this many parts (bakers) or more bake only the painted parts during a stroke.</summary>
   internal static int PartBakeFrom = 4;
 
+  /// <summary>The Hide paint button: all freehand paint (and the primer) out of the Painter's picture, or back.
+  /// Painting shows it again.</summary>
+  internal static string ToggleShown()
+  {
+    BakeHook.Show = !BakeHook.Show;
+    RequestBake();
+    return BakeHook.Show ? "Freehand paint shown" : "Freehand paint hidden (the Painter's styles only); painting shows it again";
+  }
+
+  /// <summary>The Clear unit button: the freehand paint of every model of the unit on show (and Rem-Forge's helmet)
+  /// gone, as one undo step.</summary>
+  internal static string ClearUnit()
+  {
+    var paints = new List<ModelPaint>();
+    foreach (var b in Game.Bakers())
+    {
+      if (Store.Get(Game.SchemeId, b.AssetGUID ?? "", false) is { } mp)
+      {
+        paints.Add(mp);
+      }
+    }
+    if (Helmet.Live() is { } h && Store.Get(Game.SchemeId, Helmet.Key(h), false) is { } hp)
+    {
+      paints.Add(hp);
+    }
+    var n = Store.ClearUndoable(paints);
+    if (Plugin.Cfg.AutoSave.Value)
+    {
+      Store.SaveAll();
+    }
+    BakeHook.Show = true;
+    RequestBake();
+    return n == 0 ? "This unit has no freehand paint" : $"Freehand paint cleared from {n} model(s) of this unit (Undo brings it back)";
+  }
+
   internal static void RequestBake()
   {
     _bakePending = true;
@@ -1197,5 +1310,26 @@ internal static class InputBlock
 
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSceneManager), nameof(ArmyPainterSceneManager.MoveCameraOrbitBy))]
   static bool Orbit() => !Brush.Captured;
+
+  /// <summary>A style clicked in the Advanced painter's lists, for the bar's "Use Painter style".</summary>
+  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedSlotModule), nameof(ArmyPainterAdvancedSlotModule.OnSlotClicked))]
+  static void StyleClicked(AbstractStyleSlotViewModel slot)
+  {
+    try
+    {
+      var m = slot?.ArmyPainterMaterial;
+      if (m == null)
+      {
+        return;
+      }
+      var c = m.Color;
+      var name = !string.IsNullOrWhiteSpace(slot!.ButtonText) ? slot.ButtonText : slot.Title;
+      Brush.PainterStyle = (string.IsNullOrWhiteSpace(name) ? "Painter style" : name, (Color32)new Color(c.r, c.g, c.b, 1f), m.MetallicValue, m.SmoothnessValue);
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning("Painter style not read: " + e.Message);
+    }
+  }
 
 }

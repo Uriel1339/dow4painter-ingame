@@ -346,6 +346,52 @@ internal static partial class Studio
       }
     }
 
+    /// <summary>The nearest distance along the ray to the posed unit's skinned meshes (shadow-only ones left out);
+    /// infinity when the ray misses.</summary>
+    internal static float BodyDistance(V3 o, V3 d)
+    {
+      var best = float.MaxValue;
+      var model = Model;
+      if (model == null)
+      {
+        return best;
+      }
+      foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
+      {
+        var smr = c.Cast<SkinnedMeshRenderer>();
+        if (!smr.enabled || !smr.gameObject.activeInHierarchy || smr.sharedMesh == null
+          || smr.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly)
+        {
+          continue;
+        }
+        var posed = new Mesh();
+        try
+        {
+          smr.BakeMesh(posed, true);
+          var p = smr.transform.position;
+          var q = smr.transform.rotation;
+          var rot = new System.Numerics.Quaternion(q.x, q.y, q.z, q.w);
+          var origin = new V3(p.x, p.y, p.z);
+          var verts = Copy(posed.vertices, v => V3.Transform(v, rot) + origin);
+          var tris = posed.triangles;
+          for (var i = 0; i + 2 < tris.Length; i += 3)
+          {
+            if (Ray3(o, d, verts[tris[i]], verts[tris[i + 1]], verts[tris[i + 2]], out var t, out _, out _) && t < best)
+            {
+              best = t;
+            }
+          }
+        }
+        finally
+        {
+          UnityEngine.Object.Destroy(posed);
+        }
+      }
+      return best;
+    }
+
+    internal static bool RayTriangle(V3 o, V3 d, V3 a, V3 b, V3 c, out float t, out float u, out float v) => Ray3(o, d, a, b, c, out t, out u, out v);
+
     /// <summary>The last click met Rem-Forge Mark VII's helmet first: a mesh of that mod's own, painted by its own bake,
     /// over the body's head (folded away). A click there went through to the neck or the back.</summary>
     internal static bool OnHelmet;

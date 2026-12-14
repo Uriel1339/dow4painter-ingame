@@ -33,7 +33,7 @@ internal static class PrimerMap
     var tris = 0;
     foreach (var p in Mesh3D.Current)
     {
-      if (p.Baker == null || p.Baker.Pointer != b.Pointer)
+      if (p.AnyBaker == null || p.AnyBaker.Pointer != b.Pointer)
       {
         continue;
       }
@@ -90,7 +90,82 @@ internal static class PrimerMap
     return $"{(slapchop ? "slapchop" : "zenithal")} shades from {tris} triangles on {lit} texels";
   }
 
-  /// <summary>Writes the interpolated normal's height into every texel of a UV triangle (texel units), with a 0.7 texel
+  /// <summary>Dust and pigment: strongest at the bottom of the posed model (its lowest third), more on surfaces facing
+  /// up and in recesses. Written into the model's maps once.</summary>
+  internal static string Low(ModelMaps maps, ArmyPainterModelBaker b)
+  {
+    if (Mesh3D.Build() == 0)
+    {
+      return "no model meshes";
+    }
+    var n = maps.Size;
+    var up = new float[n * n];
+    var height = new float[n * n];
+    var has = new bool[n * n];
+    float minY = float.MaxValue, maxY = float.MinValue;
+    foreach (var p in Mesh3D.Current)
+    {
+      if (p.AnyBaker == null || p.AnyBaker.Pointer != b.Pointer)
+      {
+        continue;
+      }
+      minY = MathF.Min(minY, p.Min.Y);
+      maxY = MathF.Max(maxY, p.Max.Y);
+    }
+    if (maxY <= minY)
+    {
+      return "no height";
+    }
+    foreach (var p in Mesh3D.Current)
+    {
+      if (p.AnyBaker == null || p.AnyBaker.Pointer != b.Pointer)
+      {
+        continue;
+      }
+      var vn = Normals(p);
+      for (var i = 0; i < p.Tri.Length; i += 3)
+      {
+        int ia = p.Tri[i], ib = p.Tri[i + 1], ic = p.Tri[i + 2];
+        Raster(p.Uv0[ia] * n, p.Uv0[ib] * n, p.Uv0[ic] * n, vn[ia].Y, vn[ib].Y, vn[ic].Y, n, up, has);
+        Raster(p.Uv0[ia] * n, p.Uv0[ib] * n, p.Uv0[ic] * n, (p.V[ia].Y - minY) / (maxY - minY), (p.V[ib].Y - minY) / (maxY - minY), (p.V[ic].Y - minY) / (maxY - minY), n, height, has);
+      }
+    }
+    var low = new byte[n * n];
+    var lit = 0;
+    for (var t = 0; t < low.Length; t++)
+    {
+      if (!has[t])
+      {
+        continue;
+      }
+      var v = S(0.4f, 0.0f, height[t]) * (0.35f + 0.65f * S(-0.3f, 0.5f, up[t]));
+      v = MathF.Max(v, S(0.5f, 0.1f, height[t]) * maps.Cavity[t] / 255f);
+      low[t] = (byte)(Math.Clamp(v, 0f, 1f) * 255 + 0.5f);
+      lit += low[t] > 40 ? 1 : 0;
+    }
+    maps.Low = low;
+    return $"dust map: {lit} texels low on the model (height {minY:0.00} .. {maxY:0.00})";
+  }
+
+  static V3[] Normals(Part p)
+  {
+    var vn = new V3[p.V.Length];
+    for (var i = 0; i < p.Tri.Length; i += 3)
+    {
+      var fn = V3.Cross(p.V[p.Tri[i + 1]] - p.V[p.Tri[i]], p.V[p.Tri[i + 2]] - p.V[p.Tri[i]]);
+      vn[p.Tri[i]] += fn;
+      vn[p.Tri[i + 1]] += fn;
+      vn[p.Tri[i + 2]] += fn;
+    }
+    for (var i = 0; i < vn.Length; i++)
+    {
+      var l = vn[i].Length();
+      vn[i] = l > 1e-12f ? vn[i] / l : V3.UnitY;
+    }
+    return vn;
+  }
+
+  /// <summary>Writes an interpolated per-vertex value into every texel of a UV triangle (texel units), with a 0.7 texel
   /// margin so bilinear sampling at island borders stays inside.</summary>
   static void Raster(V2 a, V2 b, V2 c, float ya, float yb, float yc, int n, float[] up, bool[] has)
   {

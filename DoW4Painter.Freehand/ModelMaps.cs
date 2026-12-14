@@ -18,16 +18,20 @@ internal sealed class ModelMaps
   public ushort[] Part = Array.Empty<ushort>();
   public byte[] Edge = Array.Empty<byte>();
   public byte[] Cavity = Array.Empty<byte>();
+  /// <summary>Where dust and pigment settle (0..255): low on the posed model, more on surfaces facing up and in
+  /// recesses; made on first use (PrimerMap.Low).</summary>
+  public byte[] Low = Array.Empty<byte>();
 
   static readonly Dictionary<string, ModelMaps> Cache = new();
 
   internal static ushort Key(int x, int y) => (ushort)(x * 32 + y);
 
   /// <summary>The maps of a baker's model at <paramref name="size"/> texels per side (cached per model).</summary>
-  internal static ModelMaps? For(ArmyPainterModelBakerScope? baker, int size)
+  internal static ModelMaps? For(ArmyPainterModelBakerScope? baker, int size) => For(baker?.AssetGUID, baker?._modelData, size);
+
+  /// <summary>The maps of a model by its paint key (a Painter baker's GUID, or Rem-Forge's helmet's key).</summary>
+  internal static ModelMaps? For(string? guid, ArmyPainterModelData? md, int size)
   {
-    var guid = baker?.AssetGUID;
-    var md = baker?._modelData;
     if (string.IsNullOrEmpty(guid) || md == null)
     {
       return null;

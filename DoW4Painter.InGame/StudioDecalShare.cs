@@ -107,8 +107,11 @@ internal static partial class Studio
 
     static bool Enabled => Plugin.Cfg.ShareDecals.Value;
 
+    /// <summary>Runs an action on the game's thread at the next tick (site answers).</summary>
+    internal static void Post(Action a) => MainThread.Enqueue(a);
+
     /// <summary>This install's owner key for its uploads (random, kept in the config folder).</summary>
-    static string Key
+    internal static string Key
     {
       get
       {
@@ -195,6 +198,12 @@ internal static partial class Studio
       {
         StudioPanel.Say($"Mod settings for {code} loaded from dow4painter.com ({n} mod{(n == 1 ? "" : "s")})");
       }
+      if (Data(doc, "studio") is { } studio && studio.TryGetProperty("setup", out var setup) && setup.ValueKind == JsonValueKind.String
+        && Setup.CodeIn(setup.GetString() ?? "") is { Length: 5 } setupCode)
+      {
+        Setup.Offered = setupCode;
+        StudioPanel.Say($"{code} comes with studio setup {setupCode}: Studio Room > Load studio setup code puts it up.");
+      }
       if (Data(doc, "decals") is not { } data)
       {
         return;
@@ -235,6 +244,7 @@ internal static partial class Studio
       }
       Put(code, key, "decals", DecalStore.Export(schemeId), "Decals");
       Put(code, key, "mods", SchemeExtras.Export(schemeId), "Mod settings");
+      Put(code, key, "studio", Setup.ExtrasFor(schemeId), "Studio setup");
     }
 
     static void Put(string code, string key, string kind, string? data, string what)

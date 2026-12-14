@@ -517,6 +517,40 @@ internal static partial class Studio
       return found;
     }
 
+    /// <summary>The parts on the unit on show (its mesh's UVs on the part masks).</summary>
+    internal static HashSet<Vector2Int> OnModelParts() => OnModel();
+
+    /// <summary>One part selected as a click on it would (MarkVII): alone, or added to the selection (Shift, Click adds;
+    /// a selected part comes out again).</summary>
+    internal static void SelectOne(Vector2Int part, bool add)
+    {
+      if (Scene == null || Painter == null)
+      {
+        return;
+      }
+      var list = new Il2CppSystem.Collections.Generic.List<Vector2Int>();
+      var had = false;
+      if (add && Scene.GetSelectedBodyParts() is { } current)
+      {
+        for (var i = 0; i < current.Count; i++)
+        {
+          if (current[i] == part)
+          {
+            had = true;
+          }
+          else
+          {
+            list.Add(current[i]);
+          }
+        }
+      }
+      if (!had)
+      {
+        list.Add(part);
+      }
+      Select(list);
+    }
+
     /// <summary>The Painter selects exactly these parts, as clicks would.</summary>
     static void Select(Il2CppSystem.Collections.Generic.List<Vector2Int> list)
     {

@@ -40,6 +40,9 @@ internal static partial class Studio
     static string _failed = "";
     static bool _wanted;
 
+    /// <summary>On, or loading to be on (a studio setup keeps it).</summary>
+    internal static bool Wanted => On || _wanted;
+
     internal static bool On { get; private set; }
     internal static bool Comic { get; private set; }
     internal static bool RimLight { get; private set; }

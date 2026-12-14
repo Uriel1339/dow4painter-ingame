@@ -331,5 +331,47 @@ internal static class SiteApi
     return new ShareResult(ok, Message(e) ?? (errors.Count > 0 ? string.Join(" ", errors.Values) : ok ? "Shared." : "The site refused the share."), url, errors);
   }
 
+  /// <summary>Uploads a studio setup (POST /studio-setups: title, setup, summary, scheme_code, owner key, picture).
+  /// Logged in, it is listed in the Studio Room under the account; else it only loads by code.</summary>
+  /// <returns>The setup's 5-character code and its page, or the site's refusal.</returns>
+  internal static async Task<(string? Code, string? Url, string Message)> PutSetup(string title, string setupJson, string summaryJson, string schemeCode, string key, byte[]? jpeg)
+  {
+    using var form = new MultipartFormDataContent();
+    form.Add(new StringContent(title), "title");
+    form.Add(new StringContent(setupJson), "setup");
+    form.Add(new StringContent(summaryJson), "summary");
+    if (schemeCode != "")
+    {
+      form.Add(new StringContent(schemeCode), "scheme_code");
+    }
+    form.Add(new StringContent(key), "key");
+    if (jpeg != null)
+    {
+      var pic = new ByteArrayContent(jpeg);
+      pic.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+      form.Add(pic, "picture", "dow4-studio-setup.jpg");
+    }
+    var r = Request(HttpMethod.Post, "studio-setups");
+    r.Content = form;
+    var e = await Send(r).ConfigureAwait(false);
+    var code = e.ValueKind == JsonValueKind.Object && e.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+    var url = e.ValueKind == JsonValueKind.Object && e.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
+    var detail = e.ValueKind == JsonValueKind.Object && e.TryGetProperty("detail", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+    return (code, url, Message(e) ?? detail ?? (code != null ? "Saved." : "The site refused the setup."));
+  }
+
+  /// <summary>A studio setup by its code (GET /studio-setups/&lt;code&gt;): the whole answer, or null when unknown.</summary>
+  internal static async Task<string?> GetSetup(string code)
+  {
+    using var r = Request(HttpMethod.Get, "studio-setups/" + Uri.EscapeDataString(code));
+    using var res = await Http.SendAsync(r).ConfigureAwait(false);
+    if (res.StatusCode == HttpStatusCode.NotFound)
+    {
+      return null;
+    }
+    res.EnsureSuccessStatusCode();
+    return await res.Content.ReadAsStringAsync().ConfigureAwait(false);
+  }
+
   static string? Message(JsonElement e) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
 }

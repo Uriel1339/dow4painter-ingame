@@ -772,7 +772,7 @@ internal static partial class Studio
     internal static IEnumerator Back(string archetype) => GoTo(archetype, null);
 
     /// <summary>The army a unit belongs to, from its id ("spm_intercessor" -> "spm").</summary>
-    static string Army(string archetype) => archetype.Split('_')[0];
+    internal static string Army(string archetype) => archetype.Split('_')[0];
 
     /// <summary>A copy from another army than the one in the Painter can't be posed or repainted from here.</summary>
     static bool OtherArmy(Statue s) => Army(s.Archetype) != Army(CurrentArchetype);

@@ -28,6 +28,9 @@ internal static partial class Studio
 
     internal static void Toggle() => Enabled = !Enabled;
 
+    /// <summary>The model's tilt now (degrees; a studio setup keeps it).</summary>
+    internal static float Pitch => _pitch;
+
     /// <summary>Each frame in the Painter: Ctrl and the right mouse button held over the scene tilt the model.</summary>
     internal static void Tick(Vector2 cursor, bool ctrl, bool right, bool overPanel)
     {

@@ -38,6 +38,26 @@ MORE FOR THE PAINTER (0.6.0)
   AI army a scheme. Settings: BepInEx\config\com.dow4painter.schemepicker.cfg.
 
 
+NEW IN 0.10.0
+
+- Freehand: Eraser is X now (E is the free camera's up key). The bar spells its settings out:
+  Stay in part, Protect other paint, Primer, Decals: on top of paint / under the paint.
+  Varnish steps through gloss, satin and matte; Chipping (worn edges) and Dust (settles low and on top);
+  Metal: on/off and Sheen for the paint itself; Use Painter style takes the style picked in the
+  Advanced painter as the brush paint.
+  Hide paint takes all freehand paint and the primer out of the picture (a stroke brings it back);
+  Clear unit removes the freehand paint of the unit on show in one click (Undo brings it back).
+- Rem-Forge Mark VII: the brush paints the Mark VII helmet, and clicking the helmet selects its parts.
+- God Machines' Warlord Titan: the Studio's Mods section switches it between full size and a quarter
+  (God Machines shows it at a quarter). Styles stick on the Titan in Space Marine schemes too, and the
+  brush paints it at both sizes.
+- Studio: sections start folded and alternate light and dark; Show sections hides the ones you don't use;
+  Studio features in the settings switch Decals, Riders and Drop Pod doors off for good.
+- Studio Room: Copy studio setup code saves the parade, poses, effects, camera, lights, photo studio and
+  look on dow4painter.com under a 5-character code; Load studio setup code builds it again.
+- Decals: Copy the picked decal to all units puts a decal you placed on every unit of the army.
+
+
 NEW IN 0.8.0
 
 - Freehand paint travels with the scheme codes you create: players with the mod who redeem the code
@@ -61,7 +81,7 @@ NEW IN 0.7.0
   Techniques: Base coat, Layer, Shade, Contrast, Drybrush, Edge highlight, Glaze, Stipple, Airbrush, Gloss.
   Shade, Contrast and Glaze tint what is under them. F fills a part or the unit; Ctrl+Y redoes.
   Detail and Dot for eyes and rivets, L steadies the stroke, M mirrors it, Paints lists the paints used.
-  Size [ ], Opacity - =, Eraser E, Undo Ctrl+Z, Shift+click for a straight line.
+  Size [ ], Opacity - =, Eraser X (E until 0.9.3), Undo Ctrl+Z, Shift+click for a straight line.
   In part keeps paint inside the selected parts; Protect never paints over other colours.
   Primer: grey, black, white, zenithal or slapchop to paint on. Paint is saved per scheme and unit.
 - Patterns in four sizes (S, M, L, XL) and a Pattern size slider in the Studio.

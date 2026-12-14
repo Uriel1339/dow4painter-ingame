@@ -178,8 +178,14 @@ internal static class Game
   internal static int RebakeOnly(IEnumerable<string> guids)
   {
     var set = new HashSet<string>(guids.Where(g => !string.IsNullOrEmpty(g)));
+    var bakers = Bakers();
+    // Paint on Rem-Forge's helmet: only a full rebake makes Rem-Forge bake the helmet again (0: the caller does that).
+    if (set.Any(g => bakers.All(b => b.AssetGUID != g)))
+    {
+      return 0;
+    }
     var n = 0;
-    foreach (var b in Bakers())
+    foreach (var b in bakers)
     {
       if (set.Contains(b.AssetGUID ?? "") && b.RenderTexture != null)
       {

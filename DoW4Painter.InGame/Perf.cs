@@ -434,7 +434,7 @@ internal static class Perf
     var c = Plugin.Cfg;
     b.AppendLine("== Mod settings that touch battles ==");
     b.AppendLine($"Armies: CampaignOwnScheme {c.CampaignOwnScheme.Value}, CampaignOtherArmies {c.CampaignOtherArmies.Value}, AiRandomSchemes {c.AiRandomSchemes.Value}, OtherFactionUnits {c.OtherFactionUnits.Value}");
-    b.AppendLine($"Battle: AnimeLook {c.BattleAnime.Value}, RimLight {c.RimLight.Value:0.00}; ShareDecals {c.ShareDecals.Value}; Studio CloseUpDetail {c.CloseUpDetail.Value:0.0}; Dev Bridge {c.DevBridge.Value}");
+    b.AppendLine($"Battle: AnimeLook {c.BattleAnime.Value}, RimLight {c.RimLight.Value:0.00}; Studio features: Decals {c.FeatureDecals.Value}; ShareDecals {c.ShareDecals.Value}; Studio CloseUpDetail {c.CloseUpDetail.Value:0.0}; Dev Bridge {c.DevBridge.Value}");
     if (AppDomain.CurrentDomain.GetData("DoW4Painter.Freehand.Settings") is Func<string> freehand)
     {
       b.AppendLine("Freehand: " + freehand());

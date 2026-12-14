@@ -142,7 +142,7 @@ internal static class Overlay
       }
       shades = mp.PrimerTex;
     }
-    return Draw(cmd, mp.Layers.Select(l => new Coat(l.Tex!, new Color(l.R / 255f, l.G / 255f, l.B / 255f, 1f), l.Metal, l.Kind, l.OnDecal)).ToList(), primer, shades);
+    return Draw(cmd, mp.Layers.Select(l => new Coat(l.Tex!, new Color(l.R / 255f, l.G / 255f, l.B / 255f, 1f), l.Metal, l.Kind, l.OnDecal, l.Smooth)).ToList(), primer, shades);
   }
 
   /// <summary>Paint redrawn in another level of detail's layout (battles).</summary>
@@ -150,7 +150,8 @@ internal static class Overlay
     (lp.Layers.Count > 0 || lp.Primer != null) && Draw(cmd, lp.Layers, lp.Primer, lp.PrimerShades);
 
   /// <summary>One layer to draw: its coverage texture (white, coverage in alpha), colour, metal and kind.</summary>
-  internal readonly record struct Coat(Texture Tex, Color Colour, bool Metal, LayerKind Kind, bool OnDecal = false);
+  /// <summary>One coat to draw; Smooth -1: the coat's own sheen.</summary>
+  internal readonly record struct Coat(Texture Tex, Color Colour, bool Metal, LayerKind Kind, bool OnDecal = false, float Smooth = -1);
 
   /// <summary>The primer's base colour (null: no primer). Zenithal and slapchop start black; their shades go on top.</summary>
   internal static Color? PrimerOf(bool on, string kind) => !on ? null : kind switch
@@ -252,11 +253,12 @@ internal static class Overlay
         if (l.Kind == LayerKind.Paint)
         {
           Quad(_metal, l.Tex, l.Metal ? Color.white : Color.black);
-          Quad(_gloss, l.Tex, Raw(l.Metal ? MetalSmooth : PaintSmooth));
+          Quad(_gloss, l.Tex, Raw(l.Smooth >= 0 ? l.Smooth : l.Metal ? MetalSmooth : PaintSmooth));
         }
         else if (l.Kind == LayerKind.Gloss)
         {
-          Quad(_gloss, l.Tex, Raw(GlossSmooth));
+          // Varnish: gloss, satin or matte (alpha blending sets any value, so matte lowers it too).
+          Quad(_gloss, l.Tex, Raw(l.Smooth >= 0 ? l.Smooth : GlossSmooth));
         }
       }
     }

@@ -76,6 +76,13 @@ internal static class BakeHook
     _battle = null;
     Guarded(() =>
     {
+      if (Game.PainterBaker(__instance) == null && Helmet.Is(__instance) && Game.PainterOpen)
+      {
+        // Rem-Forge Mark VII's helmet, baked again after the Painter's preview changed.
+        Helmet.Baked(__instance);
+        AddHelmet(__instance);
+        return;
+      }
       if (Game.PainterBaker(__instance) == null)
       {
         // Not the Painter's: a battle bake may carry the player's paint (BattlePaint).
@@ -139,7 +146,7 @@ internal static class BakeHook
   }
 
   /// <summary>Route a3: the paint the RenderCallback postfix draws over the colour target (set by the prefix).</summary>
-  static (ArmyPainterModelBakerScope Baker, ModelPaint Paint)? _overlay;
+  static (ArmyPainterModelBaker Baker, ModelPaint Paint)? _overlay;
 
   /// <summary>layer: route a1, pattern layers in the stack (the pattern isn't sampled with UV0: misplaced, see the
   /// changelog). overlay: route a3, the masks drawn over the bake's colour target in UV0 space (default).</summary>
@@ -222,6 +229,30 @@ internal static class BakeHook
     }
   }
 
+  /// <summary>The helmet's paint, drawn in the RenderCallback postfix (or at the decal marker) like a Painter part's.</summary>
+  static void AddHelmet(ArmyPainterModelBaker baker)
+  {
+    var stack = baker._stack;
+    if (stack == null || !Show || Route != "overlay")
+    {
+      return;
+    }
+    Remove(stack);
+    var key = Helmet.Key(baker);
+    var mp = key == "" ? null : TestPaint ?? Store.Get(Game.SchemeId, key, false);
+    if (mp == null || mp.Empty || (TestPaint != null && TestPaint.Model != key))
+    {
+      return;
+    }
+    _overlay = (baker, mp);
+    Injected++;
+    LastInject = $"Mark VII helmet {baker._modelData?.name}: overlay of {mp.Layers.Count} colours";
+    if (LiftedOf(stack) is { } lifted)
+    {
+      lifted.Draw = cmd => Overlay.Draw(cmd, mp);
+    }
+  }
+
   // --- Decals over the paint ---
 
   /// <summary>A layer at the stack's end that draws the paint instead of itself (LayerRender), so the decals moved behind
@@ -274,6 +305,15 @@ internal static class BakeHook
     {
       var mp = TestPaint ?? Store.Get(Game.SchemeId, scope.AssetGUID ?? "", false);
       if (!Show || !Game.PainterOpen || Route != "overlay" || mp == null || mp.Empty)
+      {
+        return;
+      }
+    }
+    else if (Helmet.Is(baker) && Game.PainterOpen)
+    {
+      var key = Helmet.Key(baker);
+      var mp = key == "" ? null : Store.Get(Game.SchemeId, key, false);
+      if (!Show || Route != "overlay" || mp == null || mp.Empty)
       {
         return;
       }

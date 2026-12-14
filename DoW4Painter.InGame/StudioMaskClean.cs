@@ -33,7 +33,14 @@ internal static class MaskClean
       var md = __instance._modelData;
       // RemForge Mark VII bakes its helmets through the game's baker with its own masks, one per detail level under one
       // name: left as they are (cleaning them cached one LOD's mask for all and moved lens and trim paint).
-      if (!Plugin.Cfg.CleanModMasks.Value || md == null || md.name == null || md.name.EndsWith("_LOD0") || md.name.Contains("_LOD") || md.name.StartsWith("RemForge_"))
+      if (!Plugin.Cfg.CleanModMasks.Value || md == null || md.name == null || md.name.StartsWith("RemForge_"))
+      {
+        return;
+      }
+      // The game's models are named ..._LOD0 (and _LOD1...); mod models named that way are listed in ModModelNames
+      // (God Machines 0.1.5, Dec 11: warlord_legs_LOD0 and so on, so the Titan's masks went uncleaned again).
+      // Only their Painter detail level (LOD0): battles show no selection outline.
+      if (md.name.Contains("_LOD") && !(ModModel(md.name) && md.name.EndsWith("_LOD0")))
       {
         return;
       }
@@ -55,6 +62,10 @@ internal static class MaskClean
       Plugin.Logger.LogInfo("Mask clean: " + e.Message);
     }
   }
+
+  static bool ModModel(string name) =>
+    Plugin.Cfg.ModModelNames.Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+      .Any(p => name.StartsWith(p, StringComparison.OrdinalIgnoreCase));
 
   /// <summary>Runs of one id (4-connected) smaller than minIsland take the id most of their border carries; with
   /// onlyIfBigElsewhere, only when their id also has a run of minIsland or more (stray bits of a big part go, small

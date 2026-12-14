@@ -388,11 +388,20 @@ internal class Driver : MonoBehaviour
       Guard(Studio.FollowStage);
       Guard(Studio.Pose.Tick);
       Guard(Studio.TPose.Hold);
-      Guard(Studio.Riders.Hold);
-      Guard(Studio.Pod.Hold);
+      if (Plugin.Cfg.FeatureRiders.Value)
+      {
+        Guard(Studio.Riders.Hold);
+      }
+      if (Plugin.Cfg.FeatureDropPodDoors.Value)
+      {
+        Guard(Studio.Pod.Hold);
+      }
       Guard(Studio.Tilt.HoldLift);
       Guard(Studio.Tilt.HoldLiftCamera);
       Guard(RemForgePanel.Tick);
+      Guard(Studio.TitanSize.Prepare);
+      Guard(Studio.TitanSize.Hold);
+      Guard(Studio.UnitData.Tick);
       Guard(StudioPanel.FitScroll);
       Guard(StudioPanel.Mark);
       Guard(Studio.Parade.Tick);

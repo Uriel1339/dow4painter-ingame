@@ -160,6 +160,50 @@ internal static partial class Studio
       Object.Destroy(outTex);
       return png;
     }
+    /// <summary>The background's name now (a studio setup keeps it).</summary>
+    internal static string BackgroundName => Backgrounds[_background].Name;
+
+    /// <summary>A background by its name (a studio setup); unknown names leave it as it is.</summary>
+    internal static void UseBackground(string name)
+    {
+      var i = Array.FindIndex(Backgrounds, b => b.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+      if (i < 0 || i == _background || Scene == null)
+      {
+        return;
+      }
+      _background = i;
+      if (i == 0)
+      {
+        ShowBackdrop();
+        return;
+      }
+      HideBackdrop();
+      Fill();
+    }
+
+    /// <summary>The Painter's own lights off or on (a studio setup).</summary>
+    internal static void SetPainterLights(bool off)
+    {
+      if (off != PainterLightsOff)
+      {
+        TogglePainterLights();
+      }
+    }
+
+    /// <summary>Every light of yours removed (before a studio setup puts its own).</summary>
+    internal static void ClearLamps()
+    {
+      foreach (var l in Lamps)
+      {
+        if (l.Go != null && !l.Go.WasCollected)
+        {
+          Object.Destroy(l.Go);
+        }
+      }
+      Lamps.Clear();
+      _picked = -1;
+    }
+
     internal static string PainterLightsText => PainterLightsOff ? "Painter lights: off" : "Painter lights: on";
 
     // ---------------------------------------------------------------------------------------------------------------

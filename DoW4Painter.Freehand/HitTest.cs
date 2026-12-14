@@ -20,6 +20,11 @@ internal sealed class Part
   public int[] Tri = Array.Empty<int>();
   public V3 Min, Max;
   public ArmyPainterModelBakerScope? Baker;
+  /// <summary>Rem-Forge Mark VII's helmet baker when this mesh is its helmet (Helmet); Baker is null then.</summary>
+  public ArmyPainterModelBaker? Helmet;
+  /// <summary>Where this mesh's paint is kept: the Painter baker's GUID, or the helmet's key; "" for none.</summary>
+  public string Key = "";
+  public ArmyPainterModelBaker? AnyBaker => Baker != null ? Baker : Helmet;
   /// <summary>The mesh's own vertices (a skinned mesh's rest pose; a rigid mesh in its local space), in the order of V;
   /// null when the game's mesh can't be read. Mirror works on these: the rest pose is symmetric, the posed model isn't.</summary>
   public V3[]? Rest;
@@ -139,6 +144,37 @@ internal static class Mesh3D
 
   internal static IReadOnlyList<Part> Current => Parts;
 
+  static float Ratio(float a, float b) => MathF.Abs(b) < 1e-6f ? 1f : a / b;
+
+  /// <summary>Each copied mesh's box next to the box Unity draws it in, and the renderer's scale (a model scaled after
+  /// loading, God Machines 0.1.5's Painter Titan at 0.25, Dec 13, would show here as boxes of different sizes).</summary>
+  internal static string Boxes()
+  {
+    var model = Game.Model;
+    if (model == null || Build() == 0)
+    {
+      return "no model";
+    }
+    var lines = new List<string>();
+    foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<Renderer>(), false))
+    {
+      var r = c.Cast<Renderer>();
+      var p = Parts.FirstOrDefault(x => x.RendererId == r.GetInstanceID());
+      if (p == null)
+      {
+        continue;
+      }
+      var b = r.bounds;
+      var ours = p.Max - p.Min;
+      var size = b.size;
+      var ratio = size.magnitude > 1e-4f ? ours.Length() / size.magnitude : 0;
+      var ls = r.transform.lossyScale;
+      lines.Add($"{p.Name}: copy {p.Min.X:0.00},{p.Min.Y:0.00},{p.Min.Z:0.00}..{p.Max.X:0.00},{p.Max.Y:0.00},{p.Max.Z:0.00} | drawn {b.min.x:0.00},{b.min.y:0.00},{b.min.z:0.00}..{b.max.x:0.00},{b.max.y:0.00},{b.max.z:0.00} | size ratio {ratio:0.00} | lossy scale {ls.x:0.###}");
+    }
+    var root = model.lossyScale;
+    return $"model {model.name} lossy scale {root.x:0.###}\n" + string.Join("\n", lines);
+  }
+
   /// <summary>Copies every drawn mesh of the model on show in its current pose.</summary>
   internal static int Build()
   {
@@ -208,7 +244,15 @@ internal static class Mesh3D
         var q = r.transform.rotation;
         var pos = new V3(p.x, p.y, p.z);
         var rot = new System.Numerics.Quaternion(q.x, q.y, q.z, q.w);
-        toWorld = v => V3.Transform(new V3(v.x, v.y, v.z), rot) + pos;
+        // BakeMesh leaves out the scale of the mesh's parents (God Machines 0.1.5 shrinks the Painter's Titan to a
+        // quarter on its root, Dec 13: the copy stood 4x the drawn size and every stroke missed): the parents' scale
+        // (lossy over local) goes on before the rotation.
+        var ls = r.transform.lossyScale;
+        var lo = r.transform.localScale;
+        var sc = new V3(Ratio(ls.x, lo.x), Ratio(ls.y, lo.y), Ratio(ls.z, lo.z));
+        toWorld = (sc - V3.One).LengthSquared() < 1e-6f
+          ? v => V3.Transform(new V3(v.x, v.y, v.z), rot) + pos
+          : v => V3.Transform(new V3(v.x * sc.X, v.y * sc.Y, v.z * sc.Z), rot) + pos;
       }
       else if (r.TryCast<MeshRenderer>() != null)
       {
@@ -241,13 +285,19 @@ internal static class Mesh3D
         BakerOf[part.RendererId] = baker;
       }
       part.Baker = baker;
+      part.Key = baker?.AssetGUID ?? "";
+      if (baker == null && r.name == Freehand.Helmet.MeshName && Freehand.Helmet.Live() is { } helmet)
+      {
+        part.Helmet = helmet;
+        part.Key = Freehand.Helmet.Key(helmet);
+      }
       part.Skinned = smr != null;
       part.Rest = RestOf(part.RendererId, smr != null ? smr.sharedMesh : mesh, part.V.Length) ?? (smr != null ? RestByBones(smr, part.RendererId, part.V.Length) : null);
       Parts.Add(part);
     }
     LastBuildMs = watch.Elapsed.TotalMilliseconds;
     LastInfo = $"{Parts.Count} meshes, {Parts.Sum(p => p.Tri.Length / 3)} triangles, copied in {LastBuildMs:0} ms; baker of each: "
-      + string.Join(", ", Parts.Select(p => $"{p.Name}={p.Baker?.AssetGUID?[..Math.Min(8, p.Baker.AssetGUID.Length)] ?? "none"}"))
+      + string.Join(", ", Parts.Select(p => $"{p.Name}={(p.Key == "" ? "none" : p.Key[..Math.Min(8, p.Key.Length)])}{(p.Helmet != null ? " (Mark VII helmet)" : "")}"))
       + (skipped.Count > 0 ? "; skipped " + string.Join(", ", skipped) : "");
     return Parts.Count;
   }

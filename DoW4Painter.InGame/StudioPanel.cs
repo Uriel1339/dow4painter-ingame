@@ -30,6 +30,8 @@ internal static class StudioPanel
   static TextMeshProUGUI? _liftLabel;
   static ScrollRect? _scroll;
   static RectTransform? _remForgeRow;
+  static RectTransform? _titanRow;
+  static TextMeshProUGUI? _titanLabel;
   static TextMeshProUGUI? _remForgeLabel;
   const float NoticeHeight = 34;
   const string EarlyNote = "Experimental: The Lion and the Astra Militarum are early additions. Expect rough edges; feedback is welcome (dow4painter.com or Nexus).";
@@ -220,6 +222,9 @@ internal static class StudioPanel
   static void Build()
   {
     Font ??= NativeFont();
+    Sections.Clear();
+    ModRows.Clear();
+    ShowRows.Clear();
     _root = new GameObject("DoW4Painter_Studio");
     Object.DontDestroyOnLoad(_root);
     var canvas = Add<Canvas>(_root);
@@ -386,10 +391,6 @@ internal static class StudioPanel
     Btn(lift, "–", () => Studio.Tilt.LiftBy(-1), 30, Look.Normal);
     _liftLabel = Btn(lift, Studio.Tilt.LiftText, Studio.Tilt.Ground, 0, Look.Normal).label;
     Btn(lift, "+", () => Studio.Tilt.LiftBy(1), 30, Look.Normal);
-    // Rem-Forge Mark VII's helmet panel: shown only while it's on screen.
-    _remForgeRow = Row(camera, 26);
-    _remForgeLabel = Btn(_remForgeRow, RemForgePanel.Label, RemForgePanel.ToggleHidden, 0, Look.Normal).label;
-    _remForgeRow.gameObject.SetActive(false);
     var hint = Label(camera, "Ctrl + right-drag tilts the model · Lift: Shift for 50 cm steps, click to land · Free camera: WASD move · Q/E down, up · right mouse look · Shift fast · F8", 12, Muted);
     hint.enableWordWrapping = true;
     Height(hint.gameObject, 44);
@@ -659,6 +660,15 @@ internal static class StudioPanel
     dioramaHint.enableWordWrapping = true;
     Height(dioramaHint.gameObject, 30);
 
+    // Studio setups (Studio.Setup): everything above as a 5-character code on dow4painter.com (Andreas, Dec 13).
+    Line(body);
+    var room = Section(body, "Studio Room", false);
+    Btn(Row(room, 26), "Copy studio setup code", Studio.Setup.Copy, 0, Look.Normal);
+    Btn(Row(room, 26), "Load studio setup code", Studio.Setup.LoadFromClipboard, 0, Look.Normal);
+    var roomHint = Label(room, "Copy: the parade, effects, lights, photo studio, pose and camera go to dow4painter.com under a 5-character code (logged in, it shows in the site's Studio Room). Load: copy a code, then click.", 12, Muted);
+    roomHint.enableWordWrapping = true;
+    Height(roomHint.gameObject, 58);
+
     Line(body);
     // Any size for the mod's patterns, on the style being edited (PatternSize).
     var patternSize = Section(body, "Pattern size", false);
@@ -728,6 +738,8 @@ internal static class StudioPanel
     Btn(armyRow, ">", () => Studio.Decals.ArmyPickBy(1), 30, Look.Normal);
     var armyAdd = Row(decals, 26);
     Btn(armyAdd, "Add this army decal type to all units", () => Say(Studio.Decals.AddArmyType()), 0, Look.Normal);
+    var copyAll = Row(decals, 28);
+    Btn(copyAll, "Copy the picked decal to all units", () => Say(Studio.Decals.CopyToAllUnits()), 0, Look.Normal);
     var decalMove = Row(decals, 26);
     Btn(decalMove, "Left", () => Studio.Decals.Nudge(Vector2.left), 0, Look.Normal);
     Btn(decalMove, "Up", () => Studio.Decals.Nudge(Vector2.up), 0, Look.Normal);
@@ -813,16 +825,44 @@ internal static class StudioPanel
     adjustHint.enableWordWrapping = true;
     Height(adjustHint.gameObject, 66);
 
-    // Mods (SchemeExtras, Dec 11): an on/off row per mod that asked for one, for the scheme on show. Hidden until a
-    // mod asks; rows are made in Refresh, as other plugins may ask after the panel is built.
+    // Mods (SchemeExtras, Dec 11): an on/off row per mod that asked for one, for the scheme on show, and Rem-Forge's
+    // helmet panel button (Andreas, Dec 13: it belongs in the Mod panel). Hidden until there is something to show; rows
+    // are made in Refresh, as other plugins may ask after the panel is built.
     Line(body);
-    var modsLine = body.GetChild(body.childCount - 1).gameObject;
-    _modsBox = Section(body, "Mods", true);
-    _modsParts = new[] { modsLine, body.GetChild(_modsBox.GetSiblingIndex() - 1).gameObject, _modsBox.gameObject };
+    var modsSection = Section(body, "Mods", false);
+    _modsBox = Column(modsSection, "Mod toggles");
+    // Rem-Forge Mark VII's helmet panel: shown only while it's on screen.
+    _remForgeRow = Row(modsSection, 26);
+    _remForgeLabel = Btn(_remForgeRow, RemForgePanel.Label, RemForgePanel.ToggleHidden, 0, Look.Normal).label;
+    _remForgeRow.gameObject.SetActive(false);
+    // God Machines' Warlord Titan: full size or a quarter (Studio.TitanSize).
+    _titanRow = Row(modsSection, 26);
+    _titanLabel = Btn(_titanRow, Studio.TitanSize.Label, Studio.TitanSize.Toggle, 0, Look.Normal).label;
+    _titanRow.gameObject.SetActive(false);
+    _modsParts = new[] { Sections[^1].Line!, Sections[^1].Head, modsSection.gameObject };
     foreach (var g in _modsParts)
     {
       g.SetActive(false);
     }
+
+    // Show sections: a switch per section, so the panel holds only what the player uses (Andreas, Dec 13: "our UI is
+    // super crowded").
+    Line(body);
+    var showBox = Section(body, "Show sections", false);
+    var shown = Sections.Where(x => x.Key is not ("Mods" or "Show sections")).Select(x => x.Key).ToList();
+    for (var i = 0; i < shown.Count; i += 2)
+    {
+      var row = Row(showBox, 24);
+      foreach (var key in shown.Skip(i).Take(2))
+      {
+        var k = key;
+        ShowRows.Add((k, Btn(row, k, () => FlipHidden(k), 0, Look.Normal).label));
+      }
+    }
+    var showHint = Label(showBox, "Hidden sections come back here. Decals, riders and drop pod doors can also be switched off for good in the mod's settings ([Studio features]).", 12, Muted);
+    showHint.enableWordWrapping = true;
+    Height(showHint.gameObject, 34);
+    ApplySections();
 
     Line(body);
     var photo = Row(body, 30);
@@ -967,15 +1007,34 @@ internal static class StudioPanel
   }
 
   /// <summary>A section of the Studio: its caption folds and unfolds it (the panel outgrew the screen).</summary>
+  /// <summary>The sections by title: header, content and the rule above them (Show sections hides all three).</summary>
+  static readonly List<(string Key, GameObject Head, GameObject Content, GameObject? Line)> Sections = new();
+  static readonly List<(string Key, TextMeshProUGUI Label)> ShowRows = new();
+
+  // Alternating section backgrounds, light and dark (Andreas, Dec 13: "to differentiate easier").
+  static readonly Color BandLight = new(1f, 1f, 1f, 0.055f), BandDark = new(0f, 0f, 0f, 0.2f);
+
+  static HashSet<string> Names(string list) =>
+    new(list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
+
+  /// <summary>A section: a header that opens and closes it, and its content. Every section starts closed unless the
+  /// player left it open last time (Plugin.Cfg.StudioOpenSections); the "open" argument is no longer the default.</summary>
   static RectTransform Section(RectTransform body, string title, bool open)
   {
-    var head = Row(body, 18);
+    var prev = body.childCount > 0 ? body.GetChild(body.childCount - 1).gameObject : null;
+    open = Names(Plugin.Cfg.StudioOpenSections.Value).Contains(title);
+    var band = Sections.Count % 2 == 0 ? BandLight : BandDark;
+    var head = Row(body, 22);
     var caption = Label(head, title, 13, Muted);
     caption.fontStyle = FontStyles.UpperCase;
+    caption.margin = new Vector4(6, 0, 0, 0);
     Flex(caption.gameObject, true);
     var sign = Label(head, open ? "–" : "+", 14, Muted, TextAlignmentOptions.MidlineRight);
-    Width(sign.gameObject, 20);
+    sign.margin = new Vector4(0, 0, 6, 0);
+    Width(sign.gameObject, 26);
     var content = Column(body, title);
+    content.GetComponent<VerticalLayoutGroup>().padding = new RectOffset(6, 6, 4, 8);
+    Add<Image>(content.gameObject).color = band;
     content.gameObject.SetActive(open);
     var b = Add<Button>(head.gameObject);
     b.onClick.AddListener((UnityEngine.Events.UnityAction)(() =>
@@ -983,9 +1042,65 @@ internal static class StudioPanel
       var now = !content.gameObject.activeSelf;
       content.gameObject.SetActive(now);
       sign.text = now ? "–" : "+";
+      var names = Names(Plugin.Cfg.StudioOpenSections.Value);
+      if (now)
+      {
+        names.Add(title);
+      }
+      else
+      {
+        names.Remove(title);
+      }
+      Plugin.Cfg.StudioOpenSections.Value = string.Join(",", names);
+      FitScroll();
     }));
-    Add<Image>(head.gameObject).color = Clear;
+    Add<Image>(head.gameObject).color = band;
+    Sections.Add((title, head.gameObject, content.gameObject, prev != null && prev.name == "Line" ? prev : null));
     return content;
+  }
+
+  static bool IsHidden(string key) =>
+    Names(Plugin.Cfg.StudioHiddenSections.Value).Contains(key) || (key == "Decals" && !Plugin.Cfg.FeatureDecals.Value);
+
+  static void FlipHidden(string key)
+  {
+    var names = Names(Plugin.Cfg.StudioHiddenSections.Value);
+    if (!names.Remove(key))
+    {
+      names.Add(key);
+    }
+    Plugin.Cfg.StudioHiddenSections.Value = string.Join(",", names);
+    ApplySections();
+  }
+
+  /// <summary>Hidden sections off the panel (header, content and rule); the Show sections rows say which.</summary>
+  static void ApplySections()
+  {
+    foreach (var (key, head, content, line) in Sections)
+    {
+      if (key is "Mods" or "Show sections")
+      {
+        continue;
+      }
+      var hidden = IsHidden(key);
+      head.SetActive(!hidden);
+      line?.SetActive(!hidden);
+      if (hidden)
+      {
+        content.SetActive(false);
+      }
+      else
+      {
+        content.SetActive(Names(Plugin.Cfg.StudioOpenSections.Value).Contains(key));
+      }
+    }
+    foreach (var (key, label) in ShowRows)
+    {
+      var hidden = IsHidden(key);
+      label.text = key + (hidden ? ": hidden" : ": shown");
+      label.color = hidden ? Muted : TextColor;
+    }
+    FitScroll();
   }
 
   /// <summary>Pose arrows: the picked parade copy while arranging, else the model on show.</summary>
@@ -1103,15 +1218,18 @@ internal static class StudioPanel
       return;
     }
     var toggles = SchemeExtras.Toggles;
+    var any = toggles.Count > 0 || RemForgePanel.Showing || Studio.TitanSize.Available;
+    if (_modsParts[1].activeSelf != any)
+    {
+      foreach (var g in _modsParts.Take(2))
+      {
+        g.SetActive(any);
+      }
+      _modsParts[2].SetActive(any && Names(Plugin.Cfg.StudioOpenSections.Value).Contains("Mods"));
+      FitScroll();
+    }
     if (ModRows.Count != toggles.Count || ModRows.Where((r, i) => r.Toggle != toggles[i]).Any())
     {
-      if (ModRows.Count == 0)
-      {
-        foreach (var g in _modsParts)
-        {
-          g.SetActive(true);
-        }
-      }
       for (var i = _modsBox.childCount - 1; i >= 0; i--)
       {
         UnityEngine.Object.Destroy(_modsBox.GetChild(i).gameObject);
@@ -1162,6 +1280,17 @@ internal static class StudioPanel
       }
       _remForgeLabel.text = RemForgePanel.Label;
       _remForgeLabel.color = RemForgePanel.Hidden ? Gold : TextColor;
+    }
+    if (_titanRow != null && _titanLabel != null)
+    {
+      var show = Studio.TitanSize.Available;
+      if (_titanRow.gameObject.activeSelf != show)
+      {
+        _titanRow.gameObject.SetActive(show);
+        FitScroll();
+      }
+      _titanLabel.text = Studio.TitanSize.Label;
+      _titanLabel.color = Studio.TitanSize.Full ? Gold : TextColor;
     }
     if (_liftLabel != null)
     {

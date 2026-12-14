@@ -19,7 +19,7 @@ namespace DoW4Painter.InGame;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.9.5";
+  public const string Version = "0.10.0";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -104,11 +104,15 @@ public class Plugin : BasePlugin
     {
       harmony.PatchAll(typeof(Bake));
       harmony.PatchAll(typeof(Studio.Parts));
-      harmony.PatchAll(typeof(Studio.DecalStore));
-      harmony.PatchAll(typeof(Studio.DecalShare));
-      harmony.PatchAll(typeof(Studio.DecalFinish));
+      if (Cfg.FeatureDecals.Value)
+      {
+        harmony.PatchAll(typeof(Studio.DecalStore));
+        harmony.PatchAll(typeof(Studio.DecalShare));
+        harmony.PatchAll(typeof(Studio.DecalFinish));
+      }
       harmony.PatchAll(typeof(SchemeExtras.BattleHook));
       harmony.PatchAll(typeof(MaskClean));
+      harmony.PatchAll(typeof(Studio.MarkVII));
       harmony.PatchAll(typeof(Units));
       harmony.PatchAll(typeof(AutoParts));
     }
@@ -186,7 +190,14 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> DeselectAfterPaint;
   internal readonly ConfigEntry<bool> StructuresOnBattlefield;
   internal readonly ConfigEntry<bool> MoveRemForgePanel;
+  internal readonly ConfigEntry<string> StudioOpenSections;
+  internal readonly ConfigEntry<string> StudioHiddenSections;
+  internal readonly ConfigEntry<bool> FeatureDecals;
+  internal readonly ConfigEntry<bool> FeatureRiders;
+  internal readonly ConfigEntry<bool> FeatureDropPodDoors;
   internal readonly ConfigEntry<bool> CleanModMasks;
+  internal readonly ConfigEntry<string> ModModelNames;
+  internal readonly ConfigEntry<bool> TitanFullSize;
   internal readonly ConfigEntry<bool> ExtraUnits;
   internal readonly ConfigEntry<bool> ShareDecals;
   internal readonly ConfigEntry<string> Backdrop;
@@ -253,8 +264,15 @@ internal sealed class Settings
     ShareDecals = c.Bind("Studio", "ShareDecals", true, "Your decal changes and freehand paint go to dow4painter.com with each scheme code you create, and codes you redeem bring theirs (only the decal data, the paint masks and a random key of this install are sent).");
     ExtraUnits = c.Bind("Painter", "ExtraUnits", true, "Units the game has but doesn't list in the Painter: The Lion with the Space Marines, the Canoptek Scarabs with the Necrons, and the Astra Militarum (Imperial Guard) as a fifth army with a Cadian army base.");
     CleanModMasks = c.Bind("Studio", "CleanModMasks", true, "Part masks of mod models (not the game's own, e.g. God Machines' Warlord Titan): one-texel specks and holes take the part around them when the Painter loads the model, so the selection outline and the paint follow the parts.");
+    ModModelNames = c.Bind("Studio", "ModModelNames", "warlord_", "Model names (start of the name, comma-separated) that are mod models even though they're named like the game's (..._LOD0): their part masks are cleaned too. God Machines 0.1.5 names the Warlord Titan's parts warlord_..._LOD0.");
+    TitanFullSize = c.Bind("Studio", "TitanFullSize", false, "God Machines' Warlord Titan at full size in the Painter (true) or a quarter of it, as God Machines shows it (false). Also the Studio's Mods section.");
     StructuresOnBattlefield = c.Bind("Studio", "StructuresOnBattlefield", true, "The Thunderhawk and the Drop Pod stand on the battlefield with the other units. Off: the game's own stage for them, 120 m away in the sky (Andreas, Dec 13: \"way away from the battlefield\").");
     MoveRemForgePanel = c.Bind("Studio", "MoveRemForgePanel", true, "With Rem-Forge Mark VII installed: its helmet panel moves to the left of the Studio panel while the two would overlap (Andreas, Dec 13: \"its kinda in the way of studio\"). Off: it stays where Rem-Forge puts it.");
+    StudioOpenSections = c.Bind("Studio", "OpenSections", "", D("The Studio sections that are open (by title, comma separated); the panel remembers what you open. Empty: all closed (Andreas, Dec 13: \"opening the studio in collapsed view by default\").", null, Adv));
+    StudioHiddenSections = c.Bind("Studio", "HiddenSections", "", D("Studio sections you hid with Show sections (by title, comma separated).", null, Adv));
+    FeatureDecals = c.Bind("Studio features", "Decals", true, D("The Studio's decal tools and the decal changes they save into schemes. Off (after a restart): no decal hooks at all, your schemes keep the game's own decals (Dan, Dec 10: switches in case the game gets its own version).", null, Restart));
+    FeatureRiders = c.Bind("Studio features", "Riders", true, "Riders seated on their bikes and mounts in the Painter. Off: the game's own Painter pose.");
+    FeatureDropPodDoors = c.Bind("Studio features", "DropPodDoors", true, "The Drop Pod's doors in the Painter (open or closed with the Studio). Off: the game's own model.");
     DeselectAfterPaint = c.Bind("Studio", "DeselectAfterPaint", true, "After a style paints the selected parts, the selection and its highlight clear, so the paint shows (Andreas, Dec 11). Off: the parts stay selected for the next style.");
     DecalRing = c.Bind("Studio", "DecalRing", true, "The gold ring on the picked decal while the Studio's Decals section is open (the Ring button there switches it).");
     CloseUpDetail = c.Bind("Studio", "CloseUpDetail", 1f, D("Texture size of the unit on show in the Painter, times the game's (1 = the game's 4096 x 2048). 2 is an experiment: it bakes at 8192 x 4096 but currently breaks the textures (faceted shading, blotches), so leave it at 1.", new AcceptableValueRange<float>(1f, 2f), Adv));

@@ -80,6 +80,28 @@ internal static partial class Studio
       return f == null ? "Decal finish: the game's (like the paint under it)" : $"Decal finish: metal {f[0]:0.0}, gloss {f[1]:0.0} (save the scheme to keep it)";
     }
 
+    /// <summary>A copy of a decal (Decals.CopyToAllUnits) takes the original's finish.</summary>
+    internal static void CopyTo(string archetype, string target, string style, string toArchetype, string toTarget)
+    {
+      var working = Painter?._workingScheme;
+      if (working == null)
+      {
+        return;
+      }
+      var key = Key(archetype, target, style);
+      var f = working.Pointer == _editing && Edits.TryGetValue(key, out var e) ? e : DecalStore.FinishOf(working.Identifier ?? "", archetype, target, style);
+      if (f == null)
+      {
+        return;
+      }
+      if (working.Pointer != _editing)
+      {
+        Edits.Clear();
+        _editing = working.Pointer;
+      }
+      Edits[Key(toArchetype, toTarget, style)] = (float[])f.Clone();
+    }
+
     /// <summary>The panel's - and + buttons: the picked decal's metal or gloss by a step (starting from 0 / 0.5).</summary>
     internal static string StepBy(int metal, int gloss)
     {
