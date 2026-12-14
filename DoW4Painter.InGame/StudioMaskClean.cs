@@ -27,6 +27,7 @@ internal static class MaskClean
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.Allocate))]
   static void Allocating(ArmyPainterModelBaker __instance)
   {
+    using var perf = Perf.Measure(Perf.MaskCleanBake);
     try
     {
       var md = __instance._modelData;

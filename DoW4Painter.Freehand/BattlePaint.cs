@@ -34,6 +34,7 @@ internal static class BattlePaint
   [HarmonyPostfix, HarmonyPatch(typeof(ModelLODFactory), nameof(ModelLODFactory.GetSchemeModifiers))]
   static void Modifiers(ModelSchemeID __0, ref Il2CppSystem.Collections.Generic.IEnumerable<IModelTextureModifier<ArmyPainterModelBaker>> __result)
   {
+    using var perf = Perf.Measure(Perf.BattlePaint);
     Calls++;
     try
     {

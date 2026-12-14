@@ -129,6 +129,14 @@ If it's On, mods only run with it turned off (Windows only lets you turn it back
 If it's off, restore any game files from Windows Security > Protection history, delete BepInEx\interop
 and start the game again (the first start takes a few minutes).
 
+Lower frame rate or stutter with the mod: send BepInEx\DoW4Painter-performance.txt together with
+BepInEx\LogOutput.log (Discord or dow4painter.com). The mod writes that file by itself: frame times
+per game screen (campaign battle, skirmish, menus, Painter) and what the mod's own work costs there,
+updated once a minute and after each battle. After a battle, LogOutput.log also has a line starting with
+"Performance:". To have it also name any plugin that searches the whole scene on a timer (a common cause
+of a rhythmic stutter), set TraceSearches = true under [Performance] in
+BepInEx\config\com.dow4painter.ingame.cfg, play a battle, then set it back to false.
+
 
 UNINSTALL
 

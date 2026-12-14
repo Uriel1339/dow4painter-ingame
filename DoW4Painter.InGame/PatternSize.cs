@@ -84,7 +84,11 @@ internal static class PatternSize
 
   /// <summary>A scheme loading (saved, redeemed or shared) with a free size: registered before anything draws it.</summary>
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSerializedPatternData), nameof(ArmyPainterSerializedPatternData.DeSerialize))]
-  static void Loaded(ArmyPainterSerializedPatternData __instance) => PatternLibrary.Ensure(__instance?.Pattern);
+  static void Loaded(ArmyPainterSerializedPatternData __instance)
+  {
+    using var perf = Perf.Measure(Perf.SchemeLoad);
+    PatternLibrary.Ensure(__instance?.Pattern);
+  }
 
   /// <summary>Free sizes stay out of the picker's tiles (the slider sets them).</summary>
   internal static void Filter(ArmyPainterPatternPickerProperty picker)

@@ -69,6 +69,7 @@ internal static class BakeHook
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.RenderCallback))]
   static void Before(ArmyPainterModelBaker __instance)
   {
+    using var perf = Perf.Measure(Perf.Bakes);
     Calls++;
     _callbackSeen = true;
     _start = Stopwatch.GetTimestamp();
@@ -101,6 +102,7 @@ internal static class BakeHook
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.RenderCallback))]
   static void After(ArmyPainterModelBaker __instance, UnityEngine.Rendering.CommandBuffer cmd)
   {
+    using var perf = Perf.Measure(Perf.Bakes);
     if (_battle is { } battle)
     {
       _battle = null;
@@ -148,6 +150,7 @@ internal static class BakeHook
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.Bake), new[] { typeof(ModelRenderTexture), typeof(RenderTextureContext) })]
   static void BakeBefore(ArmyPainterModelBaker __instance)
   {
+    using var perf = Perf.Measure(Perf.Bakes);
     BakeCalls++;
     Guarded(() => LiftForBake(__instance));
     if (!_callbackSeen)
@@ -159,6 +162,7 @@ internal static class BakeHook
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.Bake), new[] { typeof(ModelRenderTexture) })]
   static void BakeBefore1(ArmyPainterModelBaker __instance)
   {
+    using var perf = Perf.Measure(Perf.Bakes);
     BakeCalls++;
     Guarded(() => LiftForBake(__instance));
     if (!_callbackSeen)
@@ -364,6 +368,7 @@ internal static class BakeHook
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterBrushLayer), nameof(ArmyPainterBrushLayer.Render))]
   static bool LayerRender(ArmyPainterBrushLayer __instance, UnityEngine.Rendering.CommandBuffer cmd, ArmyPainterModelBaker context)
   {
+    using var perf = Perf.Measure(Perf.Bakes);
     LayerRenders++;
     if (LiftedStacks.Count == 0 || __instance.color0 != Tag)
     {

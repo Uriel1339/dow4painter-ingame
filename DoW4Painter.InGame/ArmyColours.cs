@@ -36,6 +36,7 @@ internal static class ArmyColours
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.GetSchemeFromBattleSlotConfig))]
   static void Choose(ArmyPainterSchemeService __instance, BattleSetup battleSetup)
   {
+    using var perf = Perf.Measure(Perf.ColoursSlot);
     try
     {
       if (battleSetup != null && Touchable(battleSetup) && !Story(battleSetup))
@@ -54,6 +55,7 @@ internal static class ArmyColours
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.GetSchemeFromBattleSlotConfig))]
   static void Campaign(ArmyPainterSchemeService __instance, BattleSetup battleSetup, BattleSlotId battleSlot, ref ArmyPainterSchemeData __result)
   {
+    using var perf = Perf.Measure(Perf.ColoursSlot);
     try
     {
       Trace("GetSchemeFromBattleSlotConfig", battleSetup, (int)battleSlot, __result);
@@ -102,7 +104,11 @@ internal static class ArmyColours
   }
 
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.TryGetSchemeWithBattleSlot))]
-  static void Traced(BattleSlotId battleSlot, ref ArmyPainterSchemeData scheme) => Trace("TryGetSchemeWithBattleSlot", null, (int)battleSlot, scheme);
+  static void Traced(BattleSlotId battleSlot, ref ArmyPainterSchemeData scheme)
+  {
+    using var perf = Perf.Measure(Perf.ColoursSlotTrace);
+    Trace("TryGetSchemeWithBattleSlot", null, (int)battleSlot, scheme);
+  }
 
   /// <summary>
   /// Battle units look their scheme up by ModelSchemeID (a battle slot's "dynamic" scheme, or a scheme of the mission's
@@ -113,6 +119,7 @@ internal static class ArmyColours
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.TryGetScheme), new[] { typeof(ModelSchemeID), typeof(ArmyPainterSchemeData) }, new[] { ArgumentType.Normal, ArgumentType.Out })]
   static void ByModel(ArmyPainterSchemeService __instance, ModelSchemeID schemeID, ref ArmyPainterSchemeData scheme, ref bool __result)
   {
+    using var perf = Perf.Measure(Perf.ColoursModel);
     try
     {
       var setup = SchemeExtras.BattleHook.CurrentSetup;
@@ -141,6 +148,11 @@ internal static class ArmyColours
         {
           scheme = ally;
         }
+        return;
+      }
+      // Both campaign switches off: the game's pick, without asking anything more (Dec 14, performance report).
+      if (!Plugin.Cfg.CampaignOwnScheme.Value && !Plugin.Cfg.CampaignOtherArmies.Value)
+      {
         return;
       }
       // Already one of yours (a slot's chosen scheme): left as it is.
@@ -173,6 +185,13 @@ internal static class ArmyColours
     || (setup.ScenarioModes & (ScenarioModes.Skirmish | ScenarioModes.TheLastStand | ScenarioModes.Multiplayer)) == 0;
 
   static bool Touchable(BattleSetup setup) => (setup.ScenarioModes & (ScenarioModes.Multiplayer | ScenarioModes.TheLastStand)) == 0;
+
+  /// <summary>A battle where units of another faction can be in your army (OtherFactionUnits): skirmish and mod battles
+  /// (not campaign, multiplayer or Last Stand), with your army not the Imperial Guard itself. Auto parts builds part masks
+  /// for the battle models of Guard units only then (Dec 14: it built them for the enemy Guard of a campaign mission,
+  /// ~3 s a model, 19 s of loading and ~0.85 GB of memory, with nothing of yours to draw).</summary>
+  internal static bool AllyUnitsPossible(BattleSetup setup) => Plugin.Cfg.OtherFactionUnits.Value && Touchable(setup) && !Story(setup)
+    && SlotOf(setup, (int)KingArt.Application.LoadingManager.DEFAULT_PLAYER_BATTLESLOTID)?.ChosenFaction is { } own && own != Faction.ImperialGuard;
 
   // Campaign picks per battle setup: (slot, faction) -> your scheme's id ("" for the game's own).
   static IntPtr _campaignSetup;
@@ -278,6 +297,7 @@ internal static class ArmyColours
   [HarmonyPrefix, HarmonyPatch(typeof(KingArt.Dow.Pool.ModelInstance), nameof(KingArt.Dow.Pool.ModelInstance.RefreshID), new[] { typeof(int), typeof(FactionSchemeID), typeof(string) })]
   static void Refresh(ref FactionSchemeID schemeID, string identifier)
   {
+    using var perf = Perf.Measure(Perf.ColoursKey);
     try
     {
       if (AllyKey(schemeID, identifier) is { } k)
@@ -294,6 +314,7 @@ internal static class ArmyColours
   [HarmonyPrefix, HarmonyPatch(typeof(KingArt.Dow.Pool.ModelInstance), nameof(KingArt.Dow.Pool.ModelInstance.RefreshID), new[] { typeof(FactionSchemeID) })]
   static void RefreshScheme(KingArt.Dow.Pool.ModelInstance __instance, ref FactionSchemeID schemeID)
   {
+    using var perf = Perf.Measure(Perf.ColoursKey);
     try
     {
       if (AllyKey(schemeID, __instance.SchemeID.Archetype) is { } k)
@@ -316,6 +337,7 @@ internal static class ArmyColours
 
   static void SwapKey(ref ModelSchemeID slot)
   {
+    using var perf = Perf.Measure(Perf.ColoursEntity);
     try
     {
       if (AllyKey(slot.FactionScheme, slot.Archetype) is { } k)

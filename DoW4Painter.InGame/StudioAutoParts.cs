@@ -57,6 +57,7 @@ internal static class AutoParts
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.Bake), new[] { typeof(KingArt.Rendering.DecalBaker.ModelRenderTexture), typeof(KingArt.Rendering.DecalBaker.RenderTextureContext) })]
   static void Baking(ArmyPainterModelBaker __instance)
   {
+    using var perf = Perf.Measure(Perf.AutoPartsBake);
     var md = __instance._modelData;
     if (md?.name == null)
     {
@@ -626,11 +627,14 @@ internal static class AutoParts
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.Allocate))]
   static void Allocating(ArmyPainterModelBaker __instance)
   {
+    using var perf = Perf.Measure(Perf.AutoPartsBake);
     try
     {
       var md = __instance._modelData;
-      // In the Painter its LOD0; in battles (OtherFactionUnits, experimental) the battle's LODs get parts too.
-      var battleLod = Plugin.Cfg.OtherFactionUnits.Value && SchemeExtras.BattleHook.CurrentSetup != null && md?.name != null && md.name.Contains("_LOD");
+      // In the Painter its LOD0; in battles (OtherFactionUnits, experimental) the battle's LODs get parts too, only where
+      // your army can have units of another faction (ArmyColours.AllyUnitsPossible).
+      var battleLod = md?.name != null && md.name.Contains("_LOD") && SchemeExtras.BattleHook.InBattle
+        && SchemeExtras.BattleHook.CurrentSetup is { } setup && ArmyColours.AllyUnitsPossible(setup);
       if (!Plugin.Cfg.ExtraUnits.Value || md?.name == null || !(md.name.EndsWith("_LOD0") || battleLod) || !Wanted(md.name))
       {
         return;

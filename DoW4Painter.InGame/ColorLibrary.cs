@@ -35,6 +35,7 @@ internal static class ColorLibrary
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.GetColors))]
   static void Colors(Il2CppSystem.Collections.Generic.List<ArmyPainterColorConfig> __result)
   {
+    using var perf = Perf.Measure(Perf.CitadelColours);
     if (!_done && __result != null && Plugin.Cfg.CitadelColors.Value)
     {
       Fill(__result);

@@ -17,6 +17,8 @@ internal class Driver : MonoBehaviour
 
   void Update()
   {
+    Perf.Resolve();
+    using var perf = Perf.Measure(Perf.FrameWork);
     Guard(DevBridge.Tick);
     Guard(SelfTest.Tick);
     Guard(Brush.Tick);
@@ -27,7 +29,11 @@ internal class Driver : MonoBehaviour
     }
   }
 
-  void LateUpdate() => Guard(Hud.Tick);
+  void LateUpdate()
+  {
+    using var perf = Perf.Measure(Perf.FrameWork);
+    Guard(Hud.Tick);
+  }
 
   void Watch()
   {

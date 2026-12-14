@@ -257,14 +257,30 @@ internal static class Game
 internal static class GameHooks
 {
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.OnUpdate))]
-  static void Updated(ArmyPainterViewModel __instance) => Game.Capture(__instance);
+  static void Updated(ArmyPainterViewModel __instance)
+  {
+    using var perf = Perf.Measure(Perf.PainterView);
+    Game.Capture(__instance);
+  }
 
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.LoadSelectedScheme))]
-  static void Loaded(ArmyPainterViewModel __instance) => Game.Capture(__instance);
+  static void Loaded(ArmyPainterViewModel __instance)
+  {
+    using var perf = Perf.Measure(Perf.PainterView);
+    Game.Capture(__instance);
+  }
 
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.SetPreviewDirty))]
-  static void Dirty(ArmyPainterViewModel __instance) => Game.Capture(__instance);
+  static void Dirty(ArmyPainterViewModel __instance)
+  {
+    using var perf = Perf.Measure(Perf.PainterView);
+    Game.Capture(__instance);
+  }
 
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSceneManager), nameof(ArmyPainterSceneManager.Update))]
-  static void SceneUpdated(ArmyPainterSceneManager __instance) => Game.CaptureScene(__instance);
+  static void SceneUpdated(ArmyPainterSceneManager __instance)
+  {
+    using var perf = Perf.Measure(Perf.SceneUpdate);
+    Game.CaptureScene(__instance);
+  }
 }

@@ -106,6 +106,7 @@ internal static partial class Studio
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterBrushDecal), nameof(ArmyPainterBrushDecal.Render))]
     static void Rendering(ArmyPainterBrushDecal __instance)
     {
+      using var perf = Perf.Measure(Perf.DecalRender);
       try
       {
         if (Brushes.TryGetValue(__instance.Pointer, out var f))
@@ -145,6 +146,7 @@ internal static partial class Studio
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeDecalValues), nameof(ArmyPainterSchemeDecalValues.GetDecalModifiers))]
     static void Built(ArmyPainterSchemeDecalValues __instance, string archetype, Il2CppSystem.Object __result)
     {
+      using var perf = Perf.Measure(Perf.DecalModifiers);
       // A battle builds its units' decals while it loads: the moment its armies are known (SchemeExtras.OnBattle).
       SchemeExtras.BattleHook.Read(true);
       if (DecalStore.Off())

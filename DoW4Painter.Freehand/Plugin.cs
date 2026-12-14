@@ -18,7 +18,7 @@ namespace DoW4Painter.Freehand;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.uriel1339.dow4painter.freehand";
-  public const string Version = "0.4.5";
+  public const string Version = "0.4.6";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -28,6 +28,7 @@ public class Plugin : BasePlugin
   {
     Logger = Log;
     Cfg = new Settings(Config);
+    Perf.PublishSettings();
     if (!Cfg.Enabled.Value)
     {
       // Off: no hooks at all, so other tests run on an unmodified game.

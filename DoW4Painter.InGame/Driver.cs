@@ -58,11 +58,46 @@ internal class Driver : MonoBehaviour
 
   void Update()
   {
+    // The performance report: the frame that just ended, then the mod's work in this one (Perf).
+    Perf.Frame();
+    var perf = Perf.Begin();
+    try
+    {
+      Tick();
+    }
+    finally
+    {
+      Perf.End(Perf.FrameWork, perf);
+    }
+  }
+
+  void Timed(int id, Action a)
+  {
+    var t = Perf.Begin();
+    Guard(a);
+    Perf.End(id, t);
+  }
+
+  void Tick()
+  {
+    if (Plugin.Cfg.Bare.Value)
+    {
+      // [Dev] Bare: the bridge and the report's screen names only.
+      FrameProbe.Tick();
+      Guard(DevBridge.Tick);
+      if (Time.unscaledTime >= _nextScan)
+      {
+        _nextScan = Time.unscaledTime + 0.5f;
+        Perf.SetScreen(SchemeExtras.BattleHook.Manager?.UiStateMachine?.CurrentStateId ?? "");
+      }
+      return;
+    }
     FrameProbe.Tick();
-    Guard(DevBridge.Tick);
-    Guard(RimLight.Tick);
-    Guard(BattleAnime.Tick);
-    Guard(Studio.Anime.BattleFrame);
+    Timed(Perf.DevBridgeTick, DevBridge.Tick);
+    Timed(Perf.RimLightTick, RimLight.Tick);
+    Timed(Perf.BattleAnimeTick, BattleAnime.Tick);
+    Timed(Perf.StudioAnimeBattle, Studio.Anime.BattleFrame);
+    var queued = Perf.Begin();
     while (MainQueue.TryDequeue(out var work))
     {
       Guard(work);
@@ -76,6 +111,7 @@ internal class Driver : MonoBehaviour
         Guard(due);
       }
     }
+    Perf.End(Perf.Queued, queued);
     // A screenshot run answers the game's pop-ups itself (it would otherwise keep redeeming behind one).
     // A screenshot run starting: the schemes the player has now are never cleaned up.
     var run = BrowserPanel.RunActive;
@@ -105,6 +141,7 @@ internal class Driver : MonoBehaviour
     if (Time.unscaledTime >= _nextScan)
     {
       _nextScan = Time.unscaledTime + 0.5f;
+      using var check = Perf.Measure(Perf.ScreenCheck);
       // The Painter is open while its Basic / Advanced tab bar is on screen.
       var open = false;
       // Each of these looks through the whole scene (~25 ms a look): run twice a second everywhere, they made a hitch
@@ -112,9 +149,10 @@ internal class Driver : MonoBehaviour
       // game screen it is for; before the main menu (no screen name yet) all run.
       var ui = SchemeExtras.BattleHook.Manager?.UiStateMachine?.CurrentStateId ?? "";
       var any = ui == "" || OldScans;
+      Perf.SetScreen(ui);
       if (any || ui.Contains("Painter"))
       {
-        Guard(() => open = PainterTab.Ensure());
+        Timed(Perf.PainterTabScan, () => open = PainterTab.Ensure());
       }
       else
       {
@@ -122,7 +160,7 @@ internal class Driver : MonoBehaviour
       }
       if (any || ui.Contains("Campaign"))
       {
-        Guard(CampaignSwitch.Tick);
+        Timed(Perf.CampaignScan, CampaignSwitch.Tick);
       }
       else
       {
@@ -167,6 +205,7 @@ internal class Driver : MonoBehaviour
     {
       return;
     }
+    using var painter = Perf.Measure(Perf.PainterOpen);
     Guard(PaletteSection.EveryFrame);
     Guard(NativePanel.EveryFrame);
     if (NativePanel.Visible)
@@ -330,6 +369,7 @@ internal class Driver : MonoBehaviour
   {
     if (_painterOpen)
     {
+      using var late = Perf.Measure(Perf.LateWork);
       Guard(Studio.FollowStage);
       Guard(Studio.Pose.Tick);
       Guard(Studio.TPose.Hold);

@@ -648,6 +648,9 @@ internal static class DevBridge
           return "measuring " + arg + " s";
         }
         return FrameProbe.Report();
+      case "perf":
+        // perf: the performance report now (also written to BepInEx/DoW4Painter-performance.txt)
+        return Perf.Write();
       case "decalonly":
       {
         // decalonly x y: the picked decal only on the part at the screen point (from the top left)

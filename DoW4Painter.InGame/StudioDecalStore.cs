@@ -491,22 +491,32 @@ internal static partial class Studio
     }
 
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeData), nameof(ArmyPainterSchemeData.LoadArchetypeData))]
-    static void LoadingArchetypes(ArmyPainterSchemeData __instance, out Dictionary<string, List<Place>>? __state) => __state = Keep(__instance);
+    static void LoadingArchetypes(ArmyPainterSchemeData __instance, out Dictionary<string, List<Place>>? __state)
+    {
+      using var perf = Perf.Measure(Perf.SchemeLoad);
+      __state = Keep(__instance);
+    }
 
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeData), nameof(ArmyPainterSchemeData.LoadArchetypeData))]
     static void Loaded(ArmyPainterSchemeData __instance, Dictionary<string, List<Place>>? __state)
     {
+      using var perf = Perf.Measure(Perf.SchemeLoad);
       Lay(__instance);
       Relay(__instance, __state, "loaded unit data into");
       PutBack(__instance, __state, "loaded unit data into");
     }
 
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeData), nameof(ArmyPainterSchemeData.Deserialize))]
-    static void Reading(ArmyPainterSchemeData __instance, out Dictionary<string, List<Place>>? __state) => __state = Keep(__instance);
+    static void Reading(ArmyPainterSchemeData __instance, out Dictionary<string, List<Place>>? __state)
+    {
+      using var perf = Perf.Measure(Perf.SchemeLoad);
+      __state = Keep(__instance);
+    }
 
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeData), nameof(ArmyPainterSchemeData.Deserialize))]
     static void Read(ArmyPainterSchemeData __instance, Dictionary<string, List<Place>>? __state)
     {
+      using var perf = Perf.Measure(Perf.SchemeLoad);
       Lay(__instance);
       Relay(__instance, __state, "read");
       PutBack(__instance, __state, "read");
@@ -872,14 +882,23 @@ internal static partial class Studio
     static ArmyPainterSchemeDecalValues? _reading;
 
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeDecalValues), nameof(ArmyPainterSchemeDecalValues.DeSerialize))]
-    static void ReadingDecals(ArmyPainterSchemeDecalValues __instance) => _reading = __instance;
+    static void ReadingDecals(ArmyPainterSchemeDecalValues __instance)
+    {
+      using var perf = Perf.Measure(Perf.SchemeLoad);
+      _reading = __instance;
+    }
 
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeDecalValues), nameof(ArmyPainterSchemeDecalValues.DeSerialize))]
-    static void ReadDecals() => _reading = null;
+    static void ReadDecals()
+    {
+      using var perf = Perf.Measure(Perf.SchemeLoad);
+      _reading = null;
+    }
 
     [HarmonyPostfix, HarmonyPatch(typeof(SerializedBaseDecalStyle), nameof(SerializedBaseDecalStyle.DeSerialize))]
     static void ReadStyle(SerializedBaseDecalStyle __instance)
     {
+      using var perf = Perf.Measure(Perf.SchemeLoad);
       try
       {
         var defined = _reading?._definedDecals;
@@ -929,13 +948,21 @@ internal static partial class Studio
     }
 
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.TryGetMultiplayerBattleScheme))]
-    static void UnpackingBattle() => _foreign++;
+    static void UnpackingBattle()
+    {
+      using var perf = Perf.Measure(Perf.SchemePack);
+      _foreign++;
+    }
 
     [HarmonyFinalizer, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.TryGetMultiplayerBattleScheme))]
     static void UnpackedBattle() => _foreign = Math.Max(0, _foreign - 1);
 
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.TryGetCompressedLobbyScheme))]
-    static void UnpackingLobby() => _foreign++;
+    static void UnpackingLobby()
+    {
+      using var perf = Perf.Measure(Perf.SchemePack);
+      _foreign++;
+    }
 
     [HarmonyFinalizer, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.TryGetCompressedLobbyScheme))]
     static void UnpackedLobby() => _foreign = Math.Max(0, _foreign - 1);
@@ -944,6 +971,7 @@ internal static partial class Studio
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.GetCompressedSchemeAsBytes))]
     static void Packed(ArmyPainterSchemeService __instance, ArmyPainterSchemeData scheme, ref Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte> __result)
     {
+      using var perf = Perf.Measure(Perf.SchemePack);
       if (_packing || __result == null || scheme?.Identifier is not { } id || !All.ContainsKey(id))
       {
         return;
@@ -1136,6 +1164,7 @@ internal static partial class Studio
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeDecalValues), nameof(ArmyPainterSchemeDecalValues.GetDecalModifiers))]
     static void Building(ArmyPainterSchemeDecalValues __instance, string archetype)
     {
+      using var perf = Perf.Measure(Perf.DecalModifiers);
       try
       {
         if (Editing(__instance))

@@ -84,16 +84,32 @@ internal static class Bake
   }
 
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.Bake), new[] { typeof(ModelRenderTexture), typeof(RenderTextureContext) })]
-  static void Baking(ArmyPainterModelBaker __instance) => Begin(__instance);
+  static void Baking(ArmyPainterModelBaker __instance)
+  {
+    using var perf = Perf.Measure(Perf.Bakes);
+    Begin(__instance);
+  }
 
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.Bake), new[] { typeof(ModelRenderTexture), typeof(RenderTextureContext) })]
-  static void Baked() => _baking = 1f;
+  static void Baked()
+  {
+    using var perf = Perf.Measure(Perf.Bakes);
+    _baking = 1f;
+  }
 
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.RenderCallback))]
-  static void Rendering(ArmyPainterModelBaker __instance) => Begin(__instance);
+  static void Rendering(ArmyPainterModelBaker __instance)
+  {
+    using var perf = Perf.Measure(Perf.Bakes);
+    Begin(__instance);
+  }
 
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.RenderCallback))]
-  static void Rendered() => _baking = 1f;
+  static void Rendered()
+  {
+    using var perf = Perf.Measure(Perf.Bakes);
+    _baking = 1f;
+  }
 
   // Upsampled copies of the model's maps (source texture -> copy), made once per texture.
   static readonly Dictionary<IntPtr, RenderTexture> Copies = new();
@@ -132,6 +148,7 @@ internal static class Bake
   [HarmonyPrefix, HarmonyPatch(typeof(MaskTileCulling), nameof(MaskTileCulling.Bind))]
   static void TileGrid(int width, int height, ref MaskTileCulling.TileResolution tileSize, ref Texture2D texture)
   {
+    using var perf = Perf.Measure(Perf.BakeTiles);
     if (_baking <= 1.01f || texture == null)
     {
       return;
@@ -188,6 +205,7 @@ internal static class Bake
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.Allocate))]
   static void Allocate(ArmyPainterModelBaker __instance, Material materialTemplate)
   {
+    using var perf = Perf.Measure(Perf.Bakes);
     var factor = Mathf.Min(Factor, 2f);
     if (factor <= 1.01f || !_inPainter || Studio.Parade.Busy || __instance._modelData?.name?.EndsWith("_LOD0") != true)
     {

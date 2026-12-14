@@ -19,7 +19,7 @@ namespace DoW4Painter.InGame;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.9.3";
+  public const string Version = "0.9.4";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -35,6 +35,15 @@ public class Plugin : BasePlugin
     Cfg = new Settings(Config);
     ClassInjector.RegisterTypeInIl2Cpp<Driver>();
     var harmony = new Harmony(Guid);
+    if (Cfg.Bare.Value)
+    {
+      // Dev A/B (performance): only the game-screen hooks (two loading steps) and the per-frame report + bridge.
+      harmony.PatchAll(typeof(SchemeExtras.BattleHook));
+      Perf.Publish();
+      AddComponent<Driver>();
+      Logger.LogWarning($"DoW4 Painter In-Game {Version} loaded BARE ([Dev] Bare = true): no features, no hooks.");
+      return;
+    }
     harmony.PatchAll(typeof(SharingHooks));
     try
     {
@@ -128,6 +137,18 @@ public class Plugin : BasePlugin
         Logger.LogWarning("Probe hooks unavailable: " + e.Message);
       }
     }
+    Perf.Publish();
+    if (Cfg.PerfSearches.Value)
+    {
+      try
+      {
+        Searches.Patch(harmony);
+      }
+      catch (Exception e)
+      {
+        Logger.LogWarning("Search trace unavailable: " + e.Message);
+      }
+    }
     AddComponent<Driver>();
     Logger.LogInfo($"DoW4 Painter In-Game {Version} loaded. Site: {Cfg.Site.Value}");
   }
@@ -176,6 +197,9 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> CommunityPalette;
   internal readonly ConfigEntry<bool> PatternSurface;
   internal readonly ConfigEntry<bool> DevBridge;
+  internal readonly ConfigEntry<bool> PerfReport;
+  internal readonly ConfigEntry<bool> PerfSearches;
+  internal readonly ConfigEntry<bool> Bare;
   internal readonly ConfigEntry<bool> CampaignOwnScheme;
   internal readonly ConfigEntry<bool> CampaignOtherArmies;
   internal readonly ConfigEntry<bool> AiRandomSchemes;
@@ -259,6 +283,9 @@ internal sealed class Settings
     CitadelColors = c.Bind("Painter", "CitadelColors", true, "Adds the Citadel paint colours at the end of the Painter's colour list, and the Citadel Palette (a ready-made style per paint) above My Palette.");
     PatternSurface = c.Bind("Painter", "PatternSurface", true, "Adds the game's hidden Pattern surface type (a texture pattern in two colours) to the style editor's surface types. Experimental.");
     CommunityPalette = c.Bind("Painter", "CommunityPalette", true, "Shows the Community Palette (ready-made styles from dow4painter.com) above My Palette.");
+    PerfReport = c.Bind("Performance", "Report", true, "Writes BepInEx/DoW4Painter-performance.txt (next to LogOutput.log): frame times per game screen (campaign battle, skirmish, menus, Painter) and what the mod's own work costs there. Updated once a minute and after each battle; send it with FPS reports.");
+    Bare = c.Bind("Dev", "Bare", false, D("For testing the mod's cost: true loads nothing but the dev bridge and the performance report (no features, no hooks).", null, Adv, Restart));
+    PerfSearches = c.Bind("Performance", "TraceSearches", false, D("Also times every scene-wide search (FindObjectsByType, GameObject.Find, ...) of every plugin and the game, and names who asked, in the performance report. Finds a mod that stutters on a timer. Costs a little itself: on only to look for a stutter.", null, Restart));
     DevBridge = c.Bind("Dev", "Bridge", false, D("For testing the mod: run commands from BepInEx/config/DoW4Painter/dev-cmd.txt (see DevBridge.cs).", null, Adv, Restart));
     OpenUploadOnNewCode = c.Bind("Sharing", "OpenUploadOnNewCode", true, "After you create a scheme code, open Upload with it filled in.");
     AutoRedeem = c.Bind("Sharing", "AutoRedeem", false, "Press Redeem automatically after a code from the site is put in the Redeem box.");
