@@ -345,7 +345,6 @@ internal static class DevBridge
         return string.Join("\n", Units.Added.Where(x => x.StartsWith("inject")));
       }
       case "maskclean": return string.Join(" | ", MaskClean.Report);
-      case "decalfit": return Studio.Decals.FitToSelection();
       case "selectat":
       {
         // selectat <x> <y> [add]: the Painter selects the part at the screen point (from the top left), as a click does
@@ -630,7 +629,7 @@ internal static class DevBridge
         var open = PainterTab.Ensure();
         var tab = sw.Elapsed.TotalMilliseconds;
         sw.Restart();
-        CampaignSwitch.Tick();
+        CampaignSwitch.Tick(SchemeExtras.BattleHook.Manager?.UiStateMachine?.CurrentStateId ?? "");
         var camp = sw.Elapsed.TotalMilliseconds;
         return $"{textCount} texts found in {find:0.0} ms; painter tab {tab:0.0} ms (open {open}); campaign {camp:0.0} ms";
       }

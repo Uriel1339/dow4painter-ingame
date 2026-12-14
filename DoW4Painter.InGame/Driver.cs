@@ -25,6 +25,7 @@ internal class Driver : MonoBehaviour
   internal static void RunLater(float seconds, Action a) => RunOnMain(() => Later.Add((Time.unscaledTime + seconds, a)));
 
   float _nextScan;
+  float _nextBlindScan;
   /// <summary>Dev (bridge "oldscans on"): the screen scans run on every screen, as before 0.9.1, to compare.</summary>
   internal static bool OldScans;
   bool _painterOpen;
@@ -150,21 +151,35 @@ internal class Driver : MonoBehaviour
       var ui = SchemeExtras.BattleHook.Manager?.UiStateMachine?.CurrentStateId ?? "";
       var any = ui == "" || OldScans;
       Perf.SetScreen(ui);
-      if (any || ui.Contains("Painter"))
+      // No screen name yet (the game starting, a minute or more): the scans find nothing there, so every 5 s instead of
+      // twice a second (Dan [RC]'s report, Dec 14: 52 ms twice a second while his game started).
+      var blind = ui == "" && !OldScans;
+      if (!blind || Time.unscaledTime >= _nextBlindScan)
       {
-        Timed(Perf.PainterTabScan, () => open = PainterTab.Ensure());
+        if (blind)
+        {
+          _nextBlindScan = Time.unscaledTime + 5f;
+        }
+        if (any || ui.Contains("Painter"))
+        {
+          Timed(Perf.PainterTabScan, () => open = PainterTab.Ensure());
+        }
+        else
+        {
+          PainterTab.Hide();
+        }
+        if (any || ui.Contains("Campaign"))
+        {
+          Timed(Perf.CampaignScan, () => CampaignSwitch.Tick(ui));
+        }
+        else
+        {
+          CampaignSwitch.Hide();
+        }
       }
       else
       {
-        PainterTab.Hide();
-      }
-      if (any || ui.Contains("Campaign"))
-      {
-        Timed(Perf.CampaignScan, CampaignSwitch.Tick);
-      }
-      else
-      {
-        CampaignSwitch.Hide();
+        open = _painterOpen;
       }
       _painterOpen = open;
       if (!open)

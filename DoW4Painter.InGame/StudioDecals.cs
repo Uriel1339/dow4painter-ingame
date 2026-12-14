@@ -1060,57 +1060,6 @@ internal static partial class Studio
       return $"The decal now shows only on {Parts.PartName(part)}; Undo brings the rest back";
     }
 
-    /// <summary>The picked decal shows only on the parts selected in the Painter (Dan [RC], Dec 10: "I select this
-    /// shield, and it would only apply to that shield"): its masks skip every body part and material type the selection
-    /// doesn't have.</summary>
-    internal static string FitToSelection()
-    {
-      if (Blocked != "")
-      {
-        return Blocked;
-      }
-      var selected = Scene?.GetSelectedBodyParts();
-      if (selected == null || selected.Count == 0)
-      {
-        return "Select the parts in the Painter first (Ring: Off and the brush off, then click them), then press this again";
-      }
-      if (Changing(Picked) is not { } t)
-      {
-        return "Pick a decal first";
-      }
-      // The selection has to include the part under the decal: a click inside the gold ring drags the decal and selects
-      // nothing, so the selection from before decided and the decal vanished (Andreas, Dec 10: "when clicking the button
-      // the decal disappears altogether even though it lays on top of the selected area").
-      var under = ~(int)t.BodyPartMask;
-      var single = (int)t.BodyPartMask != 0 && (under & (under - 1)) == 0;
-      var covers = false;
-      for (var i = 0; i < selected.Count; i++)
-      {
-        covers |= !single || (under & (1 << selected[i].x)) != 0;
-      }
-      if (!covers)
-      {
-        return "None of the selected parts is under this decal. Turn the ring off (Ring: Off), click the parts it should stay on, then press this again";
-      }
-      int bodies = 0, materials = 0;
-      var parts = new List<string>();
-      for (var i = 0; i < selected.Count; i++)
-      {
-        bodies |= 1 << selected[i].x;
-        materials |= 1 << selected[i].y;
-        if (parts.Count < 12)
-        {
-          parts.Add($"{selected[i].x}/{selected[i].y} (game masks {(int)Scene!.GetBodyPartMask(selected[i].x):X8}/{(int)Scene.GetMaterialTypeMask(selected[i].y):X8})");
-        }
-      }
-      t.BodyPartMask = (MaskFlag32)~bodies;
-      t.MaterialTypeMask = (MaskFlag32)~materials;
-      Fitted[FitKey(t)] = (int)t.BodyPartMask;
-      Plugin.Logger.LogInfo($"Decals: {t.TargetIdentifier} fitted to {selected.Count} selected parts {string.Join(", ", parts)}: body {(int)t.BodyPartMask:X8} material {(int)t.MaterialTypeMask:X8}");
-      Rebake();
-      return $"The decal now shows only on the {selected.Count} selected part{(selected.Count == 1 ? "" : "s")}; Undo brings the rest back";
-    }
-
     /// <summary>In and Out: the decal moves along its own facing, into or off the surface (Shift: bigger steps). The offset is
     /// kept per place, and moving, turning or resizing (which centre the projection on the surface again) adds it back
     /// (Dan [RC], Dec 13: "the in and out thing resets when moving").</summary>

@@ -311,18 +311,37 @@ internal static class Perf
       text = "DoW4 Painter performance report failed: " + e;
     }
     var path = FilePath;
+    var draft = text;
     ThreadPool.QueueUserWorkItem(_ =>
     {
       try
       {
-        File.WriteAllText(path, text);
+        File.WriteAllText(path, draft.Replace(ProcessMark, ProcessMemory()));
       }
       catch (Exception e)
       {
         Plugin.Logger.LogWarning("Performance report not written: " + e.Message);
       }
     });
-    return text;
+    return text.Replace(ProcessMark, "(in the file)");
+  }
+
+  // The game process's memory: Windows answers it by listing every process on the PC, 30-200 ms (27-59 ms on Andreas's
+  // PC with 459 processes). Asked on the worker that writes the file, not on the game's main thread (Dan [RC]'s report,
+  // Dec 14: a 228 ms frame as the report was written).
+  const string ProcessMark = "\u0001process\u0001";
+
+  static string ProcessMemory()
+  {
+    try
+    {
+      using var p = Process.GetCurrentProcess();
+      return $"{p.PrivateMemorySize64 / 1073741824.0:0.0} GB private, {p.WorkingSet64 / 1073741824.0:0.0} GB in RAM";
+    }
+    catch (Exception e)
+    {
+      return e.Message;
+    }
   }
 
   internal static string Report()
@@ -434,8 +453,7 @@ internal static class Perf
     (_gc0, _gc1, _gc2, _alloc) = (gc0, gc1, gc2, alloc);
     try
     {
-      using var p = Process.GetCurrentProcess();
-      b.AppendLine($"Game process: {p.PrivateMemorySize64 / 1073741824.0:0.0} GB private, {p.WorkingSet64 / 1073741824.0:0.0} GB in RAM; game heap {Il2CppSystem.GC.GetTotalMemory(false) / 1048576.0:0} MB, game collections {Il2CppSystem.GC.CollectionCount(0)}");
+      b.AppendLine($"Game process: {ProcessMark}; game heap {Il2CppSystem.GC.GetTotalMemory(false) / 1048576.0:0} MB, game collections {Il2CppSystem.GC.CollectionCount(0)}");
     }
     catch (Exception e)
     {

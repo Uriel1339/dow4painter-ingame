@@ -31,9 +31,9 @@ internal static class CampaignSwitch
   }
 
   /// <summary>Twice a second on the campaign screens: shown while a campaign view is up.</summary>
-  internal static void Tick()
+  internal static void Tick(string ui)
   {
-    if (!CampaignScreen())
+    if (!CampaignScreen(ui))
     {
       Hide();
       return;
@@ -46,18 +46,50 @@ internal static class CampaignSwitch
     Refresh();
   }
 
-  static bool CampaignScreen() => Showing(Il2CppType.Of<CampaignSelectionView>()) || Showing(Il2CppType.Of<CampaignMissionSelectionView>());
+  // The campaign view found last, checked directly: a scene-wide look for one costs 20-45 ms on slower PCs (Dan [RC]'s
+  // report, Dec 14: 33-44 ms twice a second on the campaign screens, a stutter on the half second). New looks: on every
+  // tick for 3 s after the game's screen changes (the view comes up a moment after the screen name), then every 10 s
+  // while none is up.
+  static Behaviour? _view;
+  static string? _screen;
+  static float _lookUntil;
+  static float _nextLook;
 
-  static bool Showing(Il2CppSystem.Type type)
+  static bool CampaignScreen(string ui)
+  {
+    if (_view != null && !_view.WasCollected && _view.isActiveAndEnabled)
+    {
+      return true;
+    }
+    var now = Time.unscaledTime;
+    if (ui != _screen)
+    {
+      _screen = ui;
+      _lookUntil = now + 3f;
+    }
+    if (now > _lookUntil && now < _nextLook)
+    {
+      return false;
+    }
+    _nextLook = now + 10f;
+    // the screen's own view first: each look is a scene-wide search, so the other one only when that finds nothing
+    var campaign = Il2CppType.Of<CampaignSelectionView>();
+    var mission = Il2CppType.Of<CampaignMissionSelectionView>();
+    var missionFirst = ui.Contains("Mission");
+    _view = Showing(missionFirst ? mission : campaign) ?? Showing(missionFirst ? campaign : mission);
+    return _view != null;
+  }
+
+  static Behaviour? Showing(Il2CppSystem.Type type)
   {
     foreach (var o in Object.FindObjectsByType(type, FindObjectsSortMode.None))
     {
-      if (o.TryCast<Behaviour>() is { isActiveAndEnabled: true })
+      if (o.TryCast<Behaviour>() is { isActiveAndEnabled: true } view)
       {
-        return true;
+        return view;
       }
     }
-    return false;
+    return null;
   }
 
   static void Build()

@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -20,6 +21,7 @@ public static class UpdateCheck
   /// <param name="installed">The installed version; read from the plugin DLL when null.</param>
   public static void Run(string gameRoot, string stampFile, TimeSpan every, Action<string> info, Action<string> warn, Version? installed = null)
   {
+    var stamped = false;
     try
     {
       Cleanup(gameRoot);
@@ -34,13 +36,11 @@ public static class UpdateCheck
       }
       Directory.CreateDirectory(Path.GetDirectoryName(stampFile)!);
       File.WriteAllText(stampFile, DateTime.UtcNow.ToString("o"));
+      stamped = true;
 
       var current = Norm(installed ?? AssemblyName.GetAssemblyName(dll).Version ?? new Version(0, 0, 0));
-      using var api = Client(TimeSpan.FromSeconds(3), current);
-      using var doc = JsonDocument.Parse(api.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest").GetAwaiter().GetResult());
-      var release = doc.RootElement;
-      var tag = release.GetProperty("tag_name").GetString() ?? "";
-      if (!Version.TryParse(tag.TrimStart('v', 'V'), out var parsed) || Norm(parsed) <= current)
+      var release = Latest(current, info);
+      if (!Version.TryParse(release.Tag.TrimStart('v', 'V'), out var parsed) || Norm(parsed) <= current)
       {
         info($"DoW4 Painter In-Game {current} is up to date");
         return;
@@ -48,12 +48,20 @@ public static class UpdateCheck
       var latest = Norm(parsed);
       var name = $"DoW4Painter-InGame-{latest}.zip";
       string? url = null, digest = null;
-      foreach (var a in release.GetProperty("assets").EnumerateArray())
+      if (release.Assets == null)
       {
-        if (a.GetProperty("name").GetString() == name)
+        // Read from the release page: the asset's address is the release's download address.
+        url = $"https://github.com/{Repo}/releases/download/{Uri.EscapeDataString(release.Tag)}/{name}";
+      }
+      else
+      {
+        foreach (var a in release.Assets)
         {
-          url = a.GetProperty("browser_download_url").GetString();
-          digest = a.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+          if (a.Name == name)
+          {
+            url = a.Url;
+            digest = a.Digest;
+          }
         }
       }
       if (url == null || !url.StartsWith($"https://github.com/{Repo}/releases/download/", StringComparison.Ordinal))
@@ -61,7 +69,7 @@ public static class UpdateCheck
         warn($"Update to {latest}: the release has no {name}");
         return;
       }
-      var notes = release.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
+      var notes = release.Notes;
       var m = Regex.Match(notes, Regex.Escape(name) + @"`?:\s*`?([0-9a-fA-F]{64})");
       var want = m.Success ? m.Groups[1].Value.ToLowerInvariant()
         : digest != null && digest.StartsWith("sha256:", StringComparison.Ordinal) ? digest[7..].ToLowerInvariant() : null;
@@ -82,8 +90,77 @@ public static class UpdateCheck
     }
     catch (Exception ex)
     {
-      warn("Update check skipped: " + ex.Message);
+      warn("Update check skipped: " + ex.Message + (stamped ? "; next try in an hour" : ""));
+      if (stamped)
+      {
+        // A failed check is tried again in an hour, not after the full wait (Dan [RC], Dec 14: GitHub's rate limit kept
+        // him on 0.9.3 after 0.9.4 was out).
+        try
+        {
+          File.SetLastWriteTimeUtc(stampFile, DateTime.UtcNow - every + TimeSpan.FromHours(1));
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+        }
+      }
     }
+  }
+
+  sealed record Asset(string? Name, string? Url, string? Digest);
+
+  sealed record Release(string Tag, string Notes, List<Asset>? Assets);
+
+  /// <summary>The latest release: from GitHub's API, else (its 60 calls an hour per address used up, or the API down)
+  /// from github.com itself: the tag from the latest-release address, the notes from the release page.</summary>
+  static Release Latest(Version current, Action<string> info)
+  {
+    try
+    {
+      using var api = Client(TimeSpan.FromSeconds(3), current);
+      using var doc = JsonDocument.Parse(api.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest").GetAwaiter().GetResult());
+      var r = doc.RootElement;
+      var assets = r.GetProperty("assets").EnumerateArray().Select(a => new Asset(
+        a.GetProperty("name").GetString(),
+        a.GetProperty("browser_download_url").GetString(),
+        a.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null)).ToList();
+      return new Release(r.GetProperty("tag_name").GetString() ?? "", r.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "", assets);
+    }
+    catch (Exception apiError)
+    {
+      try
+      {
+        var release = FromPage(current);
+        info($"GitHub's API refused the update check ({apiError.Message}); read the release page instead");
+        return release;
+      }
+      catch (Exception pageError)
+      {
+        throw new HttpRequestException($"{apiError.Message}; release page: {pageError.Message}");
+      }
+    }
+  }
+
+  static Release FromPage(Version current)
+  {
+    string tag;
+    using (var handler = new HttpClientHandler { AllowAutoRedirect = false })
+    using (var c = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) })
+    {
+      c.DefaultRequestHeaders.UserAgent.ParseAdd("DoW4Painter-Updater/" + current);
+      using var r = c.GetAsync($"https://github.com/{Repo}/releases/latest").GetAwaiter().GetResult();
+      var to = r.Headers.Location?.ToString() ?? throw new HttpRequestException($"no latest release ({(int)r.StatusCode})");
+      var m = Regex.Match(to, @"/releases/tag/([^/?#]+)$");
+      if (!m.Success)
+      {
+        throw new HttpRequestException("no latest release tag in " + to);
+      }
+      tag = Uri.UnescapeDataString(m.Groups[1].Value);
+    }
+    using var page = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+    page.DefaultRequestHeaders.UserAgent.ParseAdd("DoW4Painter-Updater/" + current);
+    var html = page.GetStringAsync($"https://github.com/{Repo}/releases/tag/{Uri.EscapeDataString(tag)}").GetAwaiter().GetResult();
+    // The notes as text, for the SHA-256 line ("DoW4Painter-InGame-x.y.z.zip: <sha256>").
+    return new Release(tag, WebUtility.HtmlDecode(Regex.Replace(html, "<[^>]+>", "")), null);
   }
 
   static Version Norm(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build));

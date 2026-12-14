@@ -783,8 +783,6 @@ internal static class StudioPanel
     Btn(ownRow, "Give this decal its own colours", () => Say(Studio.Decals.OwnColours()), 0, Look.Normal);
     var armyColoursRow = Row(decals, 26);
     Btn(armyColoursRow, "Back to the army decal's colours", () => Say(Studio.Decals.ArmyColours()), 0, Look.Normal);
-    var fitRow = Row(decals, 26);
-    Btn(fitRow, "Only on the parts selected in the Painter", () => Say(Studio.Decals.FitToSelection()), 0, Look.Normal);
     var decalWhere = Row(decals, 26);
     _decalResetLabel = Btn(decalWhere, "Reset", () => Studio.Decals.Act(Studio.Decals.Reset), 0, Look.Normal).label;
     _decalMoveLabel = Btn(decalWhere, "Move to click", () => Studio.DecalPlace.Arm("move"), 0, Look.Normal).label;

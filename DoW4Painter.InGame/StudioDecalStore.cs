@@ -55,6 +55,8 @@ internal static partial class Studio
       // How far the player pushed the decal in (+) or out (-) along its facing with In / Out, in metres; kept when the
       // decal is moved or resized (Dan [RC], Dec 13: "the in and out thing resets when moving"; absent before 0.9.2).
       public float? Sink { get; set; }
+
+      internal Place Clone() => (Place)MemberwiseClone();
     }
 
     // Own types (per scheme) whose colours are the player's own, not the army-wide type's: "<scheme id>|<type id>".
@@ -120,7 +122,7 @@ internal static partial class Studio
     /// <summary>Records of schemes whose save file is gone (deleted in the game) are dropped.</summary>
     static void Prune()
     {
-      var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DawnOfWar4", "Schemes");
+      var dir = SchemesDir;
       if (!Directory.Exists(dir))
       {
         return;
@@ -178,11 +180,96 @@ internal static partial class Studio
       }
     }
 
+    // Every unit type of the edited copy as the player pressed Save (SnapshotAll). The game then writes the scheme, reads
+    // it back and builds its decals; the record laid over it then (the one from before this edit) put the old places back
+    // before the save was seen (0.9.5 test, Dec 14: a moved decal was saved where it had been). So the record is held back
+    // from that scheme until the save is on record (HeldBack), and laid again after it (ReLay).
+    static Dictionary<string, List<Place>>? _atSave;
+    static string? _atSaveId;
+    static long _atSaveAt;
+
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.SaveScheme))]
-    static void Saving() => _saving = true;
+    static void Saving(ArmyPainterViewModel __instance) => Capture(__instance);
 
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.SaveSchemeAsync))]
-    static void SavingAsync() => _saving = true;
+    static void SavingAsync(ArmyPainterViewModel __instance) => Capture(__instance);
+
+    static void Capture(ArmyPainterViewModel p)
+    {
+      _saving = true;
+      try
+      {
+        var working = p._workingScheme ?? (_editingScheme is { WasCollected: false } ed ? ed : null);
+        if (working?.DecalValues is not { } values || string.IsNullOrEmpty(working.Identifier))
+        {
+          return;
+        }
+        _atSave = SnapshotAll(values, working.Identifier);
+        _atSaveId = working.Identifier;
+        _atSaveAt = Environment.TickCount64;
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Decals: " + e.Message);
+      }
+    }
+
+    // A save of this scheme under way (at most 15 s): its record from before the save stays off it.
+    static bool HeldBack(string? id) => id != null && id == _atSaveId && Environment.TickCount64 - _atSaveAt < 15000;
+
+    /// <summary>Every unit type of a scheme's decal values as a record, unit type by unit type.</summary>
+    static Dictionary<string, List<Place>> SnapshotAll(ArmyPainterSchemeDecalValues values, string id)
+    {
+      All.TryGetValue(id, out var scheme);
+      var all = new Dictionary<string, List<Place>>();
+      if (values._archetypeDecalTargets is { } byUnit)
+      {
+        foreach (var entry in byUnit)
+        {
+          if (!string.IsNullOrEmpty(entry.Key) && entry.Value?._decalTargets?.Writable is { } list)
+          {
+            List<Place>? before = null;
+            scheme?.TryGetValue(entry.Key, out before);
+            all[entry.Key] = Snapshot(values, entry.Key, list, before, id);
+          }
+        }
+      }
+      foreach (var archetype in Touched)
+      {
+        if (!all.ContainsKey(archetype) && values.TryGetArchetypeDecalData(archetype, out var ad) && ad?._decalTargets?.Writable is { } list)
+        {
+          List<Place>? before = null;
+          scheme?.TryGetValue(archetype, out before);
+          all[archetype] = Snapshot(values, archetype, list, before, id);
+        }
+      }
+      return all;
+    }
+
+    /// <summary>After a save: the record as it is now laid on the saved scheme and on the Painter's copy of it.</summary>
+    static void ReLay(ArmyPainterViewModel p, ArmyPainterSchemeData? saved, string? held)
+    {
+      var laid = false;
+      var logged = new HashSet<string>();
+      var heldScheme = held != null ? p.ArmyPainterSchemeService?.GetCustomScheme(held) : null;
+      foreach (var s in new[] { saved, heldScheme, p._workingScheme })
+      {
+        if (s?.Identifier is { } id && (id == saved?.Identifier || id == held) && All.ContainsKey(id))
+        {
+          // Logged once per save.
+          if (logged.Add(id))
+          {
+            Logged.Remove("lay|" + id);
+          }
+          Lay(s);
+          laid = true;
+        }
+      }
+      if (laid)
+      {
+        p.SetPreviewDirty();
+      }
+    }
 
     /// <summary>A recorded place's finish (DecalFinish), or null.</summary>
     internal static float[]? FinishOf(string schemeId, string archetype, string target, string style) =>
@@ -195,7 +282,10 @@ internal static partial class Studio
 
     /// <summary>A scheme's record as JSON (unit -> places), for the site; null when there is none.</summary>
     internal static string? Export(string schemeId) =>
-      All.TryGetValue(schemeId, out var units) && units.Count > 0 ? JsonSerializer.Serialize(units) : null;
+      All.TryGetValue(schemeId, out var units) && units.Count > 0 ? JsonSerializer.Serialize(units, Compact) : null;
+
+    // Fields a place doesn't have are left out: smaller uploads, and the site's check sees only the fields that are set.
+    static readonly JsonSerializerOptions Compact = new() { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
 
     /// <summary>A scheme's record onto its copy (SchemeCopy). Returns the unit types copied.</summary>
     internal static int Copy(string from, string to) => Export(from) is { } json ? Import(to, json) : 0;
@@ -229,14 +319,24 @@ internal static partial class Studio
     {
       DecalShare.Tick();
       var p = Painter;
-      if (p == null || p.InEditMode)
+      if (p == null)
       {
         return;
       }
-      if (_saving && Touched.Count > 0)
+      DropGone(p);
+      if (p.InEditMode)
       {
-        Commit(p);
+        return;
+      }
+      // Every save, with or without decal edits in the Studio: the whole scheme's decals are checked against the record.
+      if (_saving)
+      {
+        var saved = Commit(p);
         _committed = true;
+        var held = _atSaveId;
+        _atSave = null;
+        _atSaveId = null;
+        ReLay(p, saved, held);
       }
       _saving = false;
       if (_editing != IntPtr.Zero)
@@ -262,19 +362,136 @@ internal static partial class Studio
 
     static bool _committed;
 
-    /// <summary>A deleted scheme's record goes too (the game's own delete, after its confirmation).</summary>
-    [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.DeleteScheme))]
-    static void Deleted(string identifier)
+    // Schemes the game took off its list of your schemes, and when (Environment.TickCount64). Every save does that: the
+    // game's save task writes the file, takes the scheme off the list (RemoveCustomScheme) and puts it straight back
+    // (GameAssembly, Dec 14). From 0.7.0 to 0.9.4 the mod took that for a delete and dropped the scheme's record at each
+    // save; only the unit types changed in that edit went back on, so the others were reset at the next load (Dan [RC],
+    // Dec 14 log: "record of deleted scheme ... removed", then "kept 2 unit type(s)" of 11). A record now goes only when
+    // its scheme stays gone: off the list a second later and without its save file.
+    static readonly Dictionary<string, long> Gone = new();
+    // Schemes the game was asked to delete, and when: checked until they're gone (off the list and without a save file),
+    // for at most 2 minutes (the game's confirmation dialog comes first). In the 0.9.5 test (Dec 14) the patches on the
+    // service's DeleteScheme and RemoveCustomScheme didn't fire for a delete from the Painter (the game's own code calls
+    // them directly), so the delete is caught where it starts: the Painter's Delete, the scheme list's delete steps.
+    static readonly Dictionary<string, long> Deleting = new();
+
+    /// <summary>A delete asked for or done: the record goes once the scheme is gone (DropGone).</summary>
+    static void Deleted(string? identifier, string where)
     {
-      if (identifier != null && All.Remove(identifier))
+      if (string.IsNullOrEmpty(identifier) || !All.ContainsKey(identifier))
       {
-        Write();
-        Plugin.Logger.LogInfo($"Decals: record of deleted scheme {identifier} removed");
+        return;
+      }
+      lock (Gone)
+      {
+        Deleting[identifier] = Environment.TickCount64;
+      }
+      if (Logged.Add("delete|" + where))
+      {
+        Plugin.Logger.LogInfo($"Decals: delete of {identifier} seen ({where}); its record goes once the scheme is gone");
       }
     }
 
+    [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.DeleteScheme))]
+    static void ServiceDelete(string identifier) => Deleted(identifier, "service");
+
+    [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeManagerViewModel), nameof(ArmyPainterSchemeManagerViewModel.DeleteScheme))]
+    static void ListDelete(string __0) => Deleted(__0, "scheme list");
+
+    [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeManagerViewModel), nameof(ArmyPainterSchemeManagerViewModel.OnDeleteScheme))]
+    static void TileDelete(Assets.Code.UI.com.kingart.dow.ui.ArmyPainter.ArmyPainterSchemeViewModel __0) => Deleted(__0?._schemeData?.Identifier, "scheme tile");
+
+    [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemesCollection), nameof(ArmyPainterSchemesCollection.DeleteThisScheme))]
+    static void CollectionDelete(Assets.Code.UI.com.kingart.dow.ui.ArmyPainter.ArmyPainterSchemeViewModel __0) => Deleted(__0?._schemeData?.Identifier, "scheme collection");
+
+    [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.DeleteCurrentScheme))]
+    static void PainterDelete(ArmyPainterViewModel __instance) => Deleted(__instance?.SelectedPreset?.SchemeData?.Identifier, "Painter");
+
+    /// <summary>A scheme off the game's list: a save (back a moment later) or a delete; checked a second later.</summary>
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.RemoveCustomScheme))]
-    static void Removed(ArmyPainterSchemeData scheme) => Deleted(scheme?.Identifier!);
+    static void Removed(ArmyPainterSchemeData scheme)
+    {
+      var id = scheme?.Identifier;
+      if (string.IsNullOrEmpty(id) || !All.ContainsKey(id))
+      {
+        return;
+      }
+      lock (Gone)
+      {
+        Gone[id] = Environment.TickCount64;
+      }
+    }
+
+    /// <summary>The records of schemes taken off the list a second ago and still gone: dropped. A scheme back on the
+    /// list (a save) or with its save file keeps its record.</summary>
+    static void DropGone(ArmyPainterViewModel p)
+    {
+      List<string> due;
+      List<(string Id, long Since)> deleting;
+      var now = Environment.TickCount64;
+      lock (Gone)
+      {
+        if (Gone.Count == 0 && Deleting.Count == 0)
+        {
+          return;
+        }
+        due = Gone.Where(g => now - g.Value >= 1000).Select(g => g.Key).ToList();
+        foreach (var id in due)
+        {
+          Gone.Remove(id);
+        }
+        deleting = Deleting.Select(d => (d.Key, d.Value)).ToList();
+      }
+      bool There(string id) => p.ArmyPainterSchemeService?.GetCustomScheme(id) != null || SchemeFileExists(id);
+      foreach (var id in due)
+      {
+        if (deleting.Any(d => d.Id == id))
+        {
+          continue;
+        }
+        if (There(id))
+        {
+          if (Logged.Add("resaved|" + id))
+          {
+            Plugin.Logger.LogInfo($"Decals: {id} saved (the game took it off its list and back); its record stays");
+          }
+          continue;
+        }
+        Drop(id);
+      }
+      foreach (var (id, since) in deleting)
+      {
+        if (!There(id))
+        {
+          lock (Gone)
+          {
+            Deleting.Remove(id);
+          }
+          Drop(id);
+        }
+        else if (now - since > 120000)
+        {
+          lock (Gone)
+          {
+            Deleting.Remove(id);
+          }
+          Plugin.Logger.LogInfo($"Decals: {id} still there 2 minutes after its delete was asked for (not confirmed?); its record stays (dropped at the next start if its file is gone)");
+        }
+      }
+    }
+
+    static void Drop(string id)
+    {
+      if (All.Remove(id))
+      {
+        Write();
+        Plugin.Logger.LogInfo($"Decals: record of deleted scheme {id} removed");
+      }
+    }
+
+    static string SchemesDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DawnOfWar4", "Schemes");
+
+    static bool SchemeFileExists(string id) => File.Exists(Path.Combine(SchemesDir, id + ".scheme"));
 
     static bool _backedUp;
 
@@ -346,7 +563,7 @@ internal static partial class Studio
       return places;
     }
 
-    static void Commit(ArmyPainterViewModel p)
+    static ArmyPainterSchemeData? Commit(ArmyPainterViewModel p)
     {
       // The scheme that was edited (one of yours: its own id), else the one on show (a new scheme saved from a base keeps
       // the base's id until then). The one on show alone could be another scheme by the time the save is seen.
@@ -361,25 +578,63 @@ internal static partial class Studio
       if (data == null || data.DecalValues == null || string.IsNullOrEmpty(data.Identifier)
         || p.ArmyPainterSchemeService?.GetCustomScheme(data.Identifier) == null)
       {
-        Plugin.Logger.LogInfo($"Decals: not kept for '{data?.Title}' ({data?.Identifier}): not one of your schemes");
-        return;
+        if (Touched.Count > 0)
+        {
+          Plugin.Logger.LogInfo($"Decals: not kept for '{data?.Title}' ({data?.Identifier}): not one of your schemes");
+        }
+        return null;
       }
       var id = data.Identifier;
       // The edited copy has the changes; the scheme just saved may not have its units' decal data loaded yet (Dec 9).
       var source = _editingScheme is { WasCollected: false } copy && copy.DecalValues != null ? copy.DecalValues : data.DecalValues;
       var found = new Dictionary<string, List<Place>>();
       All.TryGetValue(id, out var scheme);
+      // The scheme as it was when Save was pressed; read now, it can already hold the record from before the save.
+      var snaps = _atSave ?? SnapshotAll(source, id);
       foreach (var archetype in Touched)
       {
-        if (!source.TryGetArchetypeDecalData(archetype, out var ad) || ad?._decalTargets?.Writable is not { } list)
+        if (snaps.TryGetValue(archetype, out var places))
+        {
+          found[archetype] = places;
+        }
+      }
+      // Every other unit type the scheme has decals for goes on record too (Andreas, Dec 14: "update ALL metadata when
+      // 'save scheme' is clicked locally"), unit type by unit type and only when it changed. Their places stay as
+      // recorded: only an edit in the Studio moves or removes a place (Touch), so a recorded place the scheme lacks or
+      // has elsewhere was reset by the game; it's kept, logged as a warning and laid again after the save. Colours,
+      // symbols and finish follow the scheme. A unit type with decals of yours and no record yet gets one.
+      var drift = new List<string>();
+      foreach (var (archetype, now) in snaps)
+      {
+        if (archetype == ArmyTypesKey || Touched.Contains(archetype))
         {
           continue;
         }
         List<Place>? before = null;
         scheme?.TryGetValue(archetype, out before);
-        var places = Snapshot(source, archetype, list, before, id);
-        found[archetype] = places;
+        if (before == null)
+        {
+          if (now.Any(Ours))
+          {
+            found[archetype] = now;
+          }
+          continue;
+        }
+        var merged = Merge(before, now, out var missing, out var moved);
+        if (missing + moved > 0)
+        {
+          drift.Add($"{archetype} ({missing} missing, {moved} moved)");
+        }
+        if (JsonSerializer.Serialize(merged) != JsonSerializer.Serialize(before))
+        {
+          found[archetype] = merged;
+        }
       }
+      if (drift.Count > 0)
+      {
+        Plugin.Logger.LogWarning($"Decals: '{data.Title}' ({id}) at the save: {drift.Count} unit type(s) not edited this time differ from the record: {string.Join(", ", drift)}; the recorded places are kept and laid again (previous file in decals.json.bak)");
+      }
+      var layAgain = drift.Count > 0;
       var editingId = _editingScheme is { WasCollected: false } ed ? ed.Identifier ?? "" : "";
       var pendingKeys = PendingKeys(_editingScheme is { WasCollected: false } ep ? ep.Pointer : _editing, editingId, id);
       if (pendingKeys.Count > 0)
@@ -405,8 +660,15 @@ internal static partial class Studio
       }
       if (found.Count == 0)
       {
-        Plugin.Logger.LogInfo($"Decals: nothing to keep for '{data.Title}' ({id})");
-        return;
+        if (Touched.Count > 0)
+        {
+          Plugin.Logger.LogInfo($"Decals: nothing to keep for '{data.Title}' ({id})");
+        }
+        if (layAgain)
+        {
+          LayAgain();
+        }
+        return data;
       }
       if (scheme == null)
       {
@@ -431,10 +693,61 @@ internal static partial class Studio
       }
       DecalFinish.Committed();
       Write();
-      Plugin.Logger.LogInfo($"Decals: kept {Touched.Count} unit type(s) of '{data.Title}' ({id})");
+      Plugin.Logger.LogInfo($"Decals: kept {found.Count} unit type(s) of '{data.Title}' ({id}): {Touched.Count} edited, {found.Count - found.Keys.Count(Touched.Contains)} updated from the scheme");
+      if (layAgain)
+      {
+        LayAgain();
+      }
+      return data;
+    }
+
+    /// <summary>The places the game reset come back on the saved scheme right after the save (ReLay); the panel says so.</summary>
+    static void LayAgain()
+    {
+      StudioPanel.Say("Saved. Some decals of this scheme had been reset by the game; they're back (details in the BepInEx log)");
     }
 
     static int Yours(List<Place> places) => places.Count(x => x.Army == "free");
+
+    /// <summary>A place of yours: placed freely, with a symbol of its own, or added from an army base.</summary>
+    static bool Ours(Place p) => p.Army != "" || p.Style.StartsWith(Decals.SymbolPrefix);
+
+    /// <summary>A recorded unit type not edited this time: the record's places with the colours, symbols and finish the
+    /// scheme has now. Counts recorded places the scheme lacks (missing) or has elsewhere (moved).</summary>
+    static List<Place> Merge(List<Place> before, List<Place> now, out int missing, out int moved)
+    {
+      missing = moved = 0;
+      var merged = new List<Place>();
+      foreach (var r in before)
+      {
+        var s = now.FirstOrDefault(n => n.Target == r.Target && n.Style == r.Style);
+        if (s == null)
+        {
+          missing++;
+          merged.Add(r);
+          continue;
+        }
+        // Depth (Scale z) is fitted to the surface as it's laid, so it isn't compared.
+        if (!Near(r.Pos, s.Pos) || !Near(r.Scale.Take(2).ToArray(), s.Scale.Take(2).ToArray()) || !SameTurn(r.Rot, s.Rot))
+        {
+          moved++;
+        }
+        var m = r.Clone();
+        m.Symbol = s.Symbol ?? r.Symbol;
+        m.ColorMask = s.ColorMask ?? r.ColorMask;
+        m.Colors = s.Colors ?? r.Colors;
+        m.Override = s.Override ?? r.Override;
+        m.OwnColors = s.OwnColors ?? r.OwnColors;
+        m.Finish = s.Finish ?? r.Finish;
+        merged.Add(m);
+      }
+      return merged;
+    }
+
+    static bool Near(float[] a, float[] b) => a.Length == b.Length && a.Zip(b).All(x => Math.Abs(x.First - x.Second) < 1e-3f);
+
+    // q and -q are the same turn.
+    static bool SameTurn(float[] a, float[] b) => Near(a, b) || Near(a, b.Select(x => -x).ToArray());
 
     // The game rebuilds a scheme's decal places from its army config when it loads archetype data or reads the scheme,
     // also on the copy being edited (Dan [RC], Dec 10: "existing decals cannot be resized or moved since they eventually
@@ -1142,7 +1455,7 @@ internal static partial class Studio
           return;
         }
         SchemeOf[values.Pointer] = id;
-        if (!All.TryGetValue(id, out var units) || Editing(values))
+        if (HeldBack(id) || !All.TryGetValue(id, out var units) || Editing(values))
         {
           return;
         }
@@ -1184,7 +1497,7 @@ internal static partial class Studio
         {
           id = w.Identifier;
         }
-        if (id == null || !All.TryGetValue(id, out var units))
+        if (id == null || HeldBack(id) || !All.TryGetValue(id, out var units))
         {
           return;
         }
