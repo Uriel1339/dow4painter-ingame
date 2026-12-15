@@ -36,21 +36,37 @@ internal sealed class Part
   public Dictionary<int, (V3 Normal, float At, float Score)>? Symmetry;
   V3? _centre;
   TriGrid? _grid;
-  bool _gridTried;
+  Task<TriGrid?>? _gridTask;
 
-  /// <summary>The part's triangle grid (big meshes only; null means: loop over all).</summary>
+  /// <summary>Builds the triangle grid on a worker thread (big meshes only): it reads only V, Tri, Min and Max, which
+  /// don't change once the part is made.</summary>
+  public void StartGrid()
+  {
+    if (_gridTask == null && TriGrid.Enabled && Tri.Length / 3 >= TriGrid.MinTriangles)
+    {
+      _gridTask = Task.Run(() => TriGrid.Build(this));
+    }
+  }
+
+  /// <summary>The part's triangle grid once it's built (big meshes only; null means: loop over all).</summary>
   public TriGrid? Grid
   {
     get
     {
-      if (!_gridTried)
+      if (_grid == null && TriGrid.Enabled)
       {
-        _gridTried = true;
-        _grid = TriGrid.Build(this);
+        StartGrid();
+        if (_gridTask is { IsCompletedSuccessfully: true } t)
+        {
+          _grid = t.Result;
+        }
       }
-      return _grid;
+      return TriGrid.Enabled ? _grid : null;
     }
   }
+
+  /// <summary>For the dev bridge's "time": built, building, or none.</summary>
+  public string GridState => _grid != null || _gridTask is { IsCompletedSuccessfully: true } ? "built" : _gridTask == null ? "none" : _gridTask.IsFaulted ? "failed" : "building";
 
   /// <summary>The mean of the part's posed vertices (on its plane of symmetry for a symmetric part).</summary>
   public V3 Centre
@@ -293,6 +309,7 @@ internal static class Mesh3D
       }
       part.Skinned = smr != null;
       part.Rest = RestOf(part.RendererId, smr != null ? smr.sharedMesh : mesh, part.V.Length) ?? (smr != null ? RestByBones(smr, part.RendererId, part.V.Length) : null);
+      part.StartGrid();
       Parts.Add(part);
     }
     LastBuildMs = watch.Elapsed.TotalMilliseconds;
@@ -538,58 +555,76 @@ internal static class Mesh3D
       {
         continue;
       }
-      var v = p.V;
-      var tri = p.Tri;
-      var found = p.Grid is { } grid ? grid.Ray(o, d, ref _candidates) : -1;
-      var count = found >= 0 ? found : tri.Length / 3;
-      for (var k = 0; k < count; k++)
+      if (p.Grid is { } grid)
       {
-        var i = found >= 0 ? _candidates[k] : k * 3;
-        var a = v[tri[i]];
-        var e1 = v[tri[i + 1]] - a;
-        var e2 = v[tri[i + 2]] - a;
-        // Möller-Trumbore.
-        var pv = V3.Cross(d, e2);
-        var det = V3.Dot(e1, pv);
-        if (MathF.Abs(det) < 1e-12f)
+        // Cell by cell along the ray, nearest first, until a hit lies before the cell's far side (Dec 14: collecting
+        // every triangle along the ray first kept Titan dabs at 11 ms with the grid on).
+        var part = p;
+        grid.Walk(o, d, ref _candidates, (buf, n, exit) =>
         {
-          continue;
-        }
-        var inv = 1f / det;
-        var tv = o - a;
-        var u = V3.Dot(tv, pv) * inv;
-        if (u < 0 || u > 1)
-        {
-          continue;
-        }
-        var qv = V3.Cross(tv, e1);
-        var w = V3.Dot(d, qv) * inv;
-        if (w < 0 || u + w > 1)
-        {
-          continue;
-        }
-        var t = V3.Dot(e2, qv) * inv;
-        if (t <= 0 || t >= bestT)
-        {
-          continue;
-        }
-        bestT = t;
-        var uv = p.Uv;
-        var b0 = 1 - u - w;
-        best = new Hit
-        {
-          Part = p,
-          Tri = i / 3,
-          Dist = t,
-          Pos = o + d * t,
-          Normal = V3.Normalize(V3.Cross(e1, e2)),
-          Uv = uv[tri[i]] * b0 + uv[tri[i + 1]] * u + uv[tri[i + 2]] * w,
-          Uv0 = p.Uv0[tri[i]] * b0 + p.Uv0[tri[i + 1]] * u + p.Uv0[tri[i + 2]] * w,
-          RayDir = d,
-        };
+          for (var k = 0; k < n; k++)
+          {
+            RayTri(part, buf[k], o, d, ref best, ref bestT);
+          }
+          return bestT <= exit;
+        });
+        continue;
+      }
+      for (var i = 0; i < p.Tri.Length; i += 3)
+      {
+        RayTri(p, i, o, d, ref best, ref bestT);
       }
     }
     return best;
+  }
+
+  /// <summary>One triangle (index offset i into Tri) against the ray: keeps it in best when it's the nearest so far.</summary>
+  static void RayTri(Part p, int i, V3 o, V3 d, ref Hit? best, ref float bestT)
+  {
+    var v = p.V;
+    var tri = p.Tri;
+    var a = v[tri[i]];
+    var e1 = v[tri[i + 1]] - a;
+    var e2 = v[tri[i + 2]] - a;
+    // Möller-Trumbore.
+    var pv = V3.Cross(d, e2);
+    var det = V3.Dot(e1, pv);
+    if (MathF.Abs(det) < 1e-12f)
+    {
+      return;
+    }
+    var inv = 1f / det;
+    var tv = o - a;
+    var u = V3.Dot(tv, pv) * inv;
+    if (u < 0 || u > 1)
+    {
+      return;
+    }
+    var qv = V3.Cross(tv, e1);
+    var w = V3.Dot(d, qv) * inv;
+    if (w < 0 || u + w > 1)
+    {
+      return;
+    }
+    var t = V3.Dot(e2, qv) * inv;
+    if (t <= 0 || t >= bestT)
+    {
+      return;
+    }
+    bestT = t;
+    var uv = p.Uv;
+    var b0 = 1 - u - w;
+    best = new Hit
+    {
+      Part = p,
+      Tri = i / 3,
+      Dist = t,
+      Pos = o + d * t,
+      Normal = V3.Normalize(V3.Cross(e1, e2)),
+      Uv = uv[tri[i]] * b0 + uv[tri[i + 1]] * u + uv[tri[i + 2]] * w,
+      Uv0 = p.Uv0[tri[i]] * b0 + p.Uv0[tri[i + 1]] * u + p.Uv0[tri[i + 2]] * w,
+      RayDir = d,
+    };
   }
 
   // Rest-pose vertices per renderer (they don't change; null when the mesh can't be read).

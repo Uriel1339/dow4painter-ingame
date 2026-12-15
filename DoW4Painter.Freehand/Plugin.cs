@@ -18,7 +18,7 @@ namespace DoW4Painter.Freehand;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.uriel1339.dow4painter.freehand";
-  public const string Version = "0.5.0";
+  public const string Version = "0.5.1";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;

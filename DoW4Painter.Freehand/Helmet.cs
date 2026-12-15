@@ -60,7 +60,10 @@ internal static class Helmet
   internal static string Key(ArmyPainterModelBaker helmet)
   {
     var unit = Game.Bakers().Select(b => b.AssetGUID ?? "").FirstOrDefault(g => g != "") ?? "";
-    var name = helmet._modelData?.name ?? "";
+    // Unity's == sees a destroyed model data (another helmet mod swapped it, Dec 14: Vesper II); ?. doesn't, and .name
+    // then threw on every stroke
+    var data = helmet == null ? null : helmet._modelData;
+    var name = data != null ? data.name ?? "" : "";
     if (unit == "" || name == "")
     {
       return "";

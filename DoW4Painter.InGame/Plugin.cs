@@ -19,9 +19,11 @@ namespace DoW4Painter.InGame;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.10.0";
+  public const string Version = "0.10.1";
 
   internal static ManualLogSource Logger = null!;
+  /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
+  internal static bool DecalsOn => Cfg.FeatureDecals.Value && !Session.SafeDecals;
   internal static Settings Cfg = null!;
   internal static BepInEx.Configuration.ConfigFile ConfigFile = null!;
   /// <summary>Folder of this DLL (BepInEx/plugins/DoW4Painter): WebView2Loader.dll lives here.</summary>
@@ -33,6 +35,8 @@ public class Plugin : BasePlugin
     Folder = Path.GetDirectoryName(typeof(Plugin).Assembly.Location) ?? Paths.PluginPath;
     ConfigFile = Config;
     Cfg = new Settings(Config);
+    // Crash notes first: the last session's steps are read before this one starts writing its own.
+    Session.Start();
     ClassInjector.RegisterTypeInIl2Cpp<Driver>();
     var harmony = new Harmony(Guid);
     if (Cfg.Bare.Value)
@@ -104,7 +108,7 @@ public class Plugin : BasePlugin
     {
       harmony.PatchAll(typeof(Bake));
       harmony.PatchAll(typeof(Studio.Parts));
-      if (Cfg.FeatureDecals.Value)
+      if (DecalsOn)
       {
         harmony.PatchAll(typeof(Studio.DecalStore));
         harmony.PatchAll(typeof(Studio.DecalShare));
@@ -193,6 +197,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<string> StudioOpenSections;
   internal readonly ConfigEntry<string> StudioHiddenSections;
   internal readonly ConfigEntry<bool> FeatureDecals;
+  internal readonly ConfigEntry<bool> SafeModeAfterCrash;
   internal readonly ConfigEntry<bool> FeatureRiders;
   internal readonly ConfigEntry<bool> FeatureDropPodDoors;
   internal readonly ConfigEntry<bool> CleanModMasks;
@@ -301,6 +306,7 @@ internal sealed class Settings
     CitadelColors = c.Bind("Painter", "CitadelColors", true, "Adds the Citadel paint colours at the end of the Painter's colour list, and the Citadel Palette (a ready-made style per paint) above My Palette.");
     PatternSurface = c.Bind("Painter", "PatternSurface", true, "Adds the game's hidden Pattern surface type (a texture pattern in two colours) to the style editor's surface types. Experimental.");
     CommunityPalette = c.Bind("Painter", "CommunityPalette", true, "Shows the Community Palette (ready-made styles from dow4painter.com) above My Palette.");
+    SafeModeAfterCrash = c.Bind("Diagnostics", "SafeModeAfterCrash", true, D("After the game closed unexpectedly in multiplayer, the next start runs one session with decals off (as with [Studio features] Decals = false) and notes how it went in LogOutput.log. Crash notes (what the last session reached and what Windows recorded) are written either way."));
     PerfReport = c.Bind("Performance", "Report", true, "Writes BepInEx/DoW4Painter-performance.txt (next to LogOutput.log): frame times per game screen (campaign battle, skirmish, menus, Painter) and what the mod's own work costs there. Updated once a minute and after each battle; send it with FPS reports.");
     Bare = c.Bind("Dev", "Bare", false, D("For testing the mod's cost: true loads nothing but the dev bridge and the performance report (no features, no hooks).", null, Adv, Restart));
     PerfSearches = c.Bind("Performance", "TraceSearches", false, D("Also times every scene-wide search (FindObjectsByType, GameObject.Find, ...) of every plugin and the game, and names who asked, in the performance report. Finds a mod that stutters on a timer. Costs a little itself: on only to look for a stutter.", null, Restart));

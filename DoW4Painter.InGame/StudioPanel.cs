@@ -21,6 +21,7 @@ internal static class StudioPanel
   static RectTransform? _scrollRow, _content;
   static GameObject? _head;
   static GameObject? _notice;
+  static TextMeshProUGUI? _noticeText;
   static TextMeshProUGUI? _previewLabel, _effectGridLabel, _effectPageLabel, _effectPickedLabel;
   static RectTransform? _effectGrid;
   static GameObject? _effectPageRow;
@@ -330,6 +331,7 @@ internal static class StudioPanel
     notice.enableWordWrapping = true;
     Height(notice.gameObject, NoticeHeight);
     _notice = notice.gameObject;
+    _noticeText = notice;
     _notice.SetActive(false);
 
     // The sections scroll inside a masked viewport, as tall as they are but no further than the screen's bottom.
@@ -1060,7 +1062,7 @@ internal static class StudioPanel
   }
 
   static bool IsHidden(string key) =>
-    Names(Plugin.Cfg.StudioHiddenSections.Value).Contains(key) || (key == "Decals" && !Plugin.Cfg.FeatureDecals.Value);
+    Names(Plugin.Cfg.StudioHiddenSections.Value).Contains(key) || (key == "Decals" && !Plugin.DecalsOn);
 
   static void FlipHidden(string key)
   {
@@ -1258,9 +1260,15 @@ internal static class StudioPanel
     }
     var shown = Studio.Scene?._archetype?.Identifier ?? "";
     var early = shown == "spm_primarch" || shown.StartsWith("imp_");
-    if (_notice != null && !_notice.WasCollected && _notice.activeSelf != early)
+    // Safe mode after a crash in multiplayer: why the Decals section is gone this session.
+    var note = early ? EarlyNote : Session.SafeDecals ? Session.SafeNote : "";
+    if (_noticeText != null && !_noticeText.WasCollected && note != "" && _noticeText.text != note)
     {
-      _notice.SetActive(early);
+      _noticeText.text = note;
+    }
+    if (_notice != null && !_notice.WasCollected && _notice.activeSelf != (note != ""))
+    {
+      _notice.SetActive(note != "");
       FitScroll();
     }
     _freeLabel.text = Studio.FreeCam.On ? "Free cam: on" : "Free camera";

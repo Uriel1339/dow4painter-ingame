@@ -5,12 +5,12 @@ namespace DoW4Painter.Freehand;
 /// <summary>
 /// A uniform grid over a posed mesh's triangles, so a dab looks at the triangles near the brush instead of all of them
 /// (God Machines' Warlord Titan: 3 million triangles in 10 meshes, every dab tested them all and painting lagged, Dec 10).
-/// Built on the first query after the posed copy is made, for meshes of 20,000 triangles or more; smaller ones keep
-/// the plain loop. A triangle sits in every cell its bounding box touches.
+/// Built on a worker thread when the posed copy is made (Part.StartGrid), for meshes of 20,000 triangles or more;
+/// until it's ready, and for smaller meshes, the plain loop. A triangle sits in every cell its bounding box touches.
 /// </summary>
 internal sealed class TriGrid
 {
-  const int MinTriangles = 20_000;
+  internal const int MinTriangles = 20_000;
 
   V3 _min, _cell;
   int _nx, _ny, _nz;
@@ -20,9 +20,10 @@ internal sealed class TriGrid
   int[] _seen = Array.Empty<int>();
   int _query;
 
-  /// <summary>The dev bridge's "trigrid on|off". Off: measured on the Titan (Dec 10) a dab without it took 11 ms and
-  /// building it 0.5 s per stroke, so the plain loop is faster as long as the posed copy is made per stroke.</summary>
-  internal static bool Enabled;
+  /// <summary>The dev bridge's "trigrid on|off". Off until Dec 14: building it took 0.5 s per stroke on the main
+  /// thread. Now it builds on a worker thread, and a still model keeps its copy (and grid) across strokes; Titan dabs
+  /// took up to 27.7 ms without it (Andreas: "the game starts lagging BAD").</summary>
+  internal static bool Enabled = true;
 
   internal static TriGrid? Build(Part p)
   {
@@ -142,7 +143,13 @@ internal sealed class TriGrid
   }
 
   /// <summary>The triangles in the cells a ray passes through (3D DDA from where it enters the grid).</summary>
-  internal int Ray(V3 o, V3 d, ref int[] buf)
+  internal int Ray(V3 o, V3 d, ref int[] buf) => Walk(o, d, ref buf, null);
+
+  /// <summary>The cells a ray passes through, nearest first. With <paramref name="cell"/>: buf holds only that cell's
+  /// triangles not seen before (index offsets into Tri) when it's called with their count and the distance along d
+  /// where the ray leaves the cell; it returns true to stop (a hit nearer than that exit can't be beaten by a later
+  /// cell). Without: all of them, collected in buf.</summary>
+  internal int Walk(V3 o, V3 d, ref int[] buf, Func<int[], int, float, bool>? cell)
   {
     Next();
     var n = 0;
@@ -189,7 +196,15 @@ internal sealed class TriGrid
     var dz = MathF.Abs(d.Z) < 1e-12f ? float.MaxValue : _cell.Z / MathF.Abs(d.Z);
     for (var guard = 0; guard < 4096; guard++)
     {
+      if (cell != null)
+      {
+        n = 0;
+      }
       Add((z * _ny + y) * _nx + x, ref buf, ref n);
+      if (cell != null && cell(buf, n, MathF.Min(tx, MathF.Min(ty, tz))))
+      {
+        break;
+      }
       if (tx <= ty && tx <= tz)
       {
         if (tx > t1)

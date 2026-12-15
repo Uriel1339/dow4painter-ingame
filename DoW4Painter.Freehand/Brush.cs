@@ -546,12 +546,15 @@ internal static class Brush
     return mp;
   }
 
-  // The slowest dab (hit test and stamp) since the dev bridge's "time reset".
+  // The slowest dab (hit test and stamp) and the slowest hit test alone, since the dev bridge's "time reset".
   internal static double WorstDabMs;
+  internal static double WorstHitMs;
 
   static string StampAtTimed(Vector2 screen)
   {
+    var hitWatch = System.Diagnostics.Stopwatch.StartNew();
     var hit = HitAt(screen, out var radius);
+    WorstHitMs = Math.Max(WorstHitMs, hitWatch.Elapsed.TotalMilliseconds);
     if (hit is not { } h)
     {
       return LastStamp = $"miss at {screen.x:0},{screen.y:0}";

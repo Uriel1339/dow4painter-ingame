@@ -38,6 +38,17 @@ MORE FOR THE PAINTER (0.6.0)
   AI army a scheme. Settings: BepInEx\config\com.dow4painter.schemepicker.cfg.
 
 
+NEW IN 0.10.1
+
+- Fixed: since 0.9.5, campaign missions and multiplayer matches could close the game as the battle started.
+- Crash notes: after the game closes without a normal exit, the next start writes a crash note into
+  BepInEx\LogOutput.log: the last step the game reached and what Windows recorded (which part crashed;
+  for .NET code, the method that failed). Nothing is sent anywhere. If you report a crash, send LogOutput.log.
+- Safe mode: after a crash in a multiplayer game, the next start runs one session with decals off
+  ([Diagnostics] SafeModeAfterCrash).
+- Freehand 0.5.1: painting the Warlord Titan no longer lags.
+
+
 NEW IN 0.10.0
 
 - Freehand: Eraser is X now (E is the free camera's up key). The bar spells its settings out:

@@ -16,6 +16,9 @@ internal class Driver : MonoBehaviour
 
   void Awake() => Instance = this;
 
+  /// <summary>The game quits normally: the session's steps end with "exit clean" (crash notes, Session).</summary>
+  void OnApplicationQuit() => Session.End();
+
   static readonly ConcurrentQueue<Action> MainQueue = new();
   /// <summary>Game objects may only be touched on Unity's main thread.</summary>
   internal static void RunOnMain(Action a) => MainQueue.Enqueue(a);
@@ -90,6 +93,7 @@ internal class Driver : MonoBehaviour
       {
         _nextScan = Time.unscaledTime + 0.5f;
         Perf.SetScreen(SchemeExtras.BattleHook.Manager?.UiStateMachine?.CurrentStateId ?? "");
+        Session.Tick();
       }
       return;
     }
@@ -151,6 +155,7 @@ internal class Driver : MonoBehaviour
       var ui = SchemeExtras.BattleHook.Manager?.UiStateMachine?.CurrentStateId ?? "";
       var any = ui == "" || OldScans;
       Perf.SetScreen(ui);
+      Session.Tick();
       // No screen name yet (the game starting, a minute or more): the scans find nothing there, so every 5 s instead of
       // twice a second (Dan [RC]'s report, Dec 14: 52 ms twice a second while his game started).
       var blind = ui == "" && !OldScans;

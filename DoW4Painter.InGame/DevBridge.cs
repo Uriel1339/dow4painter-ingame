@@ -157,6 +157,32 @@ internal static class DevBridge
         return StudioCmd(arg, arg2);
       case "probe":
         return DevProbe.Run(arg, arg2);
+      case "quit":
+        Application.Quit();
+        return "quitting";
+      case "crashnote":
+      {
+        // What Windows recorded for DawnOfWar4.exe in the last hours (default 24), as the crash note reads it.
+        var hours = double.TryParse(arg, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var h) ? h : 24;
+        var found = Session.WindowsRecords(DateTime.UtcNow.AddHours(-hours));
+        return found.Count == 0 ? "nothing recorded" : string.Join("\n", found);
+      }
+      case "stderr":
+        return Session.ErrorOutput();
+      case "crashtest":
+        // Ends the game. av: an access violation in .NET code (the runtime's fail-fast); thread: an unhandled exception
+        // on a worker thread.
+        if (arg == "av")
+        {
+          Driver.RunLater(0.5f, Session.AccessViolation);
+          return "access violation in 0.5 s";
+        }
+        if (arg == "thread")
+        {
+          new System.Threading.Thread(() => throw new InvalidOperationException("crash test on a worker thread")).Start();
+          return "thrown";
+        }
+        return "crashtest av|thread";
     }
     return "unknown command";
   }

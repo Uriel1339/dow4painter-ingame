@@ -171,6 +171,7 @@ internal static partial class Studio
       using var perf = Perf.Measure(Perf.DecalModifiers);
       // A battle builds its units' decals while it loads: the moment its armies are known (SchemeExtras.OnBattle).
       SchemeExtras.BattleHook.Read(true);
+      Session.MarkOnce("decals", "units' decals built");
       if (DecalStore.Off())
       {
         return;

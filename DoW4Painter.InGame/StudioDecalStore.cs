@@ -398,14 +398,37 @@ internal static partial class Studio
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeManagerViewModel), nameof(ArmyPainterSchemeManagerViewModel.DeleteScheme))]
     static void ListDelete(string __0) => Deleted(__0, "scheme list");
 
+    // The three below read the game's scheme view models, and only while the Painter is open (a delete is a click
+    // there). Loading a battle, the game clears its scheme list through DeleteThisScheme with view models whose
+    // scheme data pointer is already invalid: reading it was an access violation in .NET code, which ends the game
+    // (0.9.5-0.10.0: campaign and multiplayer battles crashed at the start; GreyMagno and Andreas, Dec 14; the
+    // runtime's last words named CollectionDelete -> get__schemeData -> il2cpp_object_get_class).
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeManagerViewModel), nameof(ArmyPainterSchemeManagerViewModel.OnDeleteScheme))]
-    static void TileDelete(Assets.Code.UI.com.kingart.dow.ui.ArmyPainter.ArmyPainterSchemeViewModel __0) => Deleted(__0?._schemeData?.Identifier, "scheme tile");
+    static void TileDelete(Assets.Code.UI.com.kingart.dow.ui.ArmyPainter.ArmyPainterSchemeViewModel __0)
+    {
+      if (Driver.PainterOpen)
+      {
+        Deleted(__0?._schemeData?.Identifier, "scheme tile");
+      }
+    }
 
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemesCollection), nameof(ArmyPainterSchemesCollection.DeleteThisScheme))]
-    static void CollectionDelete(Assets.Code.UI.com.kingart.dow.ui.ArmyPainter.ArmyPainterSchemeViewModel __0) => Deleted(__0?._schemeData?.Identifier, "scheme collection");
+    static void CollectionDelete(Assets.Code.UI.com.kingart.dow.ui.ArmyPainter.ArmyPainterSchemeViewModel __0)
+    {
+      if (Driver.PainterOpen)
+      {
+        Deleted(__0?._schemeData?.Identifier, "scheme collection");
+      }
+    }
 
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.DeleteCurrentScheme))]
-    static void PainterDelete(ArmyPainterViewModel __instance) => Deleted(__instance?.SelectedPreset?.SchemeData?.Identifier, "Painter");
+    static void PainterDelete(ArmyPainterViewModel __instance)
+    {
+      if (Driver.PainterOpen)
+      {
+        Deleted(__instance?.SelectedPreset?.SchemeData?.Identifier, "Painter");
+      }
+    }
 
     /// <summary>A scheme off the game's list: a save (back a moment later) or a delete; checked a second later.</summary>
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.RemoveCustomScheme))]
@@ -1265,6 +1288,7 @@ internal static partial class Studio
     {
       using var perf = Perf.Measure(Perf.SchemePack);
       _foreign++;
+      Session.MarkOnce("battleschemes", "multiplayer battle: players' schemes read");
     }
 
     [HarmonyFinalizer, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.TryGetMultiplayerBattleScheme))]
@@ -1275,6 +1299,7 @@ internal static partial class Studio
     {
       using var perf = Perf.Measure(Perf.SchemePack);
       _foreign++;
+      Session.MarkOnce("lobbyschemes", "lobby: other players' schemes read");
     }
 
     [HarmonyFinalizer, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.TryGetCompressedLobbyScheme))]
@@ -1312,6 +1337,7 @@ internal static partial class Studio
         if (again != null)
         {
           __result = again;
+          Session.MarkOnce("packed", "scheme packed for other players (lobby)");
           if (Logged.Add("packed|" + id))
           {
             Plugin.Logger.LogInfo($"Decals: '{scheme.Title}' packed for other players without the mod's decal changes ({removed} own symbol place(s) left out)");

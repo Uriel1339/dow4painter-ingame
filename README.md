@@ -93,6 +93,8 @@ To uninstall, delete `BepInEx\plugins\DoW4Painter` and `BepInEx\patchers\DoW4Pai
 
 ## Troubleshooting
 
+- **The game crashed:** start it again and send `BepInEx\LogOutput.log`. Since 0.10.1 the start after a crash writes a "Crash note" into it: the last step the game reached (`BepInEx\DoW4Painter-session.txt`, written as it happens), what Windows recorded (the module that crashed and the exception code), and for a crash in .NET code the runtime's last words with the method that failed (`BepInEx\DoW4Painter-fatal.txt`). User names are taken out of paths; nothing is sent anywhere. The last 30 notes stay in `BepInEx\DoW4Painter-crashes.txt`. After a crash in multiplayer, the next session runs with decals off (safe mode, one session; the Studio panel says so).
+
 - **"Part of this app has been blocked" from Windows Security, and the BepInEx console shows "Failed to preload … interop\Dow4….dll":** Windows 11's **Smart App Control** blocks files that aren't digitally signed, and no BepInEx file is. BepInEx itself then fails to load, so no BepInEx mod works on that PC. Check Windows Security → App & browser control → Smart App Control. If it's **On**, BepInEx mods only run with it turned off, and Windows only lets you turn it back on by resetting Windows; that's your call. If it's already off, look in Windows Security → Protection history for files from the game folder in quarantine and restore them. Then delete `BepInEx\interop` and start the game: the first start takes a few minutes while BepInEx rebuilds it.
 - **The panel doesn't show:** use Borderless Window; exclusive fullscreen hides it.
 - **The panel stays empty (Windows 10):** install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
@@ -111,6 +113,7 @@ To uninstall, delete `BepInEx\plugins\DoW4Painter` and `BepInEx\patchers\DoW4Pai
 - **Tab labels:** the Painter tab names in your game language, if the tab doesn't appear.
 - **Studio:** on or off, its position (right edge, top, width), the keys for the free camera (119 = F8), the picture (118 = F7) and UI off (117 = F6), ParadeMemoryMB (graphics memory for parade copies; 0 = a quarter of the card's), Backdrop (Highland, Iceland or Wasteland), StudioOpenSections and StudioHiddenSections (which sections are open or hidden) and CloseUpDetail (1, the game's texture size; 2 is an experiment that bakes the unit on show at twice the size and currently breaks its textures).
 - **Studio features:** Decals, Riders and DropPodDoors switch those parts of the Studio off for good (Decals after a game restart).
+- **Diagnostics:** SafeModeAfterCrash (on): after the game closed unexpectedly in multiplayer, the next start runs one session with decals off. Crash notes are written either way.
 - **Painter:** CitadelColors (colour list and Citadel Palette), CommunityPalette and PatternSurface, all on by default.
 - **Dev:** Bridge, off by default: runs test commands from a text file in `BepInEx\config\DoW4Painter` (see `DevBridge.cs`).
 - **Screenshot:** DeleteRedeemedSchemes (a screenshot run removes the schemes it redeemed) and MemoryLimitMB (the run pauses before the game runs out of memory).
