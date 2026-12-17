@@ -288,7 +288,9 @@ internal static partial class Studio
         {
           return null;
         }
-        LastPart = _hitUv is { } huv ? Parts.PartAt(huv) : null;
+        // The part from the hit mesh's own mask (a Titan has nine masks, other parts at the same UV in the others).
+        var hitMesh = best.sharedMesh?.name?.Replace(" Instance", "");
+        LastPart = _hitUv is { } huv ? Parts.PartAt(huv, hitMesh) : null;
         // The same triangle as modelled: the bones in the bind pose for one bake, then back where they were.
         var bind = BakeBindPose(best);
         meshes.Add(bind);
@@ -307,7 +309,7 @@ internal static partial class Studio
         // way, weighted by their size, aim it at the pad as a whole.
         var avg = V3.Zero;
         var buv = bind.uv;
-        var partOf = Parts.PartLookup();
+        var partOf = Parts.PartLookup(hitMesh);
         for (var i = 0; i + 2 < bt.Length; i += 3)
         {
           V3 va = bv[bt[i]], vb = bv[bt[i + 1]], vc = bv[bt[i + 2]];
@@ -334,7 +336,21 @@ internal static partial class Studio
         // The decal space is the mesh's own (the bake projects in it); decalcheck compares it with the game's places.
         var rp = new Vector3(pos.X, pos.Y, pos.Z);
         var rn = new Vector3(n.X, n.Y, n.Z);
-        Plugin.Logger.LogInfo($"Decal place: {best.name} triangle {bestTri / 3} at {rp} normal {rn} uv {_hitUv} part {LastPart}");
+        // Checked against the mesh's own vertices where it can be read (mod meshes): how far the bake's point is off.
+        var check = "";
+        if (best.sharedMesh.isReadable)
+        {
+          var raw = best.sharedMesh.vertices;
+          var rt = best.sharedMesh.triangles;
+          if (bestTri + 2 < rt.Length)
+          {
+            var exact = raw[rt[bestTri]] * (1 - bestU - bestV) + raw[rt[bestTri + 1]] * bestU + raw[rt[bestTri + 2]] * bestV;
+            var unscaled = Vector3.Scale(rp, best.transform.lossyScale);
+            check = $", {(exact - rp).magnitude * 100f:0.#} cm off the mesh as modelled (scale {best.transform.lossyScale.x:0.##}; "
+              + $"{(exact - unscaled).magnitude * 100f:0.#} cm with the scale left in)";
+          }
+        }
+        Plugin.Logger.LogInfo($"Decal place: {best.name} triangle {bestTri / 3} at {rp} normal {rn} uv {_hitUv} part {LastPart}{check}");
         return (rp, rn);
       }
       finally
@@ -450,6 +466,10 @@ internal static partial class Studio
     static float _spotU, _spotV;
     /// <summary>How far the picked place's centre sits in front of (+) or behind (-) the surface it projects onto.</summary>
     internal static float SpotDepth;
+
+    /// <summary>The mesh and triangle the gold ring follows (dev: decalmark).</summary>
+    internal static string SpotInfo => _spotOn == null || _spotOn.WasCollected ? "no mesh"
+      : $"{_spotOn.name} (mesh {_spotOn.sharedMesh?.name}) triangle {_spotTri / 3}, depth {SpotDepth * 100f:0.0} cm, scale {_spotOn.transform.lossyScale.x:0.###}";
     static Transform? _bindFor;
     static readonly Dictionary<IntPtr, (V3[] Verts, int[] Tris)> Binds = new();
     static Mesh? _posed;
@@ -548,6 +568,182 @@ internal static partial class Studio
     // Each renderer's mesh as modelled, with normals and UVs, for fitting decal depths.
     static readonly Dictionary<IntPtr, (V3[] V, int[] T, V3[] N, Vector2[] Uv)> Shapes = new();
 
+    /// <summary>
+    /// The game's decal places of a unit that has them from another unit (God Machines' Titans get the Knight
+    /// Castellan's 13, at the Knight's spots: 0.3 to 10 m off a Titan's body, Dec 16) put on the unit on show's own body:
+    /// a place whose centre is off the surface its masks keep moves to the nearest point of that surface (facing into it,
+    /// its depth fitted), one with no such surface on the unit is dropped. Places on the body, free places and own types
+    /// are left as they are. Returns what it did ("" when nothing changed).
+    /// </summary>
+    internal static string FitToBody(Il2CppSystem.Collections.Generic.List<ArmyPainterSerializedDecalTarget> list, HashSet<IntPtr>? shared = null)
+    {
+      var model = Model;
+      if (model == null || list.Count == 0)
+      {
+        return "";
+      }
+      if (_bindFor != model)
+      {
+        Binds.Clear();
+        Shapes.Clear();
+        _spotOn = null;
+        _spotFor = IntPtr.Zero;
+        _bindFor = model;
+      }
+      // Every vertex of the unit as modelled, with its normal and its part (body part, material type) from its mesh's own
+      // mask.
+      var verts = new List<(V3 P, V3 N, int Body, int Material)>();
+      foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
+      {
+        var smr = c.Cast<SkinnedMeshRenderer>();
+        if (!smr.enabled || !smr.gameObject.activeInHierarchy || smr.sharedMesh == null)
+        {
+          continue;
+        }
+        if (!Shapes.TryGetValue(smr.Pointer, out var shape))
+        {
+          var m = BakeBindPose(smr);
+          var uv = m.uv;
+          var uvs = new Vector2[uv?.Length ?? 0];
+          for (var i = 0; i < uvs.Length; i++)
+          {
+            uvs[i] = uv![i];
+          }
+          shape = (Copy(m.vertices, v => v), m.triangles.ToArray(), Copy(m.normals, v => v), uvs);
+          UnityEngine.Object.Destroy(m);
+          Shapes[smr.Pointer] = shape;
+        }
+        if (shape.N.Length != shape.V.Length || shape.Uv.Length != shape.V.Length)
+        {
+          continue;
+        }
+        var partOf = Parts.PartLookupFor(smr);
+        for (var i = 0; i < shape.V.Length; i++)
+        {
+          if (partOf(shape.Uv[i]) is { } p)
+          {
+            verts.Add((shape.V[i], shape.N[i], p.x, p.y));
+          }
+        }
+      }
+      if (verts.Count == 0)
+      {
+        return "";
+      }
+      int moved = 0, dropped = 0, kept = 0;
+      var names = new List<string>();
+      // Where places sit so far: two of the donor's places can have the same nearest vertex (Dec 16: the Warhound's
+      // FactionIconBottom and SkullconBottom on one spot); the second is dropped rather than drawn over the first.
+      var landed = new List<(V3 P, float R)>();
+      for (var k = list.Count - 1; k >= 0; k--)
+      {
+        var t = list[k];
+        if (t == null || t.TargetIdentifier.StartsWith(FreePrefix) || t.DecalStyleIdentifier.StartsWith(Decals.SymbolPrefix)
+          || Mathf.Abs(t.Scale.x) < 1e-4f || Mathf.Abs(t.Scale.y) < 1e-4f)
+        {
+          continue;
+        }
+        int skipBody = (int)t.BodyPartMask, skipMaterial = (int)t.MaterialTypeMask;
+        var centre = new V3(t.Position.x, t.Position.y, t.Position.z);
+        // The nearest vertex on a part both masks keep; else on the body part alone (the place then keeps out only lights
+        // and lenses, as a new decal does).
+        int best = -1, bestBody = -1;
+        float d2 = float.MaxValue, d2Body = float.MaxValue;
+        for (var i = 0; i < verts.Count; i++)
+        {
+          var v = verts[i];
+          if (((skipBody >> v.Body) & 1) != 0)
+          {
+            continue;
+          }
+          var d = V3.DistanceSquared(v.P, centre);
+          if (d < d2Body)
+          {
+            d2Body = d;
+            bestBody = i;
+          }
+          if (((skipMaterial >> v.Material) & 1) == 0 && d < d2)
+          {
+            d2 = d;
+            best = i;
+          }
+        }
+        var reach = Mathf.Clamp(0.5f * Mathf.Min(Mathf.Abs(t.Scale.x), Mathf.Abs(t.Scale.y)), 0.15f, 0.6f);
+        var size = 0.5f * Mathf.Max(Mathf.Abs(t.Scale.x), Mathf.Abs(t.Scale.y));
+        if (best >= 0 && d2 <= reach * reach)
+        {
+          kept++;
+          landed.Add((centre, size));
+          continue;
+        }
+        var at = best >= 0 ? best : bestBody;
+        if (at >= 0 && landed.Any(l => V3.Distance(l.P, verts[at].P) < Mathf.Max(l.R, size)))
+        {
+          names.Add($"{t.TargetIdentifier} dropped (would sit on another place)");
+          list.RemoveAt(k);
+          dropped++;
+          continue;
+        }
+        if (at < 0)
+        {
+          names.Add($"{t.TargetIdentifier} dropped");
+          list.RemoveAt(k);
+          dropped++;
+          continue;
+        }
+        var hit = verts[at];
+        if (shared != null && shared.Contains(t.Pointer))
+        {
+          t = CopyOf(t);
+          list[k] = t;
+        }
+        if (best < 0)
+        {
+          t.MaterialTypeMask = (MaskFlag32)Decals.LightsMask();
+        }
+        var n = V3.Normalize(hit.N);
+        var forward = new Vector3(-n.X, -n.Y, -n.Z);
+        var upWas = t.Rotation * Vector3.up;
+        var up = Vector3.ProjectOnPlane(upWas, forward);
+        if (up.sqrMagnitude < 1e-4f)
+        {
+          up = Mathf.Abs(Vector3.Dot(forward, Vector3.up)) > 0.95f ? Vector3.forward : Vector3.up;
+        }
+        var from = t.Position;
+        t.Position = new Vector3(hit.P.X, hit.P.Y, hit.P.Z);
+        t.Rotation = Quaternion.LookRotation(forward, up.normalized);
+        FitDepth(t);
+        landed.Add((hit.P, size));
+        names.Add($"{t.TargetIdentifier} moved {(t.Position - from).magnitude:0.0} m to part {hit.Body}/{hit.Material}");
+        moved++;
+      }
+      return moved + dropped == 0 ? "" : $"{moved} moved onto the body, {dropped} dropped, {kept} on it already ({string.Join("; ", names)})";
+    }
+
+    /// <summary>A place as a new object with the same values.</summary>
+    static ArmyPainterSerializedDecalTarget CopyOf(ArmyPainterSerializedDecalTarget t) => new()
+    {
+      TargetIdentifier = t.TargetIdentifier,
+      DecalStyleIdentifier = t.DecalStyleIdentifier,
+      Position = t.Position,
+      Rotation = t.Rotation,
+      Scale = t.Scale,
+      BendX = t.BendX,
+      BendY = t.BendY,
+      Tiling = t.Tiling,
+      ColorR = t.ColorR,
+      ColorG = t.ColorG,
+      ColorB = t.ColorB,
+      ColorA = t.ColorA,
+      UseInvertedColors = t.UseInvertedColors,
+      CustomStencilPattern = t.CustomStencilPattern,
+      BattleRoleScaleMultiplier = t.BattleRoleScaleMultiplier,
+      HasBattleRoleOffset = t.HasBattleRoleOffset,
+      BattleRoleOffsetPosition = t.BattleRoleOffsetPosition,
+      MaterialTypeMask = t.MaterialTypeMask,
+      BodyPartMask = t.BodyPartMask,
+    };
+
     /// <summary>The decal's projection as deep as the surface it covers, and no deeper: a box projection paints every
     /// surface inside it, so a deep box put the decal on the back of the neck and smeared it over a helmet's sides
     /// (Andreas, Dec 10: the aquila "still applies at the back of the neck"). The surface counted: triangles within the
@@ -574,9 +770,10 @@ internal static partial class Studio
       float hx = 0.5f * Mathf.Abs(t.Scale.x), hy = 0.5f * Mathf.Abs(t.Scale.y);
       var fw = t.Rotation * Vector3.forward;
       var f = V3.Normalize(new V3(fw.x, fw.y, fw.z));
-      var partOf = Parts.PartLookup();
       int skipBody = (int)t.BodyPartMask, skipMaterial = (int)t.MaterialTypeMask;
       var shapes = new List<(V3[] V, int[] T, V3[] N, Vector2[] Uv)>();
+      // Each mesh's parts from its own mask.
+      var partsOf = new List<Func<Vector2, Vector2Int?>>();
       foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
       {
         var smr = c.Cast<SkinnedMeshRenderer>();
@@ -601,11 +798,14 @@ internal static partial class Studio
         if (shape.T.Length < 3_000_000 && shape.N.Length == shape.V.Length)
         {
           shapes.Add(shape);
+          partsOf.Add(Parts.PartLookup(smr.sharedMesh.name.Replace(" Instance", "")));
         }
       }
       // Which way the surface under the centre faces the projector (the game's places face into the surface or out of it).
       var side = 0f;
       var nearest = float.MaxValue;
+      // The depth of that surface along the decal's facing (0: through the centre).
+      var surface = 0f;
       foreach (var (v, tr, n, _) in shapes)
       {
         for (var i = 0; i + 2 < tr.Length; i += 3)
@@ -613,6 +813,7 @@ internal static partial class Studio
           if (Ray3(centre - f * 0.5f, f, v[tr[i]], v[tr[i + 1]], v[tr[i + 2]], out var d, out _, out _) && MathF.Abs(d - 0.5f) < nearest)
           {
             nearest = MathF.Abs(d - 0.5f);
+            surface = d - 0.5f;
             side = V3.Dot(n[tr[i]] + n[tr[i + 1]] + n[tr[i + 2]], -f) >= 0 ? 1f : -1f;
           }
         }
@@ -622,9 +823,16 @@ internal static partial class Studio
         return;
       }
       float zmin = float.MaxValue, zmax = float.MinValue;
+      // The same, counting only surface within a quarter of the decal's size of the one under its centre: plates behind
+      // plates on God Machines' Titans gave boxes metres deep (a 1.5 m decal 4.5 m deep), and those didn't draw at all
+      // (Dec 16: the Warhound's head and leg plates; a 0.3 m deep one on its carapace drew).
+      var reach = Mathf.Max(0.05f, 0.25f * Mathf.Max(Mathf.Abs(t.Scale.x), Mathf.Abs(t.Scale.y)));
+      float nearMin = float.MaxValue, nearMax = float.MinValue;
       var counted = 0;
-      foreach (var (v, tr, n, uv) in shapes)
+      for (var si = 0; si < shapes.Count; si++)
       {
+        var (v, tr, n, uv) = shapes[si];
+        var partOf = partsOf[si];
         for (var i = 0; i + 2 < tr.Length; i += 3)
         {
           var a = V3.Transform(v[tr[i]] - centre, qi);
@@ -655,11 +863,19 @@ internal static partial class Studio
           }
           float Z(float x, float y) => a.Z - (normal.X * (x - a.X) + normal.Y * (y - a.Y)) / normal.Z;
           float x0 = Math.Max(lx, -hx), x1 = Math.Min(ux, hx), y0 = Math.Max(ly, -hy), y1 = Math.Min(uy, hy);
+          float lo = float.MaxValue, hi = float.MinValue;
           foreach (var z in new[] { Z(x0, y0), Z(x0, y1), Z(x1, y0), Z(x1, y1) })
           {
             var zc = Math.Clamp(z, Math.Min(a.Z, Math.Min(b.Z, c3.Z)), Math.Max(a.Z, Math.Max(b.Z, c3.Z)));
-            zmin = Math.Min(zmin, zc);
-            zmax = Math.Max(zmax, zc);
+            lo = Math.Min(lo, zc);
+            hi = Math.Max(hi, zc);
+          }
+          zmin = Math.Min(zmin, lo);
+          zmax = Math.Max(zmax, hi);
+          if (hi >= surface - reach && lo <= surface + reach)
+          {
+            nearMin = Math.Min(nearMin, Math.Max(lo, surface - reach));
+            nearMax = Math.Max(nearMax, Math.Min(hi, surface + reach));
           }
           counted++;
         }
@@ -669,6 +885,13 @@ internal static partial class Studio
         return;
       }
       const float margin = 0.01f;
+      // Deeper than the decal is wide: only the surface near the one under the centre.
+      if (zmax - zmin > Mathf.Max(Mathf.Abs(t.Scale.x), Mathf.Abs(t.Scale.y)) && nearMax >= nearMin)
+      {
+        Plugin.Logger.LogInfo($"Decal depth: {(zmax - zmin) * 100f:0} cm of surface under the decal, kept to {(nearMax - nearMin) * 100f:0} cm around the spot");
+        zmin = nearMin;
+        zmax = nearMax;
+      }
       var mid = 0.5f * (zmin + zmax);
       // Centred on the surface, then pushed in or out as far as In and Out put it.
       t.Position += t.Rotation * new Vector3(0, 0, mid + Decals.SinkFor(t));
@@ -774,6 +997,20 @@ internal static partial class Studio
       {
         t.localPosition = p;
         t.localRotation = r;
+      }
+      // The bake carries the renderer's scale; the mesh as modelled has none. A shrunk unit (God Machines' Titans in the
+      // Painter: Warlord a quarter, Reaver 38 %, Warhound 70 %) put new decals that much nearer the model's origin, below
+      // the click (Dec 16 test).
+      var s = smr.transform.lossyScale;
+      if (Mathf.Abs(s.x - 1f) > 1e-4f || Mathf.Abs(s.y - 1f) > 1e-4f || Mathf.Abs(s.z - 1f) > 1e-4f)
+      {
+        var inv = new Vector3(Mathf.Abs(s.x) > 1e-6f ? 1f / s.x : 1f, Mathf.Abs(s.y) > 1e-6f ? 1f / s.y : 1f, Mathf.Abs(s.z) > 1e-6f ? 1f / s.z : 1f);
+        var verts = mesh.vertices;
+        for (var i = 0; i < verts.Length; i++)
+        {
+          verts[i] = Vector3.Scale(verts[i], inv);
+        }
+        mesh.vertices = verts;
       }
       return mesh;
     }

@@ -226,6 +226,15 @@ internal static partial class Studio
         return;
       }
       var key = Key;
+      // The scheme's game data as the code holds it, for "Update dow4painter.com scheme" (SiteUpdate).
+      try
+      {
+        SiteUpdate.CodeMade(code, schemeId);
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Site update: code not recorded: " + e.Message);
+      }
       if (Freehand.Export(schemeId) is { } zip)
       {
         Task.Run(async () =>

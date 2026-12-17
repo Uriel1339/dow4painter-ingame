@@ -156,6 +156,7 @@ internal class Driver : MonoBehaviour
       var any = ui == "" || OldScans;
       Perf.SetScreen(ui);
       Session.Tick();
+      Guard(() => Studio.EditWatch.Tick(ui));
       // No screen name yet (the game starting, a minute or more): the scans find nothing there, so every 5 s instead of
       // twice a second (Dan [RC]'s report, Dec 14: 52 ms twice a second while his game started).
       var blind = ui == "" && !OldScans;

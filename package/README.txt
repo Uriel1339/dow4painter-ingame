@@ -38,6 +38,20 @@ MORE FOR THE PAINTER (0.6.0)
   AI army a scheme. Settings: BepInEx\config\com.dow4painter.schemepicker.cfg.
 
 
+NEW IN 0.11.0
+
+- Freehand 0.6.0, Text: type words onto a unit in 13 fonts (plain, 40k scripts, Aurebesh, Mando'a and more).
+  Keep the letters to the whole unit, the part you click, or its colour zone; letters that would run over
+  the edge show red in the preview.
+- Freehand: Basic and Advanced brush bar (Mode button); the brush only paints in Edit scheme; Discard
+  Changes takes Freehand paint back too.
+- God Machines 0.1.9: Reaver and Warhound Titans in the Painter (parts, decals, Freehand).
+- Decals: no more decals linking themselves; Copy / Paste (and "Paste on all decals like it"); Chaplains
+  and Librarians take decals; the Drop Pod icon no longer drifts; "Symbols of" picks other armies' symbols.
+- "Update dow4painter.com scheme": update a scheme you shared; the site keeps earlier versions.
+- Scheme Picker 0.2.2: the skirmish lobby keeps its layout when you remove an AI player.
+
+
 NEW IN 0.10.1
 
 - Fixed: since 0.9.5, campaign missions and multiplayer matches could close the game as the battle started.
@@ -214,4 +228,5 @@ CREDITS
 
 By dow4painter.com, built with help from Claude (AI).
 Uses the Microsoft WebView2 SDK (BSD license, see LICENSE-WebView2.txt and NOTICE-WebView2.txt) and BepInEx.
+Freehand Text fonts: authors, copyright notices and licences (SIL OFL 1.1) in FONT-CREDITS.txt.
 Questions and bugs: admin@dow4painter.com

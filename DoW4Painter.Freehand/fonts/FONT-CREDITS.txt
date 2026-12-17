@@ -1,0 +1,270 @@
+DoW4 Painter Freehand - fonts of the Text tool
+==============================================
+
+The Text tool draws text from glyph atlases (Resources/fonts/<id>.png and <id>.json) that were
+rendered at 96 px from the fonts listed below. Glyph shapes are as drawn by each font's author;
+only the rendering to a bitmap atlas was done for the mod. Each atlas is a converted version of
+its font and is distributed under that font's licence (SIL OFL 1.1, or public domain for Mando'a).
+
+Reserved Font Names: UnifrakturMaguntia, Klingon pIqaD HaSta / pIqaD HaSta and Alcarin are
+Reserved Font Names under the OFL. The atlases made from them are therefore shown in the tool
+under other names (High Gothic, Fraktur, Klingon (pIqaD), Tengwar); the original names appear in this
+file only to credit their authors.
+
+Pixel Sagas fonts (orkish, eldar, tau, aurebesh, cirth, daedric, dovahzul): by Neale Davidson, shared openly in his memory.
+Attribution is not required but appreciated: Pixel Sagas - https://www.pixelsagas.com
+
+These are fan-made fonts. The mod and the fonts are not made by or affiliated with Games Workshop,
+Relic Entertainment, Lucasfilm, Paramount, the Tolkien Estate, Middle-earth Enterprises or
+Bethesda; names of fictional scripts are used only to say what each font looks like.
+
+----------------------------------------------------------------------
+
+High Gothic  (id: high-gothic, group: 40K)
+  Font:       Grenze Gotisch 1.002 (variable font, rendered at weight 700)
+  Author:     Renata Polastri, Omnibus-Type (The Grenze Gotisch Project Authors)
+  Licence:    OFL-1.1  (SIL Open Font License 1.1, full text below)
+  Source:     Grenze Gotisch, Google Fonts (https://github.com/google/fonts/tree/main/ofl/grenzegotisch); weight 700
+  Typing:     Type normal text: it shows in a gothic blackletter with plain capitals.
+  Files:      Resources/fonts/high-gothic.png, Resources/fonts/high-gothic.json
+  Licence file(s) from the font package: licences/high-gothic-OFL.txt
+  Copyright notice:
+    Copyright 2020 The Grenze Gotisch Project Authors (https://github.com/Omnibus-Type/Grenze-Gotisch)
+
+Cinzel  (id: cinzel, group: Plain)
+  Font:       Cinzel 2.000 (variable font, rendered at weight 700)
+  Author:     Natanael Gama (The Cinzel Project Authors)
+  Licence:    OFL-1.1  (SIL Open Font License 1.1, full text below)
+  Source:     Cinzel, Google Fonts (https://github.com/google/fonts/tree/main/ofl/cinzel); the dow4painter.com site font; weight 700
+  Typing:     Type normal text. Capitals only: lowercase letters show as small capitals.
+  Files:      Resources/fonts/cinzel.png, Resources/fonts/cinzel.json
+  Licence file(s) from the font package: licences/cinzel-OFL.txt
+  Copyright notice:
+    Copyright 2020 The Cinzel Project Authors (https://github.com/NDISCOVER/Cinzel)
+
+Fraktur  (id: fraktur, group: Plain)
+  Font:       UnifrakturMaguntia (Book), version 2010-11-24
+  Author:     j. 'mach' wust; Peter Wiegel
+  Licence:    OFL-1.1  (SIL Open Font License 1.1, full text below)
+  Source:     UnifrakturMaguntia, Google Fonts (https://github.com/google/fonts/tree/main/ofl/unifrakturmaguntia)
+  Typing:     Type normal text: it shows in old German blackletter. As in print of the time, the capitals A, B and V look alike.
+  Files:      Resources/fonts/fraktur.png, Resources/fonts/fraktur.json
+  Licence file(s) from the font package: licences/fraktur-OFL.txt
+  Copyright notice:
+    Copyright (c) 2010, j. 'mach' wust, with Reserved Font Name UnifrakturMaguntia.
+    Copyright (c) 2009, Peter Wiegel.
+
+Orkish  (id: orkish, group: 40K)
+  Font:       Gutcruncher 1.10
+  Author:     Neale Davidson (Pixel Sagas)
+  Licence:    OFL-1.1  (SIL Open Font License 1.1, full text below)
+  Source:     Gutcruncher, Pixel Sagas (https://www.pixelsagas.com/?download=gutcruncher, PS_Gutcruncher.zip)
+  Typing:     Type normal text: it shows in spiky Ork-style capitals.
+  Files:      Resources/fonts/orkish.png, Resources/fonts/orkish.json
+  Licence file(s) from the font package: licences/orkish-OFL.txt, licences/orkish-Readme.txt
+  Copyright notice:
+    Copyright (c) 2013-2016, Neale Davidson (jaynz@pixelsagas.com)
+
+Eldar Runes  (id: eldar, group: 40K)
+  Font:       Exodite 1.10
+  Author:     Neale Davidson (Pixel Sagas)
+  Licence:    OFL-1.1  (SIL Open Font License 1.1, full text below)
+  Source:     Exodite, Pixel Sagas (https://www.pixelsagas.com/?download=exodite, PS_Exodite.zip)
+  Typing:     Type Latin letters: they show as Eldar-style runes (lowercase = capitals). Digits have their own glyphs; most punctuation is missing.
+  Files:      Resources/fonts/eldar.png, Resources/fonts/eldar.json
+  Licence file(s) from the font package: licences/eldar-OFL.txt, licences/eldar-Readme.txt
+  Copyright notice:
+    Copyright (c) 2013-2016, Neale Davidson (jaynz@pixelsagas.com)
+
+Tau Script  (id: tau, group: 40K)
+  Font:       Tau 1.00
+  Author:     Neale Davidson (Pixel Sagas)
+  Licence:    OFL-1.1  (SIL Open Font License 1.1, full text below)
+  Source:     Tau, Pixel Sagas (https://www.pixelsagas.com/?download=tau, PS_Tau.zip); also the site's Tau fun-mode font
+  Typing:     Type Latin letters: they show as Tau-style script (lowercase = capitals). No Q or Z; I and Y share one shape; the full stop is the only punctuation.
+  Files:      Resources/fonts/tau.png, Resources/fonts/tau.json
+  Licence file(s) from the font package: licences/tau-OFL.txt, licences/tau-Readme.txt
+  Copyright notice:
+    Copyright (c) 2013-2016, Neale Davidson (jaynz@pixelsagas.com)
+
+Aurebesh  (id: aurebesh, group: Star Wars)
+  Font:       Aurebesh 1.60
+  Author:     Neale Davidson (Pixel Sagas)
+  Licence:    OFL-1.1  (SIL Open Font License 1.1, full text below)
+  Source:     Aurebesh, Pixel Sagas (https://www.pixelsagas.com/?download=aurebesh, PS_Aurebesh.zip)
+  Typing:     Type Latin letters: they show as Aurebesh.
+  Files:      Resources/fonts/aurebesh.png, Resources/fonts/aurebesh.json
+  Licence file(s) from the font package: licences/aurebesh-OFL.txt, licences/aurebesh-Readme.txt
+  Copyright notice:
+    Copyright (c) 2013-2016, Neale Davidson (jaynz@pixelsagas.com)
+
+Mando'a  (id: mandoa, group: Star Wars)
+  Font:       Mando AF (Version 002)
+  Author:     AurekFonts
+  Licence:    CC0-1.0  (public domain dedication, see below)
+  Source:     Mando AF v002, FontSpace (https://www.fontspace.com/mando-af-font-f50637); font file states "CC0 - public domain"
+  Typing:     Type Latin letters: they show as the Mandalorian alphabet (Clone Wars / The Mandalorian version; lowercase = capitals).
+  Files:      Resources/fonts/mandoa.png, Resources/fonts/mandoa.json
+  Licence file(s) from the font package: licences/mandoa-info.txt
+  Licence notice: the font file's copyright field reads "CC0 - public domain"; FontSpace lists
+    it as Public Domain (licences/mandoa-info.txt is FontSpace's download note).
+
+Klingon (pIqaD)  (id: klingon, group: Star Trek)
+  Font:       Klingon pIqaD HaSta 2.003
+  Author:     Mike Neff (qa'vaj); Michael Everson (Evertype)
+  Licence:    OFL-1.1  (SIL Open Font License 1.1, full text below)
+  Source:     Klingon pIqaD HaSta 2.003, Evertype (https://www.evertype.com/fonts/tlh/)
+  Typing:     Type Klingon in Latin letters, one key per letter: c=ch, f=ng, g=gh, x=tlh, k or Q = Q, q = q, z or apostrophe = glottal stop; D, H, I and S can be typed in either case. Digits, comma and full stop use pIqaD signs.
+  Files:      Resources/fonts/klingon.png, Resources/fonts/klingon.json
+  Licence file(s) from the font package: licences/klingon-pIqaD-HaSta-licence.txt
+  Copyright notice:
+    Copyright (c) 2005-07-17, Mike Neff (qa'vaj) (darqang99@gmail.com),
+    with Reserved Font Name pIqaD HaSta.
+    Copyright (c) 2009-07-01, Michael Everson (evertype.com),
+    with Reserved Font Name Klingon pIqaD HaSta.
+
+Tengwar  (id: tengwar, group: Tolkien)
+  Font:       Alcarin Tengwar Bold 0.83
+  Author:     Toshi Omagari
+  Licence:    OFL-1.1  (SIL Open Font License 1.1, full text below)
+  Source:     Alcarin Tengwar Bold 0.83, GitHub (https://github.com/Tosche/Alcarin-Tengwar)
+  Typing:     Type Latin letters: each shows as one tengwa in the Mode of Beleriand (vowels as full letters: a e i o u; c and k = calma, x = calma+silme, y = vowel y). Digits, , . ! ? and brackets use Tengwar signs.
+  Files:      Resources/fonts/tengwar.png, Resources/fonts/tengwar.json
+  Licence file(s) from the font package: licences/tengwar-OFL.txt
+  Copyright notice:
+    Copyright (c) 1 January 2022, Toshi Omagari (https://tosche.net|tosche@mac.com),
+    with Reserved Font Name Alcarin.
+
+Cirth (Dwarf Runes)  (id: cirth, group: Tolkien)
+  Font:       Moria 1.10
+  Author:     Neale Davidson (Pixel Sagas)
+  Licence:    OFL-1.1  (SIL Open Font License 1.1, full text below)
+  Source:     Moria, Pixel Sagas (https://www.pixelsagas.com/?download=moria, PS_Moria.zip)
+  Typing:     Type Latin letters: they show as Cirth/Angerthas-style runes (lowercase = capitals). Digits show as moon-phase symbols; no punctuation.
+  Files:      Resources/fonts/cirth.png, Resources/fonts/cirth.json
+  Licence file(s) from the font package: licences/cirth-OFL.txt, licences/cirth-Readme.txt
+  Copyright notice:
+    Copyright (c) 2013-2016, Neale Davidson (jaynz@pixelsagas.com)
+
+Daedric  (id: daedric, group: Elder Scrolls)
+  Font:       Daedra 1.10
+  Author:     Neale Davidson (Pixel Sagas)
+  Licence:    OFL-1.1  (SIL Open Font License 1.1, full text below)
+  Source:     Daedra, Pixel Sagas (https://www.pixelsagas.com/?download=daedra, PS_Daedra.zip)
+  Typing:     Type Latin letters: they show as Daedric (lowercase = capitals). Digits show as tally marks; no punctuation.
+  Files:      Resources/fonts/daedric.png, Resources/fonts/daedric.json
+  Licence file(s) from the font package: licences/daedric-OFL.txt, licences/daedric-Readme.txt
+  Copyright notice:
+    Copyright (c) 2013-2016, Neale Davidson (jaynz@pixelsagas.com)
+
+Dovahzul (Dragon)  (id: dovahzul, group: Elder Scrolls)
+  Font:       Dovahkiin 1.20
+  Author:     Neale Davidson (Pixel Sagas)
+  Licence:    OFL-1.1  (SIL Open Font License 1.1, full text below)
+  Source:     Dovahkiin, Pixel Sagas (https://www.pixelsagas.com/?download=dovahkiin, PS_Dovahkiin.zip)
+  Typing:     Type Latin letters: they show as Dovahzul dragon script (lowercase = capitals). Letters only: no digits or punctuation.
+  Files:      Resources/fonts/dovahzul.png, Resources/fonts/dovahzul.json
+  Licence file(s) from the font package: licences/dovahzul-OFL.txt, licences/dovahzul-Readme.txt
+  Copyright notice:
+    Copyright (c) 2013-2016, Neale Davidson (jaynz@pixelsagas.com)
+
+----------------------------------------------------------------------
+SIL Open Font License 1.1
+Covers: high-gothic, cinzel, fraktur, orkish, eldar, tau, aurebesh, klingon, tengwar, cirth, daedric, dovahzul (copyright notices above, per font)
+----------------------------------------------------------------------
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+----------------------------------------------------------------------
+Public domain (CC0 1.0)
+Covers: mandoa
+----------------------------------------------------------------------
+
+Mando AF by AurekFonts: the font file's copyright field states "CC0 - public domain", i.e. the
+Creative Commons CC0 1.0 public domain dedication; no conditions apply to copying or redistribution.
+CC0 1.0 Universal: https://creativecommons.org/publicdomain/zero/1.0/

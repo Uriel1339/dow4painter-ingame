@@ -308,6 +308,11 @@ internal static partial class Studio
     /// <summary>A part as words: its body part and material type ("shoulder left, painted metal 1").</summary>
     internal static string PartName(Vector2Int p)
     {
+      // An Armoury piece's part by the piece's name ("Wax seal A, wax"), unless the unit's own masks have that part too.
+      if (ArmouryPieces.NameOf(p) is { Length: > 0 } piece && !NativeHas(p))
+      {
+        return piece;
+      }
       var bodies = Scene?._archetype?.BodyPartMapping;
       var body = bodies != null && p.x < bodies.Length && !string.IsNullOrEmpty(bodies[p.x]) && bodies[p.x] != "_none" ? bodies[p.x] : "part " + p.x;
       var bakers = Scene?._bakers;
@@ -667,7 +672,6 @@ internal static partial class Studio
       Array.Fill(owner, -1);
       var eye = cam.transform.position;
       var camPos = new System.Numerics.Vector3(eye.x, eye.y, eye.z);
-      var partOf = PartLookup();
       foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
       {
         var smr = c.Cast<SkinnedMeshRenderer>();
@@ -675,6 +679,8 @@ internal static partial class Studio
         {
           continue;
         }
+        // Each mesh's parts from its own mask (God Machines' Titans: nine meshes, nine masks).
+        var partOf = PartLookupFor(smr);
         var posed = new Mesh();
         try
         {
@@ -814,13 +820,32 @@ internal static partial class Studio
       return $"Selected {selection.Count} part{(selection.Count == 1 ? "" : "s")} in the box";
     }
 
-    /// <summary>The parts the meshes on show use: the mask under each triangle's corners and centre.</summary>
+    // The parts of the unit's own masks (every part of each mask texture), per unit on show.
+    static Transform? _nativeFor;
+    static HashSet<Vector2Int> _native = new();
+
+    static bool NativeHas(Vector2Int p)
+    {
+      if (Model == null)
+      {
+        return false;
+      }
+      if (_nativeFor != Model)
+      {
+        _nativeFor = Model;
+        _native = new HashSet<Vector2Int>(ModelDatas().SelectMany(Of));
+      }
+      return _native.Contains(p);
+    }
+
+    /// <summary>The parts the meshes on show use: the mask under each triangle's corners and centre; and the Armoury's
+    /// pieces on the unit (their own parts).</summary>
     static HashSet<Vector2Int> OnModel()
     {
+      var pieces = ArmouryPieces.OnModel();
       var keys = new HashSet<Vector2Int>();
-      // The masks looked up once (PartAt looked them up for every corner: on the Knight Castellan that hung the game,
-      // Dec 11).
-      var partOf = PartLookup();
+      // The masks looked up once per mesh (PartAt looked them up for every corner: on the Knight Castellan that hung the
+      // game, Dec 11), each mesh on its own mask.
       foreach (var c in Model!.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
       {
         var smr = c.Cast<SkinnedMeshRenderer>();
@@ -828,6 +853,7 @@ internal static partial class Studio
         {
           continue;
         }
+        var partOf = PartLookupFor(smr);
         var mesh = new Mesh();
         try
         {
@@ -859,6 +885,10 @@ internal static partial class Studio
         {
           UnityEngine.Object.Destroy(mesh);
         }
+      }
+      foreach (var p in pieces)
+      {
+        keys.Add(p);
       }
       return keys;
     }
@@ -985,10 +1015,38 @@ internal static partial class Studio
 
     /// <summary>The part (the region mask's two indices) at a UV of the unit's LOD0 model.</summary>
     /// <summary>PartAt for many points at once: the unit's masks are looked up a single time.</summary>
-    internal static Func<Vector2, Vector2Int?> PartLookup()
+    /// <summary>Dev: each renderer of the unit on show, its mesh and the model data (mask) its parts are read from.</summary>
+    internal static string DescribeMeshMasks()
+    {
+      if (Model == null)
+      {
+        return "Open the Painter first.";
+      }
+      var lines = new List<string>();
+      var all = ModelDatas().ToList();
+      lines.Add($"{all.Count} model data: " + string.Join(", ", all.Select(md => $"{md.name} (mesh {md.SourceMesh?.name}, mask {md.RegionMaskTexture?.name})")));
+      foreach (var c in Model.GetComponentsInChildren(Il2CppType.Of<Renderer>(), false))
+      {
+        var r = c.Cast<Renderer>();
+        var mesh = (r.TryCast<SkinnedMeshRenderer>()?.sharedMesh ?? r.GetComponent<MeshFilter>()?.sharedMesh)?.name?.Replace(" Instance", "");
+        if (mesh == null)
+        {
+          continue;
+        }
+        var own = ModelDatasOf(mesh);
+        lines.Add($"  {r.name} ({r.GetIl2CppType().Name}, enabled {r.enabled}): mesh {mesh} -> {(own.Count == all.Count && all.Count > 1 ? "all (no match)" : string.Join(", ", own.Select(md => md.name)))}");
+      }
+      return string.Join("\n", lines);
+    }
+
+    /// <summary>PartLookup for one renderer's mesh.</summary>
+    internal static Func<Vector2, Vector2Int?> PartLookupFor(Renderer r) =>
+      PartLookup((r.TryCast<SkinnedMeshRenderer>()?.sharedMesh ?? r.GetComponent<MeshFilter>()?.sharedMesh)?.name?.Replace(" Instance", ""));
+
+    internal static Func<Vector2, Vector2Int?> PartLookup(string? mesh = null)
     {
       var masks = new List<(byte[] Raw, int W, int H)>();
-      foreach (var md in ModelDatas())
+      foreach (var md in ModelDatasOf(mesh))
       {
         Of(md);
         if (Masks.TryGetValue(md.name, out var m))
@@ -1012,9 +1070,26 @@ internal static partial class Studio
       };
     }
 
-    internal static Vector2Int? PartAt(Vector2 uv)
+    /// <summary>The model data of one mesh (a hit's), when a baker has it: a unit of several meshes with masks of their
+    /// own (God Machines' Titans: nine) has other parts at the same UV in the other masks, and the first mask with a part
+    /// there gave the wrong one (a new decal kept to that part didn't show, Dec 16 test). Else every model data.</summary>
+    static List<ArmyPainterModelData> ModelDatasOf(string? mesh)
     {
-      foreach (var md in ModelDatas())
+      var all = ModelDatas().ToList();
+      if (!string.IsNullOrEmpty(mesh))
+      {
+        var own = all.Where(md => md.SourceMesh is { } m && m.name.Replace(" Instance", "") == mesh).ToList();
+        if (own.Count > 0)
+        {
+          return own;
+        }
+      }
+      return all;
+    }
+
+    internal static Vector2Int? PartAt(Vector2 uv, string? mesh = null)
+    {
+      foreach (var md in ModelDatasOf(mesh))
       {
         Of(md);
         if (Masks.TryGetValue(md.name, out var m))

@@ -58,6 +58,8 @@ internal static class AutoParts
   static void Baking(ArmyPainterModelBaker __instance)
   {
     using var perf = Perf.Measure(Perf.AutoPartsBake);
+    // Other armies' symbols: their pictures in this model's library before it bakes (red squares otherwise).
+    SymbolLibrary.BeforeBake();
     var md = __instance._modelData;
     if (md?.name == null)
     {

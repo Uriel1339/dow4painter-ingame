@@ -21,6 +21,10 @@ internal static class StudioPanel
   static RectTransform? _scrollRow, _content;
   static GameObject? _head;
   static GameObject? _notice;
+  // "Update dow4painter.com scheme" (Studio.SiteUpdate): under the notice while the scheme on show has a code with extras.
+  static GameObject? _update;
+  static TextMeshProUGUI? _updateLabel, _updateLine;
+  const float UpdateHeight = 26 + 6 + 30;
   static TextMeshProUGUI? _noticeText;
   static TextMeshProUGUI? _previewLabel, _effectGridLabel, _effectPageLabel, _effectPickedLabel;
   static RectTransform? _effectGrid;
@@ -35,6 +39,7 @@ internal static class StudioPanel
   static TextMeshProUGUI? _titanLabel;
   static TextMeshProUGUI? _remForgeLabel;
   const float NoticeHeight = 34;
+  const string FileNote = "Decals: this scheme's file has other decal places than the Painter's record (saved without the mod, or copied). You see the record; Save writes it to the file.";
   const string EarlyNote = "Experimental: The Lion and the Astra Militarum are early additions. Expect rough edges; feedback is welcome (dow4painter.com or Nexus).";
   static bool _open = true;
   static TextMeshProUGUI? _freeLabel;
@@ -76,6 +81,7 @@ internal static class StudioPanel
   static TextMeshProUGUI? _decalUndoLabel, _decalRingLabel, _decalTileLabel, _decalSizeLabel, _decalFinishLabel, _animeLabel, _animeComicLabel, _animeRimLabel, _animeScopeLabel;
   static TextMeshProUGUI? _backgroundLabel, _lampLabel, _lampColourLabel, _painterLightsLabel;
   static TextMeshProUGUI? _armyTypeLabel;
+  static TextMeshProUGUI? _symbolArmyLabel, _decalCopyLabel, _pasteModeLabel;
   static TextMeshProUGUI? _symbolGridLabel;
   static RectTransform? _symbolGrid;
   static GameObject? _decalsSection;
@@ -333,6 +339,14 @@ internal static class StudioPanel
     _notice = notice.gameObject;
     _noticeText = notice;
     _notice.SetActive(false);
+
+    var update = Column(_panel, "Site update");
+    _update = update.gameObject;
+    _updateLabel = Btn(Row(update, 26), "", Studio.SiteUpdate.Click, 0, Look.Normal).label;
+    _updateLine = Label(update, "", 11, Muted);
+    _updateLine.enableWordWrapping = true;
+    Height(_updateLine.gameObject, 30);
+    _update.SetActive(false);
 
     // The sections scroll inside a masked viewport, as tall as they are but no further than the screen's bottom.
     var scrollRow = Row(_panel, 100);
@@ -719,6 +733,14 @@ internal static class StudioPanel
     _decalSymbolLabel.overflowMode = TextOverflowModes.Ellipsis;
     Flex(_decalSymbolLabel.gameObject, true);
     Btn(symbolRow, ">", () => Studio.Decals.Act(i => Studio.Decals.SymbolBy(i, 1)), 30, Look.Normal);
+    // Whose symbols the arrows and the grid list: this army's first, the other factions' on request (Dan [RC], Dec 15).
+    var symbolArmyRow = Row(decals, 24);
+    Btn(symbolArmyRow, "<", () => Studio.Decals.SymbolArmyBy(-1), 30, Look.Normal);
+    _symbolArmyLabel = Label(symbolArmyRow, "", 12, TextColor, TextAlignmentOptions.Center);
+    _symbolArmyLabel.enableWordWrapping = false;
+    _symbolArmyLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Flex(_symbolArmyLabel.gameObject, true);
+    Btn(symbolArmyRow, ">", () => Studio.Decals.SymbolArmyBy(1), 30, Look.Normal);
     // Every symbol as a picture to click (Andreas, Dec 10: "an image selection like the 'all army decals' one").
     var gridHead = Row(decals, 22);
     _symbolGridLabel = Btn(gridHead, "Show all symbols", () => _symbolGrid?.gameObject.SetActive(!_symbolGrid.gameObject.activeSelf), 0, Look.Link).label;
@@ -797,6 +819,20 @@ internal static class StudioPanel
     Btn(ownRow, "Give this decal its own colours", () => Say(Studio.Decals.OwnColours()), 0, Look.Normal);
     var armyColoursRow = Row(decals, 26);
     Btn(armyColoursRow, "Back to the army decal's colours", () => Say(Studio.Decals.ArmyColours()), 0, Look.Normal);
+    // Copy and paste a decal's symbol and colours (Dan [RC], Dec 15), and unlink decals that share one type.
+    var copyRow = Row(decals, 26);
+    Btn(copyRow, "Copy", () => Say(Studio.Decals.Copy()), 0, Look.Normal);
+    Btn(copyRow, "Paste", () => Say(Studio.Decals.Paste()), 0, Look.Normal);
+    var pasteAllRow = Row(decals, 26);
+    Btn(pasteAllRow, "Paste on all decals like it", () => Say(Studio.Decals.PasteOnAllLikeIt()), 0, Look.Normal);
+    var pasteModeRow = Row(decals, 26);
+    _pasteModeLabel = Btn(pasteModeRow, Studio.Decals.PasteModeText, () => Say(Studio.Decals.TogglePasteMode()), 0, Look.Normal).label;
+    var unlinkRow = Row(decals, 26);
+    Btn(unlinkRow, "Unlink", () => Say(Studio.Decals.Unlink()), 0, Look.Normal);
+    Btn(unlinkRow, "Unlink all decals", () => Say(Studio.Decals.UnlinkAll()), 0, Look.Normal);
+    _decalCopyLabel = Label(decals, "", 12, Muted, TextAlignmentOptions.Center);
+    _decalCopyLabel.enableWordWrapping = true;
+    Height(_decalCopyLabel.gameObject, 32);
     var decalWhere = Row(decals, 26);
     _decalResetLabel = Btn(decalWhere, "Reset", () => Studio.Decals.Act(Studio.Decals.Reset), 0, Look.Normal).label;
     _decalMoveLabel = Btn(decalWhere, "Move to click", () => Studio.DecalPlace.Arm("move"), 0, Look.Normal).label;
@@ -905,7 +941,7 @@ internal static class StudioPanel
         SymbolCell(i, Studio.Decals.ThumbFor(list[i]), Studio.Decals.SymbolLabel(i));
       }
     }
-    var current = Studio.Decals.PickedSymbol();
+    var current = Studio.Decals.PickedGridCell;
     foreach (var (symbol, back) in SymbolCells)
     {
       back.color = symbol == current ? new Color(0.62f, 0.5f, 0.22f, 1f) : SymbolBack;
@@ -1184,7 +1220,8 @@ internal static class StudioPanel
     {
       return;
     }
-    var max = 1080f * (1f - Plugin.Cfg.StudioTop.Value) - 26 - 6 - 16 - 24 - (_notice != null && _notice.activeSelf ? NoticeHeight + 6 : 0);
+    var max = 1080f * (1f - Plugin.Cfg.StudioTop.Value) - 26 - 6 - 16 - 24 - (_notice != null && _notice.activeSelf ? NoticeHeight + 6 : 0)
+      - (_update != null && _update.activeSelf ? UpdateHeight + 6 : 0);
     var h = Mathf.Clamp(_content.rect.height, 40, Mathf.Max(120, max));
     var l = _scrollRow.GetComponent<LayoutElement>();
     if (l != null && Mathf.Abs(l.preferredHeight - h) > 0.5f)
@@ -1261,7 +1298,10 @@ internal static class StudioPanel
     var shown = Studio.Scene?._archetype?.Identifier ?? "";
     var early = shown == "spm_primarch" || shown.StartsWith("imp_");
     // Safe mode after a crash in multiplayer: why the Decals section is gone this session.
-    var note = early ? EarlyNote : Session.SafeDecals ? Session.SafeNote : "";
+    // A scheme whose .scheme file has other decal places than the mod's record (GreyMagno, Dec 14; Andreas, Dec 16:
+    // "just highlight if the mod is absent but the file is present in the painter menu as a warning").
+    var fileDiffers = Studio.DecalStore.FileDiffersOf(SchemeExtras.Current).Count > 0;
+    var note = fileDiffers ? FileNote : early ? EarlyNote : Session.SafeDecals ? Session.SafeNote : "";
     if (_noticeText != null && !_noticeText.WasCollected && note != "" && _noticeText.text != note)
     {
       _noticeText.text = note;
@@ -1270,6 +1310,17 @@ internal static class StudioPanel
     {
       _notice.SetActive(note != "");
       FitScroll();
+    }
+    var update = Studio.SiteUpdate.Show;
+    if (_update != null && !_update.WasCollected && _update.activeSelf != update)
+    {
+      _update.SetActive(update);
+      FitScroll();
+    }
+    if (update && _updateLabel != null && _updateLine != null)
+    {
+      _updateLabel.text = Studio.SiteUpdate.Label;
+      _updateLine.text = Studio.SiteUpdate.Line;
     }
     _freeLabel.text = Studio.FreeCam.On ? "Free cam: on" : "Free camera";
     RefreshEffects();
@@ -1358,6 +1409,9 @@ internal static class StudioPanel
     _decalPlaceLabel!.text = Studio.DecalPlace.Armed == "add" ? "Click the model (right-click cancels)" : "+ New decal";
     _decalHint!.text = Studio.Decals.Hint;
     _armyTypeLabel!.text = Studio.Decals.ArmyTypeName;
+    _symbolArmyLabel!.text = Studio.Decals.SymbolArmyText;
+    _pasteModeLabel!.text = Studio.Decals.PasteModeText;
+    _decalCopyLabel!.text = Studio.Decals.CopyText;
     var undos = Studio.Decals.UndoCount;
     _decalUndoLabel!.text = undos > 0 ? $"Undo {undos}" : "Undo";
     _decalRingLabel!.text = Plugin.Cfg.DecalRing.Value ? "Ring: on" : "Ring: off";

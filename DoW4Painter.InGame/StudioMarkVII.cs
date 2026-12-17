@@ -25,8 +25,13 @@ internal static partial class Studio
     internal static string Last = "";
 
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSceneManager), nameof(ArmyPainterSceneManager.SelectBodyPart))]
-    static bool Click(Vector2 mousePosition, bool addToSelection, ref Il2CppSystem.Threading.Tasks.Task __result)
+    static bool Click(Vector2 mousePosition, bool addToSelection, ref Il2CppSystem.Threading.Tasks.Task __result, bool __runOriginal)
     {
+      // An Armoury piece in front took the click already (ArmouryPieces.Click runs first).
+      if (!__runOriginal)
+      {
+        return false;
+      }
       Vector2Int? part;
       try
       {

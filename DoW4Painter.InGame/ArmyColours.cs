@@ -355,7 +355,7 @@ internal static class ArmyColours
   static (IntPtr Setup, string Id) _playerScheme;
 
   /// <summary>A model's faction by its archetype or unit id ("imp_sentinel", "unit_imp_sentinel_multilas_default"); null
-  /// for archetypes of other mods ("gm_warlord").</summary>
+  /// for archetypes of other mods (God Machines' "warlord", "reaver", "warhound": they keep the army's scheme).</summary>
   static Faction? FactionOf(string arch)
   {
     var a = arch.StartsWith("unit_") ? arch[5..] : arch;

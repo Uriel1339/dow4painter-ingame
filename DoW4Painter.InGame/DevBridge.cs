@@ -371,6 +371,71 @@ internal static class DevBridge
         return string.Join("\n", Units.Added.Where(x => x.StartsWith("inject")));
       }
       case "maskclean": return string.Join(" | ", MaskClean.Report);
+      case "maskcensus":
+      {
+        // maskcensus [body material]: islands per part in the masks of the unit on show (all parts: the 8 most split)
+        var part = -1;
+        if (arg.Trim() != "")
+        {
+          var bm = arg.Split(' ');
+          part = int.Parse(bm[0]) * 32 + int.Parse(bm[1]);
+        }
+        var lines = new List<string>();
+        var bakers = Studio.Scene?._bakers;
+        for (var i = 0; bakers != null && i < bakers.Count; i++)
+        {
+          if (bakers[i]?._modelData?.RegionMaskTexture is { } tex)
+          {
+            lines.Add(MaskClean.Census(tex, part));
+          }
+        }
+        return lines.Count == 0 ? "no masks" : string.Join("\n", lines);
+      }
+      case "maskmin":
+        // maskmin <texels>: mask clean merges runs smaller than this (for masks cleaned from now on; show the unit again)
+        // maskmin titan <texels>: the same for God Machines' Titans only
+        if (arg.StartsWith("titan "))
+        {
+          MaskClean.TitanMinIsland = int.Parse(arg[6..]);
+        }
+        else
+        {
+          MaskClean.MinIsland = int.Parse(arg);
+        }
+        MaskClean.Forget();
+        return $"mask clean: islands under {MaskClean.MinIsland} texels merge, on Titans under {MaskClean.TitanMinIsland} (masks cleaned again when the unit is shown again)";
+      case "hover":
+      {
+        // hover none: the scene's hovered part set to (-1, -1) and the outline redrawn; hover clear: every outline
+        // cleared; hover <x> <y>: the game's own hover at a screen point (from the top left)
+        var scn = Studio.Scene;
+        if (scn == null)
+        {
+          return "no scene";
+        }
+        if (arg == "none")
+        {
+          scn._hoveredBodyPart = new Vector2Int(-1, -1);
+          scn.UpdateOutline();
+          return "hovered part (-1, -1), outline redrawn";
+        }
+        if (arg == "clear")
+        {
+          scn.ClearAllOutlines();
+          return "all outlines cleared";
+        }
+        if (arg.StartsWith("set "))
+        {
+          // hover set <body part> <material>: that part hovered, as the cursor over it does
+          var bm = arg[4..].Split(' ');
+          scn._hoveredBodyPart = new Vector2Int(int.Parse(bm[0]), int.Parse(bm[1]));
+          scn.UpdateOutline();
+          return $"hovered part {scn._hoveredBodyPart}, outline redrawn";
+        }
+        var hxy = arg.Split(' ');
+        scn.HoverBodyPart(new Vector2(float.Parse(hxy[0]), Screen.height - float.Parse(hxy[1])), Color.white);
+        return "hovering";
+      }
       case "selectat":
       {
         // selectat <x> <y> [add]: the Painter selects the part at the screen point (from the top left), as a click does
@@ -526,6 +591,59 @@ internal static class DevBridge
         Studio.Painter?.SetPreviewDirty();
         return "wiped";
       }
+      case "inputclick":
+      {
+        // inputclick <x> <y> [shift] [press|release]: the game's own click path (its part selection input's
+        // LeftMouseButton: press, then release) at a screen point from the top left, as a real click reaches it
+        var ixy = arg.Split(' ');
+        var mode = Studio.Scene?.ArmyPainterInputSystem?._partPickingInputMode;
+        if (mode == null)
+        {
+          return "no part selection input";
+        }
+        mode._mousePosition = new Vector2(float.Parse(ixy[0]), Screen.height - float.Parse(ixy[1]));
+        mode._shiftHeld = ixy.Length > 2 && ixy[2] == "shift";
+        var steps = ixy.Contains("press") ? new[] { true } : ixy.Contains("release") ? new[] { false } : new[] { true, false };
+        var said = new List<string>();
+        foreach (var down in steps)
+        {
+          said.Add($"{(down ? "press" : "release")} returned {mode.LeftMouseButton(down, false)}");
+        }
+        return $"{string.Join(", ", said)}; selected {Studio.Scene?._selectedBodyParts?.Count}";
+      }
+      case "inputprefix":
+        // inputprefix on|off: the Armoury piece click prefix on the game's input (A/B test)
+        Studio.ArmouryPieces.InputClick = arg != "off";
+        return "piece click prefix on the game's input " + (Studio.ArmouryPieces.InputClick ? "on" : "off");
+      case "siteupdate":
+        // siteupdate: the Studio's "Update dow4painter.com scheme" button, for the scheme on show
+        return Studio.SiteUpdate.Start();
+      case "sitecode":
+        // sitecode: the scheme on show's code, whether the site has extras for it, the paint hash now and at creation
+        return Studio.SiteUpdate.Describe();
+      case "editwatch":
+        // editwatch: what the last scheme edit kept and put back (Discard Changes)
+        return Studio.EditWatch.Last;
+      case "filecheck":
+        // filecheck: schemes whose .scheme file has other decal places than the mod's record (read so far)
+        return Studio.DecalStore.FileReport();
+      case "selparts":
+      {
+        // selparts: the selected parts as body/material pairs
+        var sp = Studio.Scene?.GetSelectedBodyParts();
+        var list = new List<string>();
+        for (var i = 0; sp != null && i < sp.Count; i++)
+        {
+          list.Add($"{sp[i].x}/{sp[i].y}");
+        }
+        var target = typeof(Assets.Code.ArmyPainter.ArmyPainterSceneManager).GetMethod("SelectBodyPart");
+        var info = target == null ? null : HarmonyLib.Harmony.GetPatchInfo(target);
+        var input = typeof(Assets.Code.ArmyPainter.Input.ArmyPainterPartSelectionInputMode).GetMethod("LeftMouseButton");
+        var info2 = input == null ? null : HarmonyLib.Harmony.GetPatchInfo(input);
+        return $"{list.Count} selected: {string.Join(" ", list)} | last click: {Studio.ArmouryPieces.LastClick}"
+          + $" | SelectBodyPart prefixes: {(info == null ? "none" : string.Join(",", info.Prefixes.Select(p => p.PatchMethod.DeclaringType?.Name + "." + p.PatchMethod.Name)))}"
+          + $" | LeftMouseButton prefixes: {(info2 == null ? "none" : string.Join(",", info2.Prefixes.Select(p => p.PatchMethod.DeclaringType?.Name + "." + p.PatchMethod.Name)))}";
+      }
       case "clearclick":
       {
         // clearclick: a click of the game's own on an empty corner of the screen (does the game deselect on a miss?)
@@ -645,7 +763,34 @@ internal static class DevBridge
       case "decalconfig": return Studio.Decals.DescribeConfig();
       case "decalpack": return Studio.DecalStore.PackTest(arg);
       case "decalmirror": return Studio.Decals.MirrorCopy();
+      // Copy / paste / unlink and the symbol filter by army (Dan [RC], Dec 15), as the panel's buttons.
+      case "decalcopy": return Studio.Decals.Copy();
+      case "decalpaste": return Studio.Decals.Paste();
+      case "decalpasteall": return Studio.Decals.PasteOnAllLikeIt();
+      case "decalpastemode": return Studio.Decals.TogglePasteMode();
+      case "decalunlink": return Studio.Decals.Unlink();
+      case "decalunlinkall": return Studio.Decals.UnlinkAll();
+      case "decallinked": return Studio.Decals.LinkedCount + " | " + Studio.Decals.CopyText + " | " + Studio.Decals.SymbolName;
+      case "decalarmy": return Studio.Decals.SymbolArmyBy(arg == "" ? 1 : int.Parse(arg));
+      case "decallink":
+      {
+        // decallink <type id>: dev test of a link as 0.10.1 made them, the picked decal put on another decal's own type
+        if (Studio.Decals.PickedPlace is not { } t)
+        {
+          return "pick a decal first";
+        }
+        t.DecalStyleIdentifier = arg;
+        t.CustomStencilPattern = "";
+        Studio.Painter?.SetPreviewDirty();
+        return $"{t.TargetIdentifier} now on {arg}; linked to {Studio.Decals.LinkedCount} (counted up to 0.5 s late)";
+      }
       case "decalcopyall": return Studio.Decals.CopyToAllUnits();
+      case "pieces":
+      {
+        // pieces [x y]: what the Armoury's PieceParts tells (the piece part under a screen point from the top left)
+        var xy = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return Studio.ArmouryPieces.Describe(xy.Length >= 2 ? new Vector2(float.Parse(xy[0]), Screen.height - float.Parse(xy[1])) : null);
+      }
       // Studio setups: the setup now as JSON (to a file when given), put back from a file, uploaded, or loaded by code.
       case "setupjson":
       {
@@ -675,8 +820,12 @@ internal static class DevBridge
             Studio.TitanSize.Toggle();
           }
         }
-        return $"available {Studio.TitanSize.Available} full {Studio.TitanSize.Full} on show {Studio.TitanSize.OnShow} scale {(Studio.Model is { } tm ? tm.localScale.x : -1):0.###}";
+        return $"available {Studio.TitanSize.Available} full {Studio.TitanSize.Full} on show {Studio.Titans.OnShow?.Id ?? "none"} ({Studio.TitanSize.Label}) root {(Studio.Scene?._root is { } tr ? tr.localScale.x : -1):0.###} model {(Studio.Model is { } tm ? tm.localScale.x : -1):0.###} lossy {(Studio.Model is { } tml ? tml.lossyScale.x : -1):0.###}";
       case "setupcopy": Studio.Setup.Copy(); return "uploading";
+      // setupexample <title>: an example setup for the Studio Room, sent with hold (pending until approved in wp-admin);
+      // setupanswer: the last upload's code and status ("publish" means it went live: stop).
+      case "setupexample": Studio.Setup.Copy(arg.Trim(), true); return "uploading, held: " + arg.Trim();
+      case "setupanswer": return Studio.Setup.LastAnswer == "" ? "no answer yet" : Studio.Setup.LastAnswer;
       case "setupload": Studio.Setup.Load(arg.Trim()); return "loading " + arg.Trim();
       case "scantime":
       {
@@ -721,7 +870,7 @@ internal static class DevBridge
         // whether the game's own packing (the scheme code / lobby) keeps that data
         var svc = Assets.Code.ArmyPainter.IArmyPainterSchemeService.Instance?.TryCast<Assets.Code.ArmyPainter.ArmyPainterSchemeService>();
         var customs = svc?._customSchemes;
-        var extra = new[] { "spm_primarch", "nec_scarabs", "imp_", "gm_", "warlord" };
+        var extra = new[] { "spm_primarch", "nec_scarabs", "imp_", "gm_" }.Concat(Studio.Titans.All.Select(t => t.Id)).ToArray();
         var lines = new List<string>();
         for (var i = 0; svc != null && customs != null && i < customs.Count && lines.Count < 12; i++)
         {
@@ -866,6 +1015,15 @@ internal static class DevBridge
       case "quickbody": Studio.Parts.PickBody(int.Parse(arg)); return Studio.Parts.BodyText + " | " + Studio.Parts.KindText;
       case "quickkind": Studio.Parts.PickKind(int.Parse(arg)); return Studio.Parts.BodyText + " | " + Studio.Parts.KindText;
       case "decalcheck": return Studio.DecalPlace.Check(Studio.Decals.Places());
+      case "decalmark":
+      {
+        // decalmark: where the picked decal's centre is on screen (from the top left), as its gold ring is drawn
+        if (Studio.Decals.At(Studio.Decals.Picked) is not { } dt)
+        {
+          return "no decal picked";
+        }
+        return Studio.DecalPlace.Marker(dt) is { } mk ? $"picked decal at {mk.At.x:0}, {Screen.height - mk.At.y:0} (radius {mk.Radius:0} px) on {Studio.DecalPlace.SpotInfo}; place {dt.Position} style {dt.DecalStyleIdentifier} mask {dt.BodyPartMask}" : "picked decal not on screen";
+      }
       case "decalfree":
       {
         // decalfree <x> <y> [move]: place a decal (or move the picked one) where the screen point (from the top left, as
@@ -1369,6 +1527,9 @@ internal static class DevBridge
         }
         return lines.Count == 0 ? "none" : string.Join("\n", lines.Distinct());
       }
+      case "symlib":
+        // symlib <picture name>: which resource libraries have a decal picture; symlib share: share them now
+        return arg == "share" ? SymbolLibrary.Share(true) : SymbolLibrary.Describe(arg);
       case "decalsprite":
         // decalsprite <stencil>: where the picture of a stencil comes from
         return Studio.Decals.DescribeSprite(arg);

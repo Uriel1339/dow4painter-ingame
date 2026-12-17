@@ -86,6 +86,88 @@ internal static partial class Studio
       }
     }
 
+    /// <summary>A scheme's colour marks (own / army decal's colours), as copies: EditWatch keeps them when an edit opens.</summary>
+    internal static (List<string> Own, List<string> Army) MarksOf(string schemeId) =>
+      (OwnColourTypes.Where(k => k.StartsWith(schemeId + "|", StringComparison.Ordinal)).ToList(),
+       ArmyColourTypes.Where(k => k.StartsWith(schemeId + "|", StringComparison.Ordinal)).ToList());
+
+    /// <summary>A discarded edit: the scheme's colour marks as they were when it opened.</summary>
+    internal static void PutMarksBack(string schemeId, (List<string> Own, List<string> Army) kept)
+    {
+      OwnColourTypes.RemoveWhere(k => k.StartsWith(schemeId + "|", StringComparison.Ordinal));
+      ArmyColourTypes.RemoveWhere(k => k.StartsWith(schemeId + "|", StringComparison.Ordinal));
+      OwnColourTypes.UnionWith(kept.Own);
+      ArmyColourTypes.UnionWith(kept.Army);
+    }
+
+    /// <summary>A scheme's record as JSON (null when it has none): EditWatch keeps it when an edit opens.</summary>
+    internal static string? RecordOf(string schemeId) => All.TryGetValue(schemeId, out var units) ? JsonSerializer.Serialize(units) : null;
+
+    /// <summary>A discarded edit: the scheme's record as it was when the edit opened, if something changed it since (the
+    /// record is written at a Save, so normally nothing did). True when it was put back.</summary>
+    internal static bool PutRecordBack(string schemeId, string? kept)
+    {
+      if (RecordOf(schemeId) == kept)
+      {
+        return false;
+      }
+      var units = kept == null ? null : JsonSerializer.Deserialize<Dictionary<string, List<Place>>>(kept);
+      if (units == null || units.Count == 0)
+      {
+        All.Remove(schemeId);
+      }
+      else
+      {
+        All[schemeId] = units;
+      }
+      Write();
+      if (units != null && Painter?.ArmyPainterSchemeService?.GetCustomScheme(schemeId) is { } scheme)
+      {
+        Lay(scheme);
+      }
+      return true;
+    }
+
+    /// <summary>A copy of an own type (unlinked, mirrored, copied to other units) keeps or follows the army decal's
+    /// colours as the original does, marked so (its new name says nothing about it).</summary>
+    internal static void CopyColourMark(string? schemeId, string from, string to, string? symbol)
+    {
+      if (HasOwnColours(schemeId, from, symbol, null))
+      {
+        MarkOwnColours(schemeId, to);
+      }
+      else
+      {
+        MarkArmyColours(schemeId, to);
+      }
+    }
+
+    /// <summary>A decal type the scheme's record names (taken, for a new own type's id).</summary>
+    internal static bool Recorded(string? schemeId, string style) =>
+      !string.IsNullOrEmpty(schemeId) && All.TryGetValue(schemeId, out var units) && units.Values.Any(list => list.Any(p => p.Style == style));
+
+    /// <summary>A place's type changed (unlinked from a type it shared): what the mod keeps per place and type moves with
+    /// it (In / Out, finish, the army base of an added place).</summary>
+    internal static void Restyled(ArmyPainterSchemeData? working, string archetype, string target, string from, string to)
+    {
+      var id = working?.Identifier;
+      if (working != null)
+      {
+        Touch(working, archetype);
+      }
+      Decals.SetSink(id, archetype, target, to, Decals.SinkOf(id, archetype, target, from));
+      DecalFinish.CopyTo(archetype, target, from, archetype, target, to);
+      if (AddedFrom.TryGetValue($"{archetype}|{target}|{from}", out var army))
+      {
+        AddedFrom[$"{archetype}|{target}|{to}"] = army;
+      }
+      else if (id != null && All.TryGetValue(id, out var units) && units.TryGetValue(archetype, out var places)
+        && places.FirstOrDefault(p => p.Target == target && p.Style == from) is { Army: { Length: > 0 } was } && was != "free")
+      {
+        AddedFrom[$"{archetype}|{target}|{to}"] = was;
+      }
+    }
+
     /// <summary>A place's own type keeps colours of its own: marked so, or (records before 0.9.1) named after its place
     /// rather than its symbol.</summary>
     static bool HasOwnColours(string? schemeId, string style, string? symbol, bool? recorded) =>
@@ -741,15 +823,19 @@ internal static partial class Studio
     {
       missing = moved = 0;
       var merged = new List<Place>();
+      // Each place of the scheme answers one record: a unit with two places of one id and type (the n-th record is the
+      // n-th place) had the second record compared with the first place, "moved" (Dan [RC], Dec 15: the drop pod).
+      var taken = new HashSet<Place>(ReferenceEqualityComparer.Instance);
       foreach (var r in before)
       {
-        var s = now.FirstOrDefault(n => n.Target == r.Target && n.Style == r.Style);
+        var s = now.FirstOrDefault(n => n.Target == r.Target && n.Style == r.Style && !taken.Contains(n));
         if (s == null)
         {
           missing++;
           merged.Add(r);
           continue;
         }
+        taken.Add(s);
         // Depth (Scale z) is fitted to the surface as it's laid, so it isn't compared.
         if (!Near(r.Pos, s.Pos) || !Near(r.Scale.Take(2).ToArray(), s.Scale.Take(2).ToArray()) || !SameTurn(r.Rot, s.Rot))
         {
@@ -853,6 +939,7 @@ internal static partial class Studio
     static void Read(ArmyPainterSchemeData __instance, Dictionary<string, List<Place>>? __state)
     {
       using var perf = Perf.Measure(Perf.SchemeLoad);
+      CheckFile(__instance);
       Lay(__instance);
       Relay(__instance, __state, "read");
       PutBack(__instance, __state, "read");
@@ -1134,23 +1221,33 @@ internal static partial class Studio
         }
         var allowed = __0?.DecalStyle?.AllowedIconType;
         var added = 0;
-        foreach (var type in new[] { DecalIconType.Icons, DecalIconType.Images })
+        // A decal's own type (DoW4PSym_, left out of what other players get) also lists the army picked in the Studio's
+        // symbol filter (Dan [RC], Dec 15: decals of other factions); the army-wide slots keep to the scheme's army.
+        var armies = new List<KingArt.BattleLib.Config.Faction> { w.Faction };
+        if (__0?.DecalStyle?.Identifier?.StartsWith(Decals.SymbolPrefix) == true && Decals.ShownArmy != w.Faction)
         {
-          if (allowed is { } a && a != type && a != (DecalIconType.Icons | DecalIconType.Images))
+          armies.Add(Decals.ShownArmy);
+        }
+        foreach (var army in armies)
+        {
+          foreach (var type in new[] { DecalIconType.Icons, DecalIconType.Images })
           {
-            continue;
-          }
-          var list = new Il2CppSystem.Collections.Generic.List<ArmyPainterPickableDecalDefinition>();
-          svc.GetPreDefinedDecals(w.Faction, type, list);
-          for (var i = 0; i < list.Count; i++)
-          {
-            var d = list[i];
-            if (d == null || string.IsNullOrEmpty(d.Identifier) || !have.Add(d.Identifier))
+            if (allowed is { } a && a != type && a != (DecalIconType.Icons | DecalIconType.Images))
             {
               continue;
             }
-            slots.Add(new DecalTextureInteractable(template._onClickAction, d, template._originalMaterial, __instance._rootSchemeData?.RootSchemeIdentifier ?? ""));
-            added++;
+            var list = new Il2CppSystem.Collections.Generic.List<ArmyPainterPickableDecalDefinition>();
+            svc.GetPreDefinedDecals(army, type, list);
+            for (var i = 0; i < list.Count; i++)
+            {
+              var d = list[i];
+              if (d == null || string.IsNullOrEmpty(d.Identifier) || !have.Add(d.Identifier))
+              {
+                continue;
+              }
+              slots.Add(new DecalTextureInteractable(template._onClickAction, d, template._originalMaterial, __instance._rootSchemeData?.RootSchemeIdentifier ?? ""));
+              added++;
+            }
           }
         }
         AddedTiles = added;
@@ -1411,7 +1508,33 @@ internal static partial class Studio
         }
         var mod = svc.GetCompressedSchemeAsBase64(scheme);
         _packing = true;
-        lines.Add($"mod pack, unpacked: {FirstOf(svc.GetDecompressedArmyPainterScheme(mod))}");
+        var back = svc.GetDecompressedArmyPainterScheme(mod);
+        lines.Add($"mod pack, unpacked: {FirstOf(back)}");
+        // What other players would get of the mod's places: none of its own types, none of its free places.
+        if (back?.DecalValues?._archetypeDecalTargets is { } packed)
+        {
+          var own = 0;
+          var free = 0;
+          var units = new List<string>();
+          foreach (var kv in packed)
+          {
+            var l = kv.Value?._decalTargets?.Writable;
+            var n = 0;
+            for (var i = 0; l != null && i < l.Count; i++)
+            {
+              own += l[i].DecalStyleIdentifier.StartsWith(Decals.SymbolPrefix) ? 1 : 0;
+              free += l[i].TargetIdentifier.StartsWith(DecalPlace.FreePrefix) ? 1 : 0;
+              n++;
+            }
+            units.Add($"{kv.Key} {n}");
+          }
+          var types = 0;
+          foreach (var kv in back.DecalValues._definedDecals)
+          {
+            types += kv.Key.StartsWith(Decals.SymbolPrefix) ? 1 : 0;
+          }
+          lines.Add($"mod pack: {own} place(s) of own types, {free} free place(s), {types} own type(s) left; places per unit: {string.Join(", ", units)}");
+        }
       }
       finally
       {
@@ -1440,7 +1563,9 @@ internal static partial class Studio
           }
           for (var i = list.Count - 1; i >= 0; i--)
           {
-            if (list[i]?.DecalStyleIdentifier?.StartsWith(Decals.SymbolPrefix) == true)
+            // Own types, and places of yours of the army's types (a Chaplain's or Librarian's: the army base has none
+            // for them, so the base laid again leaves them in).
+            if (list[i]?.DecalStyleIdentifier?.StartsWith(Decals.SymbolPrefix) == true || list[i]?.TargetIdentifier?.StartsWith(DecalPlace.FreePrefix) == true)
             {
               list.RemoveAt(i);
               removed++;
@@ -1467,6 +1592,96 @@ internal static partial class Studio
     }
 
     /// <summary>Every recorded unit type of a scheme laid over it.</summary>
+    // GreyMagno, Dec 14: a scheme's decal places are in its .scheme file too, and battles show the file's places (also
+    // for players without the mod). Andreas, Dec 16: keep them in the file, and warn in the Painter when the file and the
+    // mod's record disagree. Scheme id -> the unit types whose places in the file differ from the record, as read last.
+    static readonly Dictionary<string, List<string>> FileDiffers = new();
+
+    /// <summary>The mod reads a scheme copy from memory (SiteUpdate's paint check): not a file, so no file check.</summary>
+    internal static bool ReadingCopy;
+
+    /// <summary>The unit types of a scheme whose places in its file differ from the record (empty when they agree or the
+    /// scheme has no record).</summary>
+    internal static IReadOnlyList<string> FileDiffersOf(string? schemeId) =>
+      schemeId != null && FileDiffers.TryGetValue(schemeId, out var units) ? units : Array.Empty<string>();
+
+    // Schemes with a record whose file was compared this session.
+    static readonly HashSet<string> FileChecked = new();
+
+    internal static string FileReport() => $"{FileChecked.Count} recorded scheme(s) read from their files this session; "
+      + (FileDiffers.Count == 0 ? "every one agrees with the record" : "these differ:\n" + string.Join("\n", FileDiffers.Select(kv => $"{kv.Key}: {string.Join(", ", kv.Value)}")));
+
+    /// <summary>
+    /// A scheme just read from its file (Deserialize, before the record is laid): its places compared with the record,
+    /// unit type by unit type, for the types both have. They differ when the scheme was saved while the mod was off or
+    /// absent (the game saved its own places over yours), or the file came from elsewhere. The places in a file count;
+    /// what the mod alone keeps (In/Out, finish, the army an added place came from) doesn't.
+    /// </summary>
+    static void CheckFile(ArmyPainterSchemeData scheme)
+    {
+      try
+      {
+        var id = scheme.Identifier;
+        if (Off() || ReadingCopy || string.IsNullOrEmpty(id) || scheme.DecalValues is not { } values || HeldBack(id) || Editing(values))
+        {
+          return;
+        }
+        var differs = new List<string>();
+        if (All.TryGetValue(id, out var units))
+        {
+          FileChecked.Add(id);
+          foreach (var (archetype, places) in units)
+          {
+            if (archetype == ArmyTypesKey || !values.TryGetArchetypeDecalData(archetype, out var ad) || ad?._decalTargets?.Writable is not { } list)
+            {
+              continue;
+            }
+            if (!SamePlaces(Snapshot(values, archetype, list, places, id), places))
+            {
+              differs.Add(archetype);
+            }
+          }
+        }
+        if (differs.Count > 0)
+        {
+          var before = FileDiffers.TryGetValue(id, out var had) ? string.Join(",", had) : "";
+          FileDiffers[id] = differs;
+          if (before != string.Join(",", differs))
+          {
+            Plugin.Logger.LogInfo($"Decals: the file of '{scheme.Title}' ({id}) has other places than the mod's record for {string.Join(", ", differs)} (saved without the mod, or copied from elsewhere)");
+          }
+        }
+        else
+        {
+          FileDiffers.Remove(id);
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Decals: file check: " + e.Message);
+      }
+    }
+
+    /// <summary>The same places: each place and decal type once on both sides, at the same spot, size and turn.</summary>
+    static bool SamePlaces(List<Place> a, List<Place> b)
+    {
+      if (a.Count != b.Count)
+      {
+        return false;
+      }
+      static bool Near(float[]? x, float[]? y) => x != null && y != null && x.Length == y.Length && x.Zip(y).All(p => Math.Abs(p.First - p.Second) < 0.002f);
+      static bool SameTurn(float[]? x, float[]? y) => Near(x, y) || (x != null && y != null && x.Length == y.Length && x.Zip(y).All(p => Math.Abs(p.First + p.Second) < 0.002f));
+      foreach (var p in a)
+      {
+        var q = b.FirstOrDefault(o => o.Target == p.Target && o.Style == p.Style);
+        if (q == null || !Near(p.Pos, q.Pos) || !Near(p.Scale, q.Scale) || !SameTurn(p.Rot, q.Rot))
+        {
+          return false;
+        }
+      }
+      return true;
+    }
+
     static void Lay(ArmyPainterSchemeData scheme)
     {
       try
@@ -1554,10 +1769,18 @@ internal static partial class Studio
 
     static void Lay(ArmyPainterSchemeDecalValues values, string archetype, List<Place> places)
     {
-      if (!values.TryGetArchetypeDecalData(archetype, out var data) || data?._decalTargets?.Writable is not { } list)
+      // A unit the army gives no decal places (Chaplain, Librarian) gets its list back for decals placed on it.
+      var list = values.TryGetArchetypeDecalData(archetype, out var data) ? data?._decalTargets?.Writable : null;
+      if (list == null && archetype != ArmyTypesKey && places.Any(p => p.Army == "free"))
+      {
+        list = Decals.EnsureData(values, archetype);
+      }
+      if (list == null)
       {
         return;
       }
+      // Each place takes one record (two places of one id and type: the n-th record on the n-th place).
+      var used = new HashSet<IntPtr>();
       foreach (var p in places)
       {
         // A symbol of its own: the scheme gets the place's own type first (a scheme loaded again may lack it); 0.7.1's
@@ -1596,7 +1819,7 @@ internal static partial class Studio
         ArmyPainterSerializedDecalTarget? t = null;
         for (var i = 0; i < list.Count && t == null; i++)
         {
-          if (list[i].TargetIdentifier == p.Target && list[i].DecalStyleIdentifier == p.Style)
+          if (list[i].TargetIdentifier == p.Target && list[i].DecalStyleIdentifier == p.Style && !used.Contains(list[i].Pointer))
           {
             t = list[i];
           }
@@ -1604,7 +1827,7 @@ internal static partial class Studio
         // One of the game's places with a symbol of its own: the game rebuilt it with its usual type.
         for (var i = 0; own && p.Army == "" && i < list.Count && t == null; i++)
         {
-          if (list[i].TargetIdentifier == p.Target && !list[i].DecalStyleIdentifier.StartsWith(Decals.SymbolPrefix))
+          if (list[i].TargetIdentifier == p.Target && !list[i].DecalStyleIdentifier.StartsWith(Decals.SymbolPrefix) && !used.Contains(list[i].Pointer))
           {
             t = list[i];
             t.DecalStyleIdentifier = p.Style;
@@ -1623,6 +1846,7 @@ internal static partial class Studio
           list.Add(made);
           t = made;
         }
+        used.Add(t.Pointer);
         t.Position = new Vector3(p.Pos[0], p.Pos[1], p.Pos[2]);
         var size = new Vector3(p.Scale[0], p.Scale[1], p.Scale[2]);
         // Places of yours as deep as the game's (0.7.1 made them shallow; hidden ones stay at zero). Records with Tiling

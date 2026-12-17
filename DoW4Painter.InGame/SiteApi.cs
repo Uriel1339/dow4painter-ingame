@@ -92,29 +92,29 @@ internal static class SiteApi
     });
   }
 
-  /// <summary>Uploads a scheme code's extras (POST /extras: code, owner key, kind, data), without the device token.
+  /// <summary>Uploads a scheme code's extras (POST /extras: code, owner key, kind, data), with the device token when
+  /// logged in (site 0.64.0: the account is recorded on the code, so its creator can update it from another PC too).
   /// Returns the status code and the site's answer.</summary>
   internal static async Task<string> PutExtras(string code, string key, string kind, string dataJson)
   {
     var body = "{\"code\":" + JsonSerializer.Serialize(code) + ",\"key\":" + JsonSerializer.Serialize(key)
       + ",\"kind\":" + JsonSerializer.Serialize(kind) + ",\"version\":1,\"data\":" + dataJson + "}";
-    using var r = new HttpRequestMessage(HttpMethod.Post, Api("extras"))
-    {
-      Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
-    };
+    using var r = Request(HttpMethod.Post, "extras");
+    r.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
     using var res = await Http.SendAsync(r).ConfigureAwait(false);
     var text = await res.Content.ReadAsStringAsync().ConfigureAwait(false);
     return $"{(int)res.StatusCode} {text}";
   }
 
-  /// <summary>Uploads a scheme code's freehand paint (POST /extras/paint, the zip as the body). Returns the status code
-  /// and the site's answer.</summary>
+  /// <summary>Uploads a scheme code's freehand paint (POST /extras/paint, the zip as the body), with the device token
+  /// when logged in. Returns the status code and the site's answer.</summary>
   internal static async Task<string> PutPaint(string code, string key, byte[] zip)
   {
     var url = Api("extras/paint") + "?code=" + Uri.EscapeDataString(code) + "&key=" + Uri.EscapeDataString(key);
     using var body = new ByteArrayContent(zip);
     body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/zip");
-    using var r = new HttpRequestMessage(HttpMethod.Post, url) { Content = body };
+    using var r = Request(HttpMethod.Post, url);
+    r.Content = body;
     using var res = await Http.SendAsync(r).ConfigureAwait(false);
     var text = await res.Content.ReadAsStringAsync().ConfigureAwait(false);
     return $"{(int)res.StatusCode} {text}";
@@ -333,10 +333,16 @@ internal static class SiteApi
 
   /// <summary>Uploads a studio setup (POST /studio-setups: title, setup, summary, scheme_code, owner key, picture).
   /// Logged in, it is listed in the Studio Room under the account; else it only loads by code.</summary>
-  /// <returns>The setup's 5-character code and its page, or the site's refusal.</returns>
-  internal static async Task<(string? Code, string? Url, string Message)> PutSetup(string title, string setupJson, string summaryJson, string schemeCode, string key, byte[]? jpeg)
+  /// <returns>The setup's 5-character code, its page and status ("publish" or "pending"), or the site's refusal.</returns>
+  /// <param name="hold">Asks the site to keep it pending until a moderator approves it (site 0.63.0). Only the dev
+  /// bridge's example setups send it; the Studio's own button doesn't.</param>
+  internal static async Task<(string? Code, string? Url, string Message, string Status)> PutSetup(string title, string setupJson, string summaryJson, string schemeCode, string key, byte[]? jpeg, bool hold = false)
   {
     using var form = new MultipartFormDataContent();
+    if (hold)
+    {
+      form.Add(new StringContent("true"), "hold");
+    }
     form.Add(new StringContent(title), "title");
     form.Add(new StringContent(setupJson), "setup");
     form.Add(new StringContent(summaryJson), "summary");
@@ -357,7 +363,8 @@ internal static class SiteApi
     var code = e.ValueKind == JsonValueKind.Object && e.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
     var url = e.ValueKind == JsonValueKind.Object && e.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
     var detail = e.ValueKind == JsonValueKind.Object && e.TryGetProperty("detail", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
-    return (code, url, Message(e) ?? detail ?? (code != null ? "Saved." : "The site refused the setup."));
+    var status = e.ValueKind == JsonValueKind.Object && e.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() ?? "" : "";
+    return (code, url, Message(e) ?? detail ?? (code != null ? "Saved." : "The site refused the setup."), status);
   }
 
   /// <summary>A studio setup by its code (GET /studio-setups/&lt;code&gt;): the whole answer, or null when unknown.</summary>

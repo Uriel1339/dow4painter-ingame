@@ -7,7 +7,8 @@ namespace DoW4Painter.InGame;
 /// they take the Knight's styles; the other 43 (leg cloth 2, exhaust wax, turret leather 2...) matched no style and kept
 /// the default. When the mod model's mask is cleaned (MaskClean), each part number the game unit doesn't have becomes the
 /// nearest one it has: same body part and same kind of material (leather 2 -> leather 1), else the same material on
-/// another body part (preferring the body), else the same kind anywhere. Numbers that find nothing stay.
+/// another body part (preferring the body), else the same kind anywhere. Numbers that find nothing stay. Titans with a
+/// unit type of their own (God Machines 0.1.5 on) keep their parts; Fill gives the Knight's styles to them instead.
 /// </summary>
 internal static class ArchetypeParts
 {
@@ -61,22 +62,7 @@ internal static class ArchetypeParts
       {
         continue;
       }
-      int b = id / 32, m = id % 32;
-      var kind = Kind(materialNames, m);
-      var num = Number(materialNames, m);
-      // Same body, same kind: the nearest number.
-      var to = known.Where(k => k / 32 == b && Kind(materialNames, k % 32) == kind).OrderBy(k => Math.Abs(Number(materialNames, k % 32) - num)).DefaultIfEmpty(-1).First();
-      // The same material on another body part, the body first.
-      if (to < 0)
-      {
-        to = known.Where(k => k % 32 == m).OrderBy(k => k / 32).DefaultIfEmpty(-1).First();
-      }
-      // The same kind anywhere.
-      if (to < 0)
-      {
-        to = known.Where(k => Kind(materialNames, k % 32) == kind).OrderBy(k => k / 32 == b ? 0 : 1).ThenBy(k => Math.Abs(Number(materialNames, k % 32) - num)).DefaultIfEmpty(-1).First();
-      }
-      map[id] = to;
+      map[id] = Nearest(id, known, materialNames);
     }
     var moved = 0;
     for (var i = 0; i < ids.Length; i++)
@@ -90,5 +76,114 @@ internal static class ArchetypeParts
     var done = map.Where(kv => kv.Value >= 0).Select(kv => $"{kv.Key / 32}/{kv.Key % 32}->{kv.Value / 32}/{kv.Value % 32}");
     var left = map.Where(kv => kv.Value < 0).Select(kv => $"{kv.Key / 32}/{kv.Key % 32}");
     return $", {map.Count(kv => kv.Value >= 0)} parts mapped to {archetype}'s ({moved} texels: {string.Join(" ", done)}){(left.Any() ? "; no match for " + string.Join(" ", left) : "")}";
+  }
+
+  /// <summary>The game unit's part nearest to a part it doesn't have: same body part and same kind of material (leather 2
+  /// -> leather 1), else the same material on another body part (the body first), else the same kind anywhere; -1 none.</summary>
+  static int Nearest(int id, HashSet<int> known, string[] materialNames)
+  {
+    int b = id / 32, m = id % 32;
+    var kind = Kind(materialNames, m);
+    var num = Number(materialNames, m);
+    var to = known.Where(k => k / 32 == b && Kind(materialNames, k % 32) == kind).OrderBy(k => Math.Abs(Number(materialNames, k % 32) - num)).DefaultIfEmpty(-1).First();
+    if (to < 0)
+    {
+      to = known.Where(k => k % 32 == m).OrderBy(k => k / 32).DefaultIfEmpty(-1).First();
+    }
+    if (to < 0)
+    {
+      to = known.Where(k => Kind(materialNames, k % 32) == kind).OrderBy(k => k / 32 == b ? 0 : 1).ThenBy(k => Math.Abs(Number(materialNames, k % 32) - num)).DefaultIfEmpty(-1).First();
+    }
+    return to;
+  }
+
+  /// <summary>
+  /// God Machines' Titans have unit types of their own since 0.1.5 ("warlord"; 0.1.9 adds "reaver" and "warhound"), whose
+  /// paint data starts as a copy of the Knight Castellan's (God Machines' Archetype.Copy, UnitData). Remap above only ran
+  /// for models of the Knight's own type, so from 0.1.5 on the Titan's parts the Knight lacks were in none of the copied
+  /// style lists and stayed unpainted (black under Heat Glow, Dec 13). Rather than merging those parts into the Knight's
+  /// in the mask (fewer parts to paint on the Titan), each one joins the style lists of its nearest Knight part in the
+  /// Titan's own data: base colours and Advanced styles alike. Only while none of those parts is in any list yet: once
+  /// one is (filled here, or painted by the player), the data is left alone. Returns a note for the log, "" if nothing.
+  /// </summary>
+  internal static string Fill(Assets.Code.ArmyPainter.Serialization.ArmyPainterArchetypeData data, string archetype, HashSet<int> modelParts, string[] materialNames)
+  {
+    if (Studio.Titans.DonorOf(archetype) is not { } donor || Of(donor) is not { } known)
+    {
+      return "";
+    }
+    var extra = modelParts.Where(p => p > 0 && !known.Contains(p)).ToList();
+    if (extra.Count == 0)
+    {
+      Once(archetype, $"all {modelParts.Count} parts of its masks are parts the {donor} has too: its styles reach them");
+      return "";
+    }
+    var lists = new List<Il2CppSystem.Collections.Generic.List<UnityEngine.Vector2Int>>();
+    var baseTargets = data.BaseMaterialTargets;
+    for (var i = 0; baseTargets != null && i < baseTargets.Count; i++)
+    {
+      if (baseTargets[i]?.MaterialTargets is { } l)
+      {
+        lists.Add(l);
+      }
+    }
+    var advanced = data.AdvancedTargets;
+    for (var i = 0; advanced != null && i < advanced.Count; i++)
+    {
+      if (advanced[i]?.TargetList is { } l)
+      {
+        lists.Add(l);
+      }
+    }
+    var extraSet = new HashSet<int>(extra);
+    foreach (var l in lists)
+    {
+      for (var i = 0; i < l.Count; i++)
+      {
+        if (extraSet.Contains(l[i].x * 32 + l[i].y))
+        {
+          Once(archetype, $"{extra.Count} parts the {donor} lacks; its data has styles on them already (God Machines' or the player's): left as it is");
+          return "";
+        }
+      }
+    }
+    var added = 0;
+    var mapped = new List<string>();
+    foreach (var p in extra)
+    {
+      var q = Nearest(p, known, materialNames);
+      if (q < 0)
+      {
+        continue;
+      }
+      var from = new UnityEngine.Vector2Int(q / 32, q % 32);
+      var to = new UnityEngine.Vector2Int(p / 32, p % 32);
+      var any = false;
+      foreach (var l in lists)
+      {
+        if (l.Contains(from))
+        {
+          l.Add(to);
+          added++;
+          any = true;
+        }
+      }
+      if (any)
+      {
+        mapped.Add($"{p / 32}/{p % 32}->{q / 32}/{q % 32}");
+      }
+    }
+    return added == 0 ? "" : $"{mapped.Count} of its {extra.Count} parts the {donor} lacks take the styles of the nearest {donor} part ({added} list entries: {string.Join(" ", mapped)})";
+  }
+
+  static readonly HashSet<string> Told = new();
+
+  /// <summary>Why a Titan's data was left alone, once per unit type and session.</summary>
+  static void Once(string archetype, string why)
+  {
+    if (Told.Add(archetype))
+    {
+      Plugin.Logger.LogInfo($"Unit data: {archetype}: {why}");
+    }
   }
 }

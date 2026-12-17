@@ -19,10 +19,25 @@ internal static class MaskClean
 {
   // Cleaned masks by model data name (read once per game), and what each pass changed.
   static readonly Dictionary<string, Texture2D> Cleaned = new();
+  // The mod's own masks behind the cleaned ones, by the same key.
+  static readonly Dictionary<string, Texture2D> Originals = new();
   internal static readonly List<string> Report = new();
 
   /// <summary>Runs of one id smaller than this (in texels) merge into the part around them.</summary>
   internal static int MinIsland = 32;
+
+  /// <summary>The same for God Machines' Titans, whose masks split each part into many patches (the hover outline draws
+  /// round every one, Dec 16). 32 like the rest until the census in game says how far to go (dev "maskmin titan n").</summary>
+  internal static int TitanMinIsland = 32;
+
+  static int MinIslandFor(string? archetype) => Studio.Titans.Of(archetype) != null ? TitanMinIsland : MinIsland;
+
+  /// <summary>Dev: the cleaned masks forgotten, so the next bake of each cleans its mask again.</summary>
+  internal static void Forget()
+  {
+    Cleaned.Clear();
+    Report.Clear();
+  }
 
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.Allocate))]
   static void Allocating(ArmyPainterModelBaker __instance)
@@ -33,7 +48,10 @@ internal static class MaskClean
       var md = __instance._modelData;
       // RemForge Mark VII bakes its helmets through the game's baker with its own masks, one per detail level under one
       // name: left as they are (cleaning them cached one LOD's mask for all and moved lens and trim paint).
-      if (!Plugin.Cfg.CleanModMasks.Value || md == null || md.name == null || md.name.StartsWith("RemForge_"))
+      // The Armoury's pieces (model data "Armoury_<pack>") paint exact part ids and change their part map while the game
+      // runs: cleaning found nothing ("0 texels cleaned") and its cache gave every later map of a piece its first one
+      // (Armoury test turn, Dec 16: all colour presets looked the same until a restart). Left as they are too.
+      if (!Plugin.Cfg.CleanModMasks.Value || md == null || md.name == null || md.name.StartsWith("RemForge_") || md.name.StartsWith("Armoury_"))
       {
         return;
       }
@@ -44,16 +62,26 @@ internal static class MaskClean
       {
         return;
       }
-      if (Cleaned.TryGetValue(md.name, out var done) && done != null && !done.WasCollected)
+      // By model and unit type: God Machines' three Titans (0.1.9) might name their models alike.
+      var archetype = Studio.Scene?._archetype?.Identifier;
+      var key = md.name + "|" + archetype;
+      if (Cleaned.TryGetValue(key, out var done) && done != null && !done.WasCollected)
       {
         md._regionMaskTexture = done;
         return;
       }
       var names = __instance.Library?._materialTypeMapping;
       var materials = names == null ? null : Enumerable.Range(0, names.Length).Select(i => names[i] ?? "").ToArray();
-      if (md._regionMaskTexture is { } mask && Clean(mask, Studio.Scene?._archetype?.Identifier, materials) is { } clean)
+      var mask = md._regionMaskTexture;
+      // Cleaned before and forgotten (dev "maskmin"): cleaned again from the mod's own mask.
+      if (mask != null && mask.name.EndsWith("_clean") && Originals.TryGetValue(key, out var own) && own != null && !own.WasCollected)
       {
-        Cleaned[md.name] = clean;
+        mask = own;
+      }
+      if (mask != null && !mask.name.EndsWith("_clean") && Clean(mask, archetype, materials) is { } clean)
+      {
+        Originals[key] = mask;
+        Cleaned[key] = clean;
         md._regionMaskTexture = clean;
       }
     }
@@ -63,7 +91,17 @@ internal static class MaskClean
     }
   }
 
+  /// <summary>Part ids (body * 32 + material) each mod unit type's cleaned masks hold, with its material names: for
+  /// ArchetypeParts.Fill.</summary>
+  internal static readonly Dictionary<string, (HashSet<int> Parts, string[] Materials)> PartsOf = new();
+
+  /// <summary>When a mask of the unit type last added parts (its model's masks are cleaned one by one as they load).</summary>
+  internal static readonly Dictionary<string, float> PartsChanged = new();
+
+  // God Machines' Titans name their models after their unit type (warlord_legs_LOD0): every Titan it lists counts, also
+  // when the setting still holds 0.10.0's default ("warlord_").
   static bool ModModel(string name) =>
+    Studio.Titans.All.Any(t => name.StartsWith(t.Id + "_", StringComparison.OrdinalIgnoreCase)) ||
     Plugin.Cfg.ModModelNames.Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
       .Any(p => name.StartsWith(p, StringComparison.OrdinalIgnoreCase));
 
@@ -185,6 +223,93 @@ internal static class MaskClean
     return islands;
   }
 
+  /// <summary>Dev: the runs (4-connected islands) of one part in a mask, or the parts with the most runs: how a mod's
+  /// mask splits its parts into patches (the hover outline draws round each run).</summary>
+  internal static string Census(Texture2D mask, int part = -1)
+  {
+    int w = mask.width, h = mask.height;
+    var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+    var before = RenderTexture.active;
+    var filter = mask.filterMode;
+    byte[] raw;
+    try
+    {
+      mask.filterMode = FilterMode.Point;
+      Graphics.Blit(mask, rt);
+      RenderTexture.active = rt;
+      var read = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
+      read.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
+      read.Apply(false);
+      raw = Bytes(read.GetRawTextureData());
+      UnityEngine.Object.Destroy(read);
+    }
+    finally
+    {
+      mask.filterMode = filter;
+      RenderTexture.active = before;
+      RenderTexture.ReleaseTemporary(rt);
+    }
+    var ids = new int[w * h];
+    for (var i = 0; i < ids.Length; i++)
+    {
+      var o = i * 4;
+      ids[i] = raw[o + 3] < 128 ? -1 : ((raw[o] * 31 + 127) / 255) * 32 + (raw[o + 1] * 31 + 127) / 255;
+    }
+    var seen = new bool[w * h];
+    var queue = new int[w * h];
+    var runs = new Dictionary<int, List<int>>();
+    for (var start = 0; start < ids.Length; start++)
+    {
+      if (seen[start] || ids[start] < 0)
+      {
+        continue;
+      }
+      var id = ids[start];
+      int head = 0, tail = 0;
+      queue[tail++] = start;
+      seen[start] = true;
+      while (head < tail)
+      {
+        var i = queue[head++];
+        int x = i % w, y = i / w;
+        for (var k = 0; k < 4; k++)
+        {
+          var nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0);
+          var ny = y + (k == 2 ? 1 : k == 3 ? -1 : 0);
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h)
+          {
+            continue;
+          }
+          var j = ny * w + nx;
+          if (!seen[j] && ids[j] == id)
+          {
+            seen[j] = true;
+            queue[tail++] = j;
+          }
+        }
+      }
+      if (!runs.TryGetValue(id, out var list))
+      {
+        runs[id] = list = new List<int>();
+      }
+      list.Add(tail);
+    }
+    string Line(int id, List<int> l)
+    {
+      l.Sort();
+      var total = l.Sum(x => (long)x);
+      int Under(int n) => l.Count(x => x < n);
+      return $"{id / 32}/{id % 32}: {l.Count} runs, {total} texels, biggest {l[^1]}, median {l[l.Count / 2]}; runs under 256: {Under(256)}, 1024: {Under(1024)}, 4096: {Under(4096)}";
+    }
+    if (part >= 0)
+    {
+      return runs.TryGetValue(part, out var one) ? $"{mask.name} {w}x{h}: " + Line(part, one) : $"{mask.name}: no part {part / 32}/{part % 32}";
+    }
+    var all = runs.Values.SelectMany(x => x).ToList();
+    return $"{mask.name} {w}x{h}: {runs.Count} parts in {all.Count} runs (under 256: {all.Count(x => x < 256)}, 1024: {all.Count(x => x < 1024)}, 4096: {all.Count(x => x < 4096)})\n  "
+      + string.Join("\n  ", runs.OrderByDescending(kv => kv.Value.Count).Take(8).Select(kv => Line(kv.Key, kv.Value)));
+  }
+
   static Texture2D? Clean(Texture2D mask, string? archetype = null, string[]? materials = null)
   {
     int w = mask.width, h = mask.height;
@@ -272,9 +397,25 @@ internal static class MaskClean
       ids = next;
     }
 
-    var islands = MergeSmallRuns(ids, w, h, MinIsland, true);
+    var min = MinIslandFor(archetype);
+    var islands = MergeSmallRuns(ids, w, h, min, true);
     // Part numbers the unit type's own model doesn't have become its nearest (ArchetypeParts).
     var remapped = ArchetypeParts.Remap(ids, archetype, materials);
+    if (!string.IsNullOrEmpty(archetype) && materials != null)
+    {
+      if (!PartsOf.TryGetValue(archetype, out var known))
+      {
+        PartsOf[archetype] = known = (new HashSet<int>(), materials);
+      }
+      foreach (var id in ids)
+      {
+        if (id >= 0)
+        {
+          known.Parts.Add(id);
+        }
+      }
+      PartsChanged[archetype] = Time.unscaledTime;
+    }
 
     var outBytes = new byte[raw.Length];
     for (var i = 0; i < ids.Length; i++)
@@ -302,7 +443,7 @@ internal static class MaskClean
     };
     clean.LoadRawTextureData((Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>)outBytes);
     clean.Apply(false, false);
-    var line = $"{mask.name} {w}x{h}: {changed} texels cleaned ({islands} islands under {MinIsland} texels){remapped}";
+    var line = $"{mask.name} {w}x{h}: {changed} texels cleaned ({islands} islands under {min} texels){remapped}";
     Report.Add(line);
     Plugin.Logger.LogInfo("Mask clean: " + line);
     return clean;

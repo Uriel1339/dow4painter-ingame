@@ -51,6 +51,11 @@ internal static class Overlay
   /// <summary>Unpainted grey plastic (sRGB).</summary>
   internal static readonly Color Plastic = new(0.55f, 0.56f, 0.57f, 1f);
   internal static string ShaderName = "";
+  /// <summary>The layers' textures: "A8" (one byte a texel, coverage in alpha; UI/Default adds white through
+  /// _TextureSampleAdd, as Unity's UI does for alpha-only font textures) or "WA" (RGBA32: white, coverage in alpha; four
+  /// times the memory). A8 only with UI/Default. Dev bridge "overlayfmt" switches it.</summary>
+  internal static string Format = "A8";
+  internal static string FormatNow => Format == "A8" && ShaderName == "UI/Default" ? "A8" : "WA";
   internal static bool FlipV;
   internal static string Last = "";
   /// <summary>What Draw draws: everything (after the stack), the colour inside the stack before the decals, or after the
@@ -120,15 +125,15 @@ internal static class Overlay
   /// <summary>Draws the paint over the colour target the stack drew into; false when it can't.</summary>
   internal static bool Draw(CommandBuffer cmd, ModelPaint mp)
   {
-    if (mp.Empty)
+    if (mp.Empty || !Ready())
     {
       return false;
     }
     foreach (var l in mp.Layers)
     {
-      if (l.Dirty || l.Tex == null || l.Tex.WasCollected || l.TexFormat != "WA")
+      if (l.Dirty || l.Tex == null || l.Tex.WasCollected || l.TexFormat != FormatNow)
       {
-        BakeHook.Upload(l, mp.Size, "WA");
+        BakeHook.Upload(l, mp.Size, FormatNow);
       }
     }
     var primer = PrimerOf(mp.Primer, mp.PrimerKind);
@@ -191,6 +196,9 @@ internal static class Overlay
       _props!.Clear();
       _props.SetTexture("_MainTex", t);
       _props.SetColor("_Color", c);
+      // An alpha-only texture samples black: white added, as Unity's UI does for font textures.
+      var alphaOnly = t.TryCast<Texture2D>() is { } t2 && t2.format == TextureFormat.Alpha8;
+      _props.SetVector("_TextureSampleAdd", alphaOnly ? new Vector4(1, 1, 1, 0) : Vector4.zero);
       cmd.DrawMesh(_quad!, Matrix4x4.identity, m, 0, 0, _props);
     }
     if (Drawing != Part.AfterDecals && primer is { } pc)

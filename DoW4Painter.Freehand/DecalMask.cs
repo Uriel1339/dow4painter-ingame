@@ -93,6 +93,13 @@ internal static class DecalMask
       {
         return;
       }
+      // A change to the scheme's paint like a stroke: Discard Changes takes it back with the decal (EditGuard keeps the
+      // paint as the edit found it first).
+      if (!EditGuard.MayPaint(out var why))
+      {
+        Plugin.Logger.LogInfo("Freehand: paint on the removed decal left as it is: " + why);
+        return;
+      }
       var lib = model.Baker.Library;
       var maps = mp.Maps;
       var cleared = 0;

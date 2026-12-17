@@ -135,6 +135,85 @@ public static class SchemeExtras
     Plugin.Logger.LogInfo($"Scheme extras: toggle \"{label}\" for {mod}");
   }
 
+  static readonly Dictionary<string, List<Action<string, string>>> EditListeners = new();
+
+  /// <summary>
+  /// Calls back when the Painter's Edit scheme opens or ends, with the phase and the scheme id: "open" (an edit of the
+  /// scheme starts), "save" (it was saved) or "discard" (it ended without a save: Discard Changes, or the Painter left).
+  /// On "discard" the Painter has already put every mod's text for that scheme back as it was at "open" (and told
+  /// OnChanged listeners); a mod that keeps more of its own uses this to put that back too.
+  /// </summary>
+  public static void OnEdit(string mod, Action<string, string> changed)
+  {
+    if (mod == null || changed == null)
+    {
+      return;
+    }
+    if (!EditListeners.TryGetValue(mod, out var list))
+    {
+      EditListeners[mod] = list = new();
+    }
+    list.Add(changed);
+  }
+
+  internal static void FireEdit(string phase, string scheme)
+  {
+    foreach (var (mod, list) in EditListeners.ToList())
+    {
+      foreach (var changed in list.ToList())
+      {
+        try
+        {
+          changed(phase, scheme);
+        }
+        catch (Exception e)
+        {
+          Plugin.Logger.LogWarning($"Scheme extras: {mod}'s edit handler ({phase}): {e.Message}");
+        }
+      }
+    }
+  }
+
+  /// <summary>Every mod's text for a scheme, as a copy (null when there is none): kept when an edit opens.</summary>
+  internal static Dictionary<string, string>? TextsOf(string scheme) =>
+    All.TryGetValue(scheme, out var mods) && mods.Count > 0 ? new Dictionary<string, string>(mods) : null;
+
+  /// <summary>A scheme's texts as they were (a discarded edit): written, and each mod whose text changed is told.
+  /// Returns the mods put back.</summary>
+  internal static List<string> PutBack(string scheme, Dictionary<string, string>? kept)
+  {
+    All.TryGetValue(scheme, out var now);
+    var changed = new List<string>();
+    foreach (var mod in (now?.Keys ?? Enumerable.Empty<string>()).Concat(kept?.Keys ?? Enumerable.Empty<string>()).Distinct().ToList())
+    {
+      string? a = null, b = null;
+      now?.TryGetValue(mod, out a);
+      kept?.TryGetValue(mod, out b);
+      if (a != b)
+      {
+        changed.Add(mod);
+      }
+    }
+    if (changed.Count == 0)
+    {
+      return changed;
+    }
+    if (kept == null || kept.Count == 0)
+    {
+      All.Remove(scheme);
+    }
+    else
+    {
+      All[scheme] = new Dictionary<string, string>(kept);
+    }
+    Write();
+    foreach (var mod in changed)
+    {
+      Tell(mod, scheme);
+    }
+    return changed;
+  }
+
   /// <summary>Calls back with the scheme id whenever a mod's text for a scheme changes: Set, a toggle click, a redeemed code, a copy.</summary>
   public static void OnChanged(string mod, Action<string> changed)
   {

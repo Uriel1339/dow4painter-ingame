@@ -258,7 +258,8 @@ internal static class Game
   }
 }
 
-/// <summary>Captures the Painter's view model. Not the hooks the painter mod uses (Prepare, OnSchemeDownloaded).</summary>
+/// <summary>Captures the Painter's view model (not through the hooks the painter mod uses for that: Prepare,
+/// OnSchemeDownloaded); sees the scheme saved (SaveScheme, SaveSchemeAsync: the painter mod's decals hook them too).</summary>
 [HarmonyPatch]
 internal static class GameHooks
 {
@@ -281,6 +282,25 @@ internal static class GameHooks
   {
     using var perf = Perf.Measure(Perf.PainterView);
     Game.Capture(__instance);
+  }
+
+  // The game saves the scheme (its Save button in the edit): the Freehand paint as it is then is the scheme's (EditGuard).
+  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.SaveScheme))]
+  static void Saving() => SchemeSaved();
+
+  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.SaveSchemeAsync))]
+  static void SavingAsync() => SchemeSaved();
+
+  static void SchemeSaved()
+  {
+    try
+    {
+      EditGuard.Saved();
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning("Freehand: scheme save: " + e.Message);
+    }
   }
 
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSceneManager), nameof(ArmyPainterSceneManager.Update))]

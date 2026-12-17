@@ -135,6 +135,190 @@ internal static class DevProbe
         Dump(found, 0);
         return string.Join("\n", lines);
       }
+      case "gm":
+      {
+        // gm: God Machines' Titan list (read from its DLL), the Painter's root and model scale, the unit's model data,
+        // meshes and paint / decal data.
+        var lines = new List<string> { "mod titans: " + string.Join("; ", Studio.Titans.All.Select(t => $"{t.Id} '{t.Name}' painter {t.PainterScale} donor {t.Donor}")) + $" (from {Studio.Titans.Source})" };
+        var sm = Studio.Scene;
+        var arch = sm?._archetype?.Identifier;
+        lines.Add($"unit {arch} faction {sm?._archetype?.Faction}; root {sm?._root?.name} scale {sm?._root?.localScale}; model {Studio.Model?.name} scale {Studio.Model?.localScale} lossy {Studio.Model?.lossyScale}");
+        var bk = sm?._bakers;
+        for (var i = 0; bk != null && i < bk.Count; i++)
+        {
+          var md = bk[i]?._modelData;
+          var mask = md?._regionMaskTexture;
+          lines.Add($"  baker {i}: model data {md?.name} mask {mask?.name} {mask?.width}x{mask?.height}");
+        }
+        if (Studio.Model is { } model)
+        {
+          foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), true))
+          {
+            var smr = c.Cast<SkinnedMeshRenderer>();
+            var mesh = smr.sharedMesh;
+            long tris = 0;
+            for (var s2 = 0; mesh != null && s2 < mesh.subMeshCount; s2++)
+            {
+              tris += (long)mesh.GetIndexCount(s2) / 3;
+            }
+            lines.Add($"  mesh {smr.name}: {mesh?.name} {tris} triangles, bounds {smr.bounds.size}");
+          }
+        }
+        var w = Studio.Painter?._workingScheme;
+        var hasData = arch != null && w?.ArchetypeDataDictionary?.ContainsKey(arch) == true;
+        var decals = arch != null && w?.DecalValues != null && w.DecalValues.TryGetArchetypeDecalData(arch, out var dd) && dd != null ? dd._decalTargets?.Writable?.Count ?? -1 : -1;
+        lines.Add($"scheme '{w?.Title}' faction {w?.Faction}: paint data {hasData}, decal places {decals}");
+        return string.Join("\n", lines);
+      }
+      case "decalcoll":
+      {
+        // decalcoll [text]: every pickable decal of the game (id, texture, factions, kind, listed) and the count per faction.
+        var coll = Assets.Code.UI.Ingame.Config.ArmyPainterDecalCollection._instance;
+        var list = coll?.Decals;
+        if (list == null)
+        {
+          return "no decal collection";
+        }
+        var lines = new List<string>();
+        var per = new Dictionary<string, int>();
+        for (var i = 0; i < list.Count; i++)
+        {
+          var d = list[i];
+          if (d == null)
+          {
+            continue;
+          }
+          var f = d.AllowedFactions.ToString();
+          per[f] = per.TryGetValue(f, out var n) ? n + 1 : 1;
+          var line = $"{d.Identifier} | {d.TexturePattern} | {f} | {d.IconType} | listed {d.ShowInArmyPainter}";
+          if (arg != "" && line.Contains(arg, StringComparison.OrdinalIgnoreCase))
+          {
+            lines.Add(line);
+          }
+        }
+        lines.Insert(0, $"{list.Count} decals; per faction set: " + string.Join(", ", per.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key}={kv.Value}")));
+        return string.Join("\n", lines.Take(400));
+      }
+      case "meshmasks": return Studio.Parts.DescribeMeshMasks();
+      case "smrs":
+      {
+        // smrs: the unit on show's skinned meshes: their place and scale against the model (decal space checks, A2/A3)
+        var model = Studio.Model;
+        if (model == null)
+        {
+          return "no model";
+        }
+        var lines = new List<string> { $"model {model.name} pos {model.position} lossy {model.lossyScale}" };
+        foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), true))
+        {
+          var smr = c.Cast<SkinnedMeshRenderer>();
+          var t = smr.transform;
+          var local = model.InverseTransformPoint(t.position);
+          var rot = (Quaternion.Inverse(model.rotation) * t.rotation).eulerAngles;
+          lines.Add($"{smr.name} mesh {smr.sharedMesh?.name} on {smr.enabled && smr.gameObject.activeInHierarchy} verts {smr.sharedMesh?.vertexCount} at {local} rot {rot} lossy {t.lossyScale} root bone {smr.rootBone?.name} bounds {smr.bounds.center}/{smr.bounds.size} shadows {smr.shadowCastingMode}");
+          if (smr.sharedMesh is { } sm)
+          {
+            var bp = sm.bindposes;
+            lines.Add($"  shared mesh local bounds {sm.bounds.center}/{sm.bounds.size} readable {sm.isReadable} bindposes {bp?.Length ?? 0} bones {smr.bones?.Length ?? 0}"
+              + (smr.rootBone is { } rb ? $" root bone at {model.InverseTransformPoint(rb.position)} rot {(Quaternion.Inverse(model.rotation) * rb.rotation).eulerAngles} scale {rb.lossyScale}" : ""));
+          }
+        }
+        // The bakers' meshes: the space the bake projects decals in (A2/A3: is it the renderer's mesh as modelled?).
+        var bakers = Studio.Scene?._bakers;
+        for (var i = 0; bakers != null && i < bakers.Count; i++)
+        {
+          var b = bakers[i];
+          if (b == null)
+          {
+            continue;
+          }
+          lines.Add($"baker {b._modelData?.name}");
+          foreach (var (which, m) in new (string, Mesh?)[] { ("Mesh", b.Mesh), ("_mesh", b._modelData?._mesh), ("SourceMesh", b._modelData?.SourceMesh) })
+          {
+            lines.Add(m == null ? $"  {which}: none" : $"  {which}: {m.name} verts {m.vertexCount} submeshes {m.subMeshCount} readable {m.isReadable} local bounds {m.bounds.center}/{m.bounds.size}");
+          }
+        }
+        return string.Join("\n", lines);
+      }
+      case "meshdata":
+      {
+        // meshdata u v [u v ...]: each baker's mesh data texture (the positions the bake projects decals onto) read at
+        // those UVs (A2/A3: a free decal on the Warhound's limbs, the Warlord's arms never drew)
+        var uv = arg.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(s => float.Parse(s, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        var lines = new List<string>();
+        var bakers = Studio.Scene?._bakers;
+        for (var i = 0; bakers != null && i < bakers.Count; i++)
+        {
+          var md = bakers[i]?._modelData;
+          if (md == null)
+          {
+            continue;
+          }
+          foreach (var (which, tex) in new (string, Texture?)[] { ("mesh data", md.MeshDataTexture), ("region mask", md.RegionMaskTexture) })
+          {
+            if (tex == null)
+            {
+              lines.Add($"{md.name} {which}: none");
+              continue;
+            }
+            var fmt = tex.TryCast<Texture2D>() is { } t2 ? t2.format.ToString() : tex.GetType().Name;
+            var line = $"{md.name} {which}: {tex.name} {tex.width}x{tex.height} {fmt} {tex.dimension} filter {tex.filterMode}";
+            var rt = RenderTexture.GetTemporary(1, 1, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            var read = new Texture2D(1, 1, TextureFormat.RGBAFloat, false, true);
+            var was = RenderTexture.active;
+            for (var k = 0; k + 1 < uv.Length; k += 2)
+            {
+              Graphics.Blit(tex, rt, Vector2.zero, new Vector2(uv[k], uv[k + 1]));
+              RenderTexture.active = rt;
+              read.ReadPixels(new Rect(0, 0, 1, 1), 0, 0);
+              read.Apply();
+              var c = read.GetPixel(0, 0);
+              line += $" | uv ({uv[k]:0.###}, {uv[k + 1]:0.###}) = ({c.r:0.###}, {c.g:0.###}, {c.b:0.###}, {c.a:0.###})";
+            }
+            RenderTexture.active = was;
+            RenderTexture.ReleaseTemporary(rt);
+            Object.Destroy(read);
+            lines.Add(line);
+          }
+        }
+        return lines.Count == 0 ? "no bakers" : string.Join("\n", lines);
+      }
+      case "decaldata":
+      {
+        // decaldata: the scheme being edited: every unit type's decal places (target / type) and its decal types.
+        var values = Studio.Painter?._workingScheme?.DecalValues;
+        if (values == null)
+        {
+          return "no scheme being edited";
+        }
+        var lines = new List<string>();
+        if (values._archetypeDecalTargets is { } byUnit)
+        {
+          foreach (var kv in byUnit)
+          {
+            var l = kv.Value?._decalTargets?.Writable;
+            var ids = new List<string>();
+            for (var i = 0; l != null && i < l.Count; i++)
+            {
+              ids.Add(l[i].TargetIdentifier + "/" + l[i].DecalStyleIdentifier);
+            }
+            if (arg == "" || kv.Key.Contains(arg))
+            {
+              lines.Add($"{kv.Key}: {string.Join(", ", ids)}");
+            }
+          }
+        }
+        if (values._definedDecals is { } defined)
+        {
+          var types = new List<string>();
+          foreach (var kv in defined)
+          {
+            types.Add($"{kv.Key}={kv.Value?.PickableDecalId}");
+          }
+          lines.Add("types: " + string.Join(", ", types));
+        }
+        return string.Join("\n", lines);
+      }
       case "vfx":
       {
         var lines = new List<string>();

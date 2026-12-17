@@ -34,6 +34,31 @@ internal static partial class Studio
 
     internal static Il2CppSystem.Collections.Generic.List<ArmyPainterSerializedDecalTarget>? Places() => Current().Targets;
 
+    /// <summary>
+    /// A unit type's decal places in the scheme, an empty list made when the scheme has none for it (Dan [RC], Dec 15: "is
+    /// there a way you can make chaplains and librarians accept decals?"). The armies' configs give some units no decal
+    /// places (the Chaplain and the Librarian), so the scheme keeps no list for them and the Studio couldn't add one.
+    /// </summary>
+    internal static Il2CppSystem.Collections.Generic.List<ArmyPainterSerializedDecalTarget>? EnsureData(ArmyPainterSchemeDecalValues values, string archetype)
+    {
+      if (values.TryGetArchetypeDecalData(archetype, out var have) && have?._decalTargets?.Writable is { } list)
+      {
+        return list;
+      }
+      if (values._archetypeDecalTargets is not { } byUnit || string.IsNullOrEmpty(archetype))
+      {
+        return null;
+      }
+      var data = have ?? new ArmyPainterArchetypeDecalData();
+      if (data._decalTargets?.Writable == null)
+      {
+        data.SetupData(new Il2CppSystem.Collections.Generic.List<ArmyPainterDecalTarget>());
+      }
+      byUnit[archetype] = data;
+      Plugin.Logger.LogInfo($"Decals: {archetype} had no decal places in this scheme; it has a list of its own now");
+      return data._decalTargets?.Writable;
+    }
+
     /// <summary>Size and turn steps of the panel's buttons (Shift: bigger; Ctrl: a turn of 1 degree, Andreas, Dec 12:
     /// "-1 and +1 rotation ... for fine adjustments").</summary>
     internal static float SizeStep => Native.KeyHeld(0x10) ? 1.25f : 1.05f;
@@ -48,6 +73,101 @@ internal static partial class Studio
     static List<ArmyPainterPickableDecalDefinition>? _symbols;
     static string _symbolsArmy = "";
 
+    // Whose symbols the Studio lists: null = the scheme's own army (Dan [RC], Dec 15: decals of the other factions;
+    // Andreas: "some sort of sub-filter by faction or else that decal list is going to be very looooooong"). Another
+    // army's symbol goes on a type of the decal's own (DoW4PSym_), which the mod leaves out of what other players get.
+    internal static KingArt.BattleLib.Config.Faction? SymbolArmy;
+
+    static readonly KingArt.BattleLib.Config.Faction[] SymbolArmies =
+    {
+      KingArt.BattleLib.Config.Faction.SpaceMarine,
+      KingArt.BattleLib.Config.Faction.Ork,
+      KingArt.BattleLib.Config.Faction.Necron,
+      KingArt.BattleLib.Config.Faction.AdeptusMechanicus,
+      KingArt.BattleLib.Config.Faction.ImperialGuard,
+    };
+
+    static KingArt.BattleLib.Config.Faction? _symbolArmyOf;
+
+    /// <summary>The army whose symbols are listed; back to the scheme's own when a scheme of another army is opened.</summary>
+    internal static KingArt.BattleLib.Config.Faction ShownArmy
+    {
+      get
+      {
+        var own = Working?.Faction ?? KingArt.BattleLib.Config.Faction.SpaceMarine;
+        if (_symbolArmyOf != own)
+        {
+          _symbolArmyOf = own;
+          SymbolArmy = null;
+        }
+        return SymbolArmy ?? own;
+      }
+    }
+
+    static string ArmyWord(KingArt.BattleLib.Config.Faction f) => f switch
+    {
+      KingArt.BattleLib.Config.Faction.SpaceMarine => "Space Marines",
+      KingArt.BattleLib.Config.Faction.Ork => "Orks",
+      KingArt.BattleLib.Config.Faction.Necron => "Necrons",
+      KingArt.BattleLib.Config.Faction.AdeptusMechanicus => "Adeptus Mechanicus",
+      KingArt.BattleLib.Config.Faction.ImperialGuard => "Imperial Guard",
+      _ => f.ToString(),
+    };
+
+    /// <summary>The panel's faction filter line.</summary>
+    internal static string SymbolArmyText => Working is not { } w ? "" : ShownArmy == w.Faction
+      ? $"Symbols of: {ArmyWord(w.Faction)} (this army)" : $"Symbols of: {ArmyWord(ShownArmy)} ({Symbols().Count})";
+
+    /// <summary>The next or previous army with symbols in the filter (the scheme's own army first).</summary>
+    internal static string SymbolArmyBy(int by)
+    {
+      if (Working is not { } w)
+      {
+        return "Open the Painter first.";
+      }
+      var order = new List<KingArt.BattleLib.Config.Faction> { w.Faction };
+      order.AddRange(SymbolArmies.Where(f => f != w.Faction));
+      var at = order.IndexOf(ShownArmy);
+      for (var step = 0; step < order.Count; step++)
+      {
+        at = ((at + by) % order.Count + order.Count) % order.Count;
+        SymbolArmy = order[at] == w.Faction ? null : order[at];
+        if (Symbols().Count > 0)
+        {
+          break;
+        }
+      }
+      return SymbolArmyText;
+    }
+
+    /// <summary>The first army a pickable decal is for, as a word ("" for none).</summary>
+    static string ArmyOfFlags(KingArt.BattleLib.Config.FactionFlags flags)
+    {
+      foreach (var f in SymbolArmies)
+      {
+        if ((flags & FlagOf(f)) != 0)
+        {
+          return ArmyWord(f);
+        }
+      }
+      return "";
+    }
+
+    static KingArt.BattleLib.Config.FactionFlags FlagOf(KingArt.BattleLib.Config.Faction f) => f switch
+    {
+      KingArt.BattleLib.Config.Faction.SpaceMarine => KingArt.BattleLib.Config.FactionFlags.SpaceMarine,
+      KingArt.BattleLib.Config.Faction.Ork => KingArt.BattleLib.Config.FactionFlags.Ork,
+      KingArt.BattleLib.Config.Faction.Necron => KingArt.BattleLib.Config.FactionFlags.Necron,
+      KingArt.BattleLib.Config.Faction.AdeptusMechanicus => KingArt.BattleLib.Config.FactionFlags.AdeptusMechanicus,
+      KingArt.BattleLib.Config.Faction.ImperialGuard => KingArt.BattleLib.Config.FactionFlags.ImperialGuard,
+      _ => (KingArt.BattleLib.Config.FactionFlags)0,
+    };
+
+    /// <summary>The picked decal's cell in the symbol grid: its index, -1 for the army's own, -2 for a symbol of another
+    /// army's list than the one shown (no cell lit).</summary>
+    internal static int PickedGridCell =>
+      At(Picked) is not { } t ? -1 : OwnSymbol(t) is not { } own ? -1 : Symbols().FindIndex(d => d.Identifier == own) is var i && i >= 0 ? i : -2;
+
     internal static List<ArmyPainterPickableDecalDefinition> Symbols()
     {
       var w = Working;
@@ -56,7 +176,8 @@ internal static partial class Studio
       {
         return new();
       }
-      var key = w.Faction.ToString();
+      var faction = ShownArmy;
+      var key = faction.ToString();
       if (_symbols != null && _symbolsArmy == key)
       {
         return _symbols;
@@ -66,7 +187,7 @@ internal static partial class Studio
       foreach (var type in new[] { DecalIconType.Icons, DecalIconType.Images, DecalIconType.Tilable })
       {
         var list = new Il2CppSystem.Collections.Generic.List<ArmyPainterPickableDecalDefinition>();
-        svc.GetPreDefinedDecals(w.Faction, type, list);
+        svc.GetPreDefinedDecals(faction, type, list);
         for (var i = 0; i < list.Count; i++)
         {
           var d = list[i];
@@ -78,15 +199,7 @@ internal static partial class Studio
       }
       // The faction's decals the game keeps out of its lists (Dan [RC], Dec 10: a chapter's shield heraldry "and the dark
       // angels variant should also appear somewhere"): every pickable decal its faction may use, hidden ones too.
-      var flag = w.Faction switch
-      {
-        KingArt.BattleLib.Config.Faction.SpaceMarine => KingArt.BattleLib.Config.FactionFlags.SpaceMarine,
-        KingArt.BattleLib.Config.Faction.Ork => KingArt.BattleLib.Config.FactionFlags.Ork,
-        KingArt.BattleLib.Config.Faction.Necron => KingArt.BattleLib.Config.FactionFlags.Necron,
-        KingArt.BattleLib.Config.Faction.AdeptusMechanicus => KingArt.BattleLib.Config.FactionFlags.AdeptusMechanicus,
-        KingArt.BattleLib.Config.Faction.ImperialGuard => KingArt.BattleLib.Config.FactionFlags.ImperialGuard,
-        _ => (KingArt.BattleLib.Config.FactionFlags)0,
-      };
+      var flag = FlagOf(faction);
       var hidden = 0;
       foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<ArmyPainterPickableDecalDefinition>()))
       {
@@ -176,12 +289,12 @@ internal static partial class Studio
         var own = t.DecalStyleIdentifier;
         t.DecalStyleIdentifier = OriginalStyle(t);
         t.CustomStencilPattern = OriginalStencil(t);
-        if (own.StartsWith(SymbolPrefix) && Working?.DecalValues?._definedDecals is { } defined && !UsedElsewhere(own))
+        if (own.StartsWith(SymbolPrefix) && Working?.DecalValues is { } v && v._definedDecals is { } defined && Users(v, own) == 0)
         {
           defined.Remove(own);
         }
       }
-      else if (Working?.DecalValues is { } values && OwnStyle(values, StyleKey(t.TargetIdentifier), list[next].Identifier) is { } style)
+      else if (Working?.DecalValues is { } values && OwnTypeFor(values, t, Scene?._archetype?.Identifier ?? "", list[next].Identifier) is { } style)
       {
         // Army-wide types draw their pickable decal and ignore a place's stencil; battle role types take the place's
         // stencil but their colours per slot (a new place stayed invisible). So the decal gets its own copy of the
@@ -189,6 +302,8 @@ internal static partial class Studio
         // current model, with its symbol grid and colours (Dec 10).
         t.DecalStyleIdentifier = style;
         t.CustomStencilPattern = "";
+        // Another army's symbol: its picture lives in that army's library (red squares, Dec 16).
+        SymbolLibrary.Share(false);
       }
       Rebake();
       DecalStore.RefreshSlots();
@@ -203,22 +318,33 @@ internal static partial class Studio
       {
         return Blocked != "" ? Blocked : "Pick a decal first";
       }
-      if (t.DecalStyleIdentifier.StartsWith(SymbolPrefix))
-      {
-        return "This decal has its own colours already: set them in its slot in the Painter's Army-wide decals tab";
-      }
       if (Working?.DecalValues is not { } values || values._definedDecals is not { } defined)
       {
         return "Edit or create an advanced user scheme first";
+      }
+      if (t.DecalStyleIdentifier.StartsWith(SymbolPrefix))
+      {
+        // A type shared with other decals (the link Dan [RC] saw, Dec 15) is copied for this one first.
+        var was = t.DecalStyleIdentifier;
+        if (Unshared(values, t, Scene?._archetype?.Identifier ?? "", out var others) is { } mine && others > 0)
+        {
+          DecalStore.MarkOwnColours(Working?.Identifier, mine);
+          Rebake();
+          DecalStore.RefreshSlots();
+          return $"Unlinked: this decal shared its symbol and colours with {others} other decal(s); now it has its own (set them in its slot in the Painter)";
+        }
+        return was == t.DecalStyleIdentifier && others == 0
+          ? "This decal has its own colours already: set them in its slot in the Painter's Army-wide decals tab"
+          : "This decal's type can't take colours of its own";
       }
       defined.TryGetValue(t.DecalStyleIdentifier, out var style);
       var pickable = style?.PickableDecalId;
       var pattern = !string.IsNullOrEmpty(t.CustomStencilPattern) ? t.CustomStencilPattern : style?.CustomDecalPattern;
       if (string.IsNullOrEmpty(pickable) && !string.IsNullOrEmpty(pattern))
       {
-        pickable = Symbols().FirstOrDefault(d => d.TexturePattern == pattern)?.Identifier;
+        pickable = PickableOf(pattern!)?.Identifier;
       }
-      if (string.IsNullOrEmpty(pickable) || OwnStyle(values, StyleKey(t.TargetIdentifier), pickable) is not { } key)
+      if (string.IsNullOrEmpty(pickable) || OwnStyle(values, UniqueKey(values, t.TargetIdentifier, t), pickable) is not { } key)
       {
         return "This decal's type can't take colours of its own";
       }
@@ -238,16 +364,463 @@ internal static partial class Studio
       return "This decal has its own colours now: pick its slot in the Painter's Army-wide decals tab and set them there";
     }
 
-    /// <summary>Another place of the unit uses the type too.</summary>
-    static bool UsedElsewhere(string style)
+    /// <summary>A place of the scheme still uses the type (any unit: a type used on another unit was removed while that
+    /// unit's decal still named it).</summary>
+    static bool UsedElsewhere(string style) => Working?.DecalValues is not { } v || Users(v, style) > 0;
+
+    /// <summary>Places of the scheme (every unit type) using a decal type, <paramref name="except"/> left out.</summary>
+    internal static int Users(ArmyPainterSchemeDecalValues values, string style, ArmyPainterSerializedDecalTarget? except = null)
     {
-      var list = Current().Targets;
       var n = 0;
-      for (var i = 0; list != null && i < list.Count; i++)
+      if (values._archetypeDecalTargets is not { } byUnit)
       {
-        n += list[i].DecalStyleIdentifier == style ? 1 : 0;
+        return 0;
       }
-      return n > 0;
+      foreach (var kv in byUnit)
+      {
+        var list = kv.Value?._decalTargets?.Writable;
+        for (var i = 0; list != null && i < list.Count; i++)
+        {
+          var t = list[i];
+          if (t != null && t.DecalStyleIdentifier == style && (except == null || t.Pointer != except.Pointer))
+          {
+            n++;
+          }
+        }
+      }
+      return n;
+    }
+
+    /// <summary>
+    /// An id for a place's own type that no other place of the scheme uses (Dan [RC], Dec 15: "somehow some decals linked
+    /// together"). Own types were named after the place alone ("DoW4PSym_FreeSlot1"), so the first free decal of every
+    /// unit, the game's chapter icon place on every unit, a mirrored copy and the copies on other units shared one type:
+    /// one symbol and one set of colours, and as the scheme loaded each unit's record overwrote the others' colours. Now
+    /// the place's name, else that name with _2, _3 ... while another place, the scheme or its record has it.
+    /// </summary>
+    internal static string UniqueKey(ArmyPainterSchemeDecalValues values, string target, ArmyPainterSerializedDecalTarget? t = null)
+    {
+      var root = StyleKey(target);
+      if (root.Length > 58)
+      {
+        root = root[..58];
+      }
+      var schemeId = DecalStore.SchemeIdOf(values) ?? Working?.Identifier;
+      var defined = values._definedDecals;
+      for (var n = 1; n < 10000; n++)
+      {
+        var key = n == 1 ? root : root + "_" + n;
+        if (t != null && t.DecalStyleIdentifier == key)
+        {
+          if (Users(values, key, t) == 0)
+          {
+            return key;
+          }
+          continue;
+        }
+        if ((defined == null || !defined.ContainsKey(key)) && Users(values, key) == 0 && !DecalStore.Recorded(schemeId, key))
+        {
+          return key;
+        }
+      }
+      return root;
+    }
+
+    /// <summary>A copy of an own type under a new id for a place: its symbol, colours and own or army colour mark.</summary>
+    internal static string? CopyOwnType(ArmyPainterSchemeDecalValues values, string from, string target, ArmyPainterSerializedDecalTarget? t = null)
+    {
+      if (!from.StartsWith(SymbolPrefix) || values._definedDecals is not { } defined || !defined.TryGetValue(from, out var source) || source == null)
+      {
+        return null;
+      }
+      var key = UniqueKey(values, target, t);
+      var style = new SerializedBaseDecalStyle();
+      style.CopyOther(source);
+      style.Identifier = key;
+      style.PickableDecalId = source.PickableDecalId;
+      style.ColorOverrideMask = source.ColorOverrideMask;
+      style.OverrideColors = source.OverrideColors;
+      style.AdvancedOverride = source.AdvancedOverride;
+      style.AllowEdit = true;
+      defined[key] = style;
+      DecalStore.CopyColourMark(DecalStore.SchemeIdOf(values) ?? Working?.Identifier, from, key, source.PickableDecalId);
+      return key;
+    }
+
+    /// <summary>The place's own type, its own alone: a type it shares with other places is copied for it first (unlinked).
+    /// <paramref name="others"/>: how many other places shared it. Null when the place has no type of its own.</summary>
+    internal static string? Unshared(ArmyPainterSchemeDecalValues values, ArmyPainterSerializedDecalTarget t, string archetype, out int others)
+    {
+      var from = t.DecalStyleIdentifier;
+      others = 0;
+      if (from?.StartsWith(SymbolPrefix) != true)
+      {
+        return null;
+      }
+      others = Users(values, from, t);
+      if (others == 0)
+      {
+        return from;
+      }
+      if (CopyOwnType(values, from, t.TargetIdentifier, t) is not { } key)
+      {
+        return null;
+      }
+      t.DecalStyleIdentifier = key;
+      DecalStore.Restyled(Working, archetype, t.TargetIdentifier, from, key);
+      Plugin.Logger.LogInfo($"Decals: {archetype} {t.TargetIdentifier} unlinked from {others} other decal(s) of {from}: its own type is {key}");
+      return key;
+    }
+
+    /// <summary>The type a place shows a symbol with: its own type (unlinked first) with that symbol, else a new own type
+    /// for it.</summary>
+    static string? OwnTypeFor(ArmyPainterSchemeDecalValues values, ArmyPainterSerializedDecalTarget t, string archetype, string pickableId)
+    {
+      if (Unshared(values, t, archetype, out _) is { } mine && values._definedDecals is { } defined && defined.TryGetValue(mine, out var style) && style != null)
+      {
+        style.Identifier = mine;
+        style.PickableDecalId = pickableId;
+        return mine;
+      }
+      return OwnStyle(values, UniqueKey(values, t.TargetIdentifier, t), pickableId);
+    }
+
+    /// <summary>How many other places of the scheme share the picked decal's own type (0: none, or the army's type);
+    /// counted at most twice a second (the panel asks every frame).</summary>
+    internal static int LinkedCount
+    {
+      get
+      {
+        if (Time.unscaledTime - _linkedAt < 0.5f)
+        {
+          return _linked;
+        }
+        _linkedAt = Time.unscaledTime;
+        _linked = AddBlocked == "" && At(Picked) is { } t && t.DecalStyleIdentifier.StartsWith(SymbolPrefix) && Working?.DecalValues is { } v
+          ? Users(v, t.DecalStyleIdentifier, t) : 0;
+        return _linked;
+      }
+    }
+
+    static float _linkedAt = -100;
+    static int _linked;
+
+    /// <summary>The picked decal off a shared own type (Dan [RC], Dec 15: "also unlink, since somehow some decals linked
+    /// together"): it keeps its symbol and colours, and a change to them no longer reaches the others.</summary>
+    internal static string Unlink()
+    {
+      if (Blocked != "" || Changing(Picked) is not { } t)
+      {
+        return Blocked != "" ? Blocked : "Pick a decal first";
+      }
+      if (Working?.DecalValues is not { } values)
+      {
+        return "Edit or create an advanced user scheme first";
+      }
+      if (!t.DecalStyleIdentifier.StartsWith(SymbolPrefix))
+      {
+        return "This decal uses the army decal (its colours are the army's): \"Give this decal its own colours\" separates it";
+      }
+      if (Users(values, t.DecalStyleIdentifier, t) == 0)
+      {
+        return "This decal isn't linked to another one";
+      }
+      Snapshot();
+      if (Unshared(values, t, Scene?._archetype?.Identifier ?? "", out var others) == null || others == 0)
+      {
+        return "This decal isn't linked to another one";
+      }
+      Rebake();
+      DecalStore.RefreshSlots();
+      return $"Unlinked from {others} other decal(s): it keeps its symbol and colours, changes to it stay on it";
+    }
+
+    /// <summary>Every decal of the scheme (all units) with a type of its own that others share gets its own copy.</summary>
+    internal static string UnlinkAll()
+    {
+      if (AddBlocked != "" || Working is not { } w || w.DecalValues is not { } values || values._archetypeDecalTargets is not { } byUnit)
+      {
+        return AddBlocked != "" ? AddBlocked : "Edit or create an advanced user scheme first";
+      }
+      Snapshot(true);
+      var seen = new HashSet<string>();
+      var n = 0;
+      var units = new HashSet<string>();
+      var keys = new List<string>();
+      foreach (var kv in byUnit)
+      {
+        keys.Add(kv.Key);
+      }
+      foreach (var archetype in keys)
+      {
+        if (!byUnit.TryGetValue(archetype, out var data) || data?._decalTargets?.Writable is not { } list)
+        {
+          continue;
+        }
+        for (var i = 0; i < list.Count; i++)
+        {
+          var t = list[i];
+          var style = t?.DecalStyleIdentifier;
+          // The first place of each shared type keeps it; the others get copies.
+          if (t == null || style?.StartsWith(SymbolPrefix) != true || seen.Add(style))
+          {
+            continue;
+          }
+          if (Unshared(values, t, archetype, out var others) != null && others > 0)
+          {
+            n++;
+            units.Add(archetype);
+          }
+        }
+      }
+      if (n == 0)
+      {
+        return "No linked decals in this scheme";
+      }
+      Rebake();
+      DecalStore.RefreshSlots();
+      return $"Unlinked {n} decal(s) on {units.Count} unit(s) ({UnitNames(units)}); save the scheme to keep it";
+    }
+
+    // Copy and paste (Dan [RC], Dec 15: seven cross pattée decals, each with colours of its own to set one by one;
+    // Andreas: "allow to copy-paste, because chances are you still will need individual colors"): the copied decal's
+    // symbol and colours, pasted on the picked decal or on every decal of the scheme that shows the same symbol.
+    sealed record Copied(string Pickable, string Name, int Mask, ArmyPainterDecalColors Colors, bool Override, bool Own);
+    static Copied? _copied;
+
+    /// <summary>Paste puts the copied symbol on too (else the colours only).</summary>
+    internal static bool PasteSymbol = true;
+
+    internal static string PasteModeText => PasteSymbol ? "Paste: symbol and colours" : "Paste: colours only";
+
+    /// <summary>The panel's line under Copy / Paste: what's copied, and whether the picked decal is linked to others.</summary>
+    internal static string CopyText
+    {
+      get
+      {
+        var linked = LinkedCount;
+        var copied = _copied == null ? "Nothing copied yet" : $"Copied: {_copied.Name}{(_copied.Own ? "" : " (army colours)")}";
+        return linked > 0 ? $"Linked to {linked} other decal(s): Unlink separates it. {copied}" : copied;
+      }
+    }
+
+    /// <summary>The symbol a place shows (a pickable decal id): its own type's, else its type's or its stencil's.</summary>
+    static string? ShownPickable(ArmyPainterSchemeDecalValues values, ArmyPainterSerializedDecalTarget t)
+    {
+      if (OwnSymbol(t) is { Length: > 0 } own)
+      {
+        return own;
+      }
+      SerializedBaseDecalStyle? style = null;
+      values._definedDecals?.TryGetValue(t.DecalStyleIdentifier, out style);
+      var pickable = style?.PickableDecalId;
+      var pattern = !string.IsNullOrEmpty(t.CustomStencilPattern) ? t.CustomStencilPattern : style?.CustomDecalPattern;
+      if (string.IsNullOrEmpty(pickable) && !string.IsNullOrEmpty(pattern))
+      {
+        pickable = PickableOf(pattern)?.Identifier;
+      }
+      return string.IsNullOrEmpty(pickable) ? null : pickable;
+    }
+
+    // Every pickable decal of the game, by id and by stencil (any army's: a symbol of another army keeps its name).
+    static Dictionary<string, ArmyPainterPickableDecalDefinition>? _pickables;
+    static Dictionary<string, ArmyPainterPickableDecalDefinition>? _byPattern;
+
+    static void LoadPickables()
+    {
+      if (_pickables != null && _pickables.Count > 0)
+      {
+        return;
+      }
+      _pickables = new();
+      _byPattern = new();
+      foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<ArmyPainterPickableDecalDefinition>()))
+      {
+        var d = o.Cast<ArmyPainterPickableDecalDefinition>();
+        if (!string.IsNullOrEmpty(d.Identifier))
+        {
+          _pickables.TryAdd(d.Identifier, d);
+        }
+        if (!string.IsNullOrEmpty(d.TexturePattern))
+        {
+          _byPattern.TryAdd(d.TexturePattern, d);
+        }
+      }
+    }
+
+    internal static ArmyPainterPickableDecalDefinition? Pickable(string? id)
+    {
+      if (string.IsNullOrEmpty(id))
+      {
+        return null;
+      }
+      LoadPickables();
+      return _pickables!.TryGetValue(id, out var d) ? d : null;
+    }
+
+    static ArmyPainterPickableDecalDefinition? PickableOf(string pattern)
+    {
+      // The scheme's own army first (two armies can share a stencil).
+      if (Symbols().FirstOrDefault(d => d.TexturePattern == pattern) is { } mine)
+      {
+        return mine;
+      }
+      LoadPickables();
+      return _byPattern!.TryGetValue(pattern, out var d) ? d : null;
+    }
+
+    static string PickableName(string id) => Pickable(id) is { } d ? SymbolWords(d.TexturePattern ?? id, true) : SymbolWords(id, true);
+
+    /// <summary>Copy: the picked decal's symbol and colours.</summary>
+    internal static string Copy()
+    {
+      if (AddBlocked != "" || At(Picked) is not { } t)
+      {
+        return AddBlocked != "" ? AddBlocked : "Pick a decal first";
+      }
+      if (Working?.DecalValues is not { } values || values._definedDecals is not { } defined
+        || !defined.TryGetValue(t.DecalStyleIdentifier, out var style) || style == null)
+      {
+        return "This decal's type isn't in the scheme";
+      }
+      if (ShownPickable(values, t) is not { } pickable)
+      {
+        return "This decal's symbol can't be copied (the game sets it per squad)";
+      }
+      // An own type that follows the army's colours, or the army-wide type itself: pasted decals follow the army decal's
+      // colours too. Other types (battle role) have colours of their slot: pasted as colours of their own.
+      var own = t.DecalStyleIdentifier.StartsWith(SymbolPrefix)
+        ? DecalStore.OwnColoursOf(Working?.Identifier, t.DecalStyleIdentifier, style.PickableDecalId)
+        : style.DecalType != ArmyPainterDecalType.Changeable;
+      _copied = new Copied(pickable, PickableName(pickable), style.ColorOverrideMask, style.OverrideColors, style.AdvancedOverride, own);
+      return $"Copied {_copied.Name}{(own ? " with its colours" : " (army decal colours)")}: pick another decal and Paste";
+    }
+
+    internal static string TogglePasteMode()
+    {
+      PasteSymbol = !PasteSymbol;
+      return PasteModeText;
+    }
+
+    /// <summary>The copied symbol and colours on a place, on a type of its own (made, or unlinked first).</summary>
+    static string? PasteOn(ArmyPainterSchemeDecalValues values, ArmyPainterSerializedDecalTarget t, string archetype)
+    {
+      var c = _copied!;
+      var pickable = PasteSymbol ? c.Pickable : ShownPickable(values, t);
+      if (string.IsNullOrEmpty(pickable))
+      {
+        return null;
+      }
+      var key = Unshared(values, t, archetype, out _);
+      if (key == null)
+      {
+        key = OwnStyle(values, UniqueKey(values, t.TargetIdentifier, t), pickable);
+        if (key == null)
+        {
+          return null;
+        }
+        t.DecalStyleIdentifier = key;
+        t.CustomStencilPattern = "";
+      }
+      if (values._definedDecals is not { } defined || !defined.TryGetValue(key, out var style) || style == null)
+      {
+        return null;
+      }
+      style.Identifier = key;
+      style.PickableDecalId = pickable;
+      style.ColorOverrideMask = c.Mask;
+      style.OverrideColors = c.Colors;
+      style.AdvancedOverride = c.Override;
+      style.AllowEdit = true;
+      var schemeId = Working?.Identifier;
+      if (c.Own)
+      {
+        DecalStore.MarkOwnColours(schemeId, key);
+      }
+      else
+      {
+        DecalStore.MarkArmyColours(schemeId, key);
+        FollowArmyColours(values, style);
+      }
+      if (Working is { } w)
+      {
+        DecalStore.Touch(w, archetype);
+      }
+      return key;
+    }
+
+    /// <summary>Paste on the picked decal.</summary>
+    internal static string Paste()
+    {
+      if (_copied == null)
+      {
+        return "Copy a decal first";
+      }
+      if (Blocked != "" || Changing(Picked) is not { } t || Working?.DecalValues is not { } values)
+      {
+        return Blocked != "" ? Blocked : "Pick a decal first";
+      }
+      if (PasteOn(values, t, Scene?._archetype?.Identifier ?? "") == null)
+      {
+        return "This decal can't take the copied one";
+      }
+      Rebake();
+      DecalStore.RefreshSlots();
+      return PasteSymbol ? $"Pasted {_copied.Name} with its colours" : $"Pasted the colours of {_copied.Name}";
+    }
+
+    /// <summary>Paste on every decal of the scheme (all units) that shows the same symbol as the picked one.</summary>
+    internal static string PasteOnAllLikeIt()
+    {
+      if (_copied == null)
+      {
+        return "Copy a decal first";
+      }
+      if (Blocked != "" || At(Picked) is not { } picked || Working?.DecalValues is not { } values || values._archetypeDecalTargets is not { } byUnit)
+      {
+        return Blocked != "" ? Blocked : "Pick a decal first";
+      }
+      if (ShownPickable(values, picked) is not { } look)
+      {
+        return "This decal's symbol is set by the game per squad: paste on it alone";
+      }
+      Snapshot(true);
+      var keys = new List<string>();
+      foreach (var kv in byUnit)
+      {
+        keys.Add(kv.Key);
+      }
+      var n = 0;
+      var units = new HashSet<string>();
+      foreach (var archetype in keys)
+      {
+        if (!byUnit.TryGetValue(archetype, out var data) || data?._decalTargets?.Writable is not { } list)
+        {
+          continue;
+        }
+        // Read first: a paste changes what a place shows.
+        var like = new List<ArmyPainterSerializedDecalTarget>();
+        for (var i = 0; i < list.Count; i++)
+        {
+          if (list[i] is { } t && ShownPickable(values, t) == look)
+          {
+            like.Add(t);
+          }
+        }
+        foreach (var t in like)
+        {
+          if (PasteOn(values, t, archetype) != null)
+          {
+            n++;
+            units.Add(archetype);
+          }
+        }
+      }
+      Rebake();
+      DecalStore.RefreshSlots();
+      var name = PickableName(look);
+      return n == 0 ? $"No decal shows {name}"
+        : $"Pasted on {n} decal(s) showing {name} on {units.Count} unit(s) ({UnitNames(units)}); save the scheme to keep it";
     }
 
     /// <summary>The army-wide type the decals' own types are copied from (the chapter icon): the first changeable one.</summary>
@@ -371,7 +944,9 @@ internal static partial class Studio
     {
       public Il2CppSystem.Collections.Generic.List<ArmyPainterSerializedDecalTarget> Targets = null!;
       public readonly List<(ArmyPainterSerializedDecalTarget T, Vector3 P, Vector3 S, Quaternion R, float BendX, float BendY, string Style, string Stencil, MaskFlag32 Body, MaskFlag32 Material, Vector2 Tiling)> Places = new();
-      public readonly List<(string Key, SerializedBaseDecalStyle Style, string Pickable)> Own = new();
+      public readonly List<(string Key, SerializedBaseDecalStyle Style, string Pickable, int Mask, ArmyPainterDecalColors Colors, bool Override)> Own = new();
+      // The other units' places, for a change made on every unit (copies, paste on all, unlink all).
+      public readonly List<(string Archetype, Il2CppSystem.Collections.Generic.List<ArmyPainterSerializedDecalTarget> List, List<(ArmyPainterSerializedDecalTarget T, string Style, string Stencil)> Places)> Others = new();
       public int Picked;
       // An army decal type the change added to the scheme (undone on every unit).
       public string? ArmyStyle;
@@ -380,8 +955,9 @@ internal static partial class Studio
     static readonly List<Step> Undos = new();
     static bool _holding;
 
-    /// <summary>The unit's decals as they are now, as an undo step (skipped inside a drag, which is one step).</summary>
-    static void Snapshot()
+    /// <summary>The unit's decals as they are now, as an undo step (skipped inside a drag, which is one step); with
+    /// <paramref name="everyUnit"/>, the other units' places too.</summary>
+    static void Snapshot(bool everyUnit = false)
     {
       if (_holding || Current().Targets is not { } list)
       {
@@ -399,8 +975,24 @@ internal static partial class Studio
         {
           if (kv.Key.StartsWith(SymbolPrefix) && kv.Value != null)
           {
-            step.Own.Add((kv.Key, kv.Value, kv.Value.PickableDecalId ?? ""));
+            step.Own.Add((kv.Key, kv.Value, kv.Value.PickableDecalId ?? "", kv.Value.ColorOverrideMask, kv.Value.OverrideColors, kv.Value.AdvancedOverride));
           }
+        }
+      }
+      if (everyUnit && Working?.DecalValues?._archetypeDecalTargets is { } byUnit)
+      {
+        foreach (var kv in byUnit)
+        {
+          if (kv.Value?._decalTargets?.Writable is not { } other || other.Pointer == list.Pointer)
+          {
+            continue;
+          }
+          var places = new List<(ArmyPainterSerializedDecalTarget, string, string)>();
+          for (var i = 0; i < other.Count; i++)
+          {
+            places.Add((other[i], other[i].DecalStyleIdentifier, other[i].CustomStencilPattern ?? ""));
+          }
+          step.Others.Add((kv.Key, other, places));
         }
       }
       Undos.Add(step);
@@ -458,10 +1050,27 @@ internal static partial class Studio
       }
       if (Working?.DecalValues?._definedDecals is { } defined)
       {
-        foreach (var (key, style, pickable) in step.Own)
+        foreach (var (key, style, pickable, mask, colors, over) in step.Own)
         {
           style.PickableDecalId = pickable;
+          style.ColorOverrideMask = mask;
+          style.OverrideColors = colors;
+          style.AdvancedOverride = over;
           defined[key] = style;
+        }
+      }
+      foreach (var (otherUnit, other, places) in step.Others)
+      {
+        other.Clear();
+        foreach (var (t, style, stencil) in places)
+        {
+          t.DecalStyleIdentifier = style;
+          t.CustomStencilPattern = stencil;
+          other.Add(t);
+        }
+        if (Working is { } ow)
+        {
+          DecalStore.Touch(ow, otherUnit);
         }
       }
       Picked = Math.Clamp(step.Picked, 0, Math.Max(0, list.Count - 1));
@@ -566,6 +1175,12 @@ internal static partial class Studio
           return "";
         }
         var at = PickedSymbol(t);
+        if (at < 0 && OwnSymbol(t) is { Length: > 0 } own)
+        {
+          // A symbol from another army's list than the one shown.
+          var army = Pickable(own) is { } d ? ArmyOfFlags(d.AllowedFactions) : "";
+          return "Symbol: " + PickableName(own) + (army != "" ? $" ({army})" : "");
+        }
         return at < 0 ? "Symbol: army's own" : "Symbol: " + SymbolLabel(at);
       }
     }
@@ -872,7 +1487,7 @@ internal static partial class Studio
       }
     }
 
-    static ArmyPainterSerializedDecalTarget? At(int index)
+    internal static ArmyPainterSerializedDecalTarget? At(int index)
     {
       var list = Current().Targets;
       return list == null || index < 0 || index >= list.Count ? null : list[index];
@@ -1091,6 +1706,36 @@ internal static partial class Studio
       else
       {
         Sunk[key] = sink;
+      }
+    }
+
+    /// <summary>A scheme's In and Out values, as a copy (EditWatch keeps them when an edit opens).</summary>
+    internal static Dictionary<string, float> SinksOf(string scheme) =>
+      Sunk.Where(kv => kv.Key.StartsWith(scheme + "|", StringComparison.Ordinal)).ToDictionary(kv => kv.Key, kv => kv.Value);
+
+    /// <summary>A discarded edit: the scheme's In and Out values as they were when it opened.</summary>
+    internal static void PutSinksBack(string scheme, Dictionary<string, float> kept)
+    {
+      foreach (var key in Sunk.Keys.Where(k => k.StartsWith(scheme + "|", StringComparison.Ordinal)).ToList())
+      {
+        Sunk.Remove(key);
+      }
+      foreach (var (key, value) in kept)
+      {
+        Sunk[key] = value;
+      }
+    }
+
+    /// <summary>The places fitted to a selection so far (one edit at a time, so all of them): EditWatch keeps a copy
+    /// when an edit opens and puts it back at a Discard, so a fit made on the discarded copy doesn't stay.</summary>
+    internal static Dictionary<string, int> FittedCopy() => new(Fitted);
+
+    internal static void PutFittedBack(Dictionary<string, int> kept)
+    {
+      Fitted.Clear();
+      foreach (var (key, value) in kept)
+      {
+        Fitted[key] = value;
       }
     }
 
@@ -1425,9 +2070,14 @@ internal static partial class Studio
     {
       var (_, list) = Current();
       var archetype = Scene?._archetype?.Identifier ?? "";
+      // A unit the army gives no decal places (Chaplain, Librarian: Dan [RC], Dec 15) gets a list of its own.
+      if (list == null && AddBlocked == "" && Working?.DecalValues is { } v && archetype != "")
+      {
+        list = EnsureData(v, archetype);
+      }
       if (list == null || Working is not { } w)
       {
-        return "Edit or create an advanced user scheme to add decals.";
+        return AddBlocked != "" ? AddBlocked : "This unit can't take decals in this scheme";
       }
       if (style == "")
       {
@@ -1439,6 +2089,8 @@ internal static partial class Studio
         return "This unit has no decal to copy";
       }
       Snapshot();
+      // A new decal of an own type starts with its own copy of it (one type per decal: Unlink).
+      made.DecalStyleIdentifier = CopyOwnType(w.DecalValues, style, made.TargetIdentifier) ?? style;
       made.Position = position;
       made.Rotation = rotation;
       DecalPlace.FitDepth(made);
@@ -1479,7 +2131,10 @@ internal static partial class Studio
       Snapshot();
       var p = t.Position;
       var q = t.Rotation;
-      made.DecalStyleIdentifier = t.DecalStyleIdentifier;
+      // A symbol of its own: the copy gets its own type with the same symbol and colours, not the original's (they were
+      // linked, Dan [RC], Dec 15).
+      made.DecalStyleIdentifier = CopyOwnType(w.DecalValues, t.DecalStyleIdentifier, made.TargetIdentifier) ?? t.DecalStyleIdentifier;
+      DecalFinish.CopyTo(archetype, t.TargetIdentifier, t.DecalStyleIdentifier, archetype, made.TargetIdentifier, made.DecalStyleIdentifier);
       made.Position = new Vector3(-p.x, p.y, p.z);
       made.Rotation = new Quaternion(q.x, -q.y, -q.z, q.w);
       made.Scale = t.Scale;
@@ -1558,7 +2213,7 @@ internal static partial class Studio
       {
         keys.Add(kv.Key);
       }
-      Snapshot();
+      Snapshot(true);
       foreach (var key in keys)
       {
         if (key == archetype || !dict.TryGetValue(key, out var data) || data?._decalTargets?.Writable is not { } other)
@@ -1595,7 +2250,8 @@ internal static partial class Studio
           skipped.Add(key);
           continue;
         }
-        made.DecalStyleIdentifier = t.DecalStyleIdentifier;
+        // Each copy with its own type (same symbol and colours) when the original has one: they were linked.
+        made.DecalStyleIdentifier = CopyOwnType(values, t.DecalStyleIdentifier, made.TargetIdentifier) ?? t.DecalStyleIdentifier;
         made.Position = match.Position + match.Rotation * (relPos * k);
         made.Rotation = match.Rotation * relRot;
         made.Scale = t.Scale * k;
@@ -1605,7 +2261,7 @@ internal static partial class Studio
         made.CustomStencilPattern = t.CustomStencilPattern;
         made.UseInvertedColors = t.UseInvertedColors;
         other.Add(made);
-        DecalFinish.CopyTo(archetype, t.TargetIdentifier, t.DecalStyleIdentifier, key, made.TargetIdentifier);
+        DecalFinish.CopyTo(archetype, t.TargetIdentifier, t.DecalStyleIdentifier, key, made.TargetIdentifier, made.DecalStyleIdentifier);
         DecalStore.Touch(w, key);
         done.Add(key);
       }
@@ -1651,6 +2307,34 @@ internal static partial class Studio
             break;
           }
         }
+      }
+      // A unit without decal places of its own (heroes: Chaplain, Librarian): another unit's place of the style, else
+      // any, gives the size; the spot comes from the click.
+      if (template == null && values._archetypeDecalTargets is { } byUnit)
+      {
+        ArmyPainterSerializedDecalTarget? any = null;
+        foreach (var kv in byUnit)
+        {
+          var other = kv.Value?._decalTargets?.Writable;
+          for (var i = 0; other != null && i < other.Count && template == null; i++)
+          {
+            var o = other[i];
+            if (o == null || o.Scale.x <= 0.01f)
+            {
+              continue;
+            }
+            any ??= o;
+            if (o.DecalStyleIdentifier == style && !o.TargetIdentifier.StartsWith(DecalPlace.FreePrefix))
+            {
+              template = o;
+            }
+          }
+          if (template != null)
+          {
+            break;
+          }
+        }
+        template ??= any;
       }
       if (template == null)
       {

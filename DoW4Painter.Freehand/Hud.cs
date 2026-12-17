@@ -10,7 +10,8 @@ namespace DoW4Painter.Freehand;
 /// <summary>
 /// The brush bar at the bottom middle of the Painter (Unity UI; the game's IMGUI is stripped) and the colour picker
 /// above it, plus a ring at the cursor showing the brush size. Rows: brush on/off, colour, recent colours, eyedropper,
-/// eraser, undo | techniques | size, edge, opacity, flow, part limit, protect, plastic primer | status. The picker: a
+/// eraser, undo | techniques | size, edge, opacity, flow, part limit, protect, plastic primer | status; Basic mode keeps
+/// the first row and one of size, opacity, part limit and mirror ([Hud] Mode). The picker: a
 /// saturation/value square and a hue strip (any colour), metal on/off, and the Painter's own colour list (its colours
 /// and the Citadel colours the painter mod adds), with names on hover. Unity thread only.
 /// </summary>
@@ -43,6 +44,23 @@ internal static class Hud
   /// <summary>What "Use Painter style" answered, on the status line for a few seconds.</summary>
   static string _styleSaid = "";
   static float _styleSaidUntil;
+  // The Text tool's panel above the bar while the tool is on (the box; the font, size and turn; the font's licence)
+  // and the letters' preview at the cursor. One low strip (Andreas, Dec 16: "WAAAY too huge"): it covers the legs.
+  static RectTransform? _textPanel, _textPreview;
+  static TMP_InputField? _textField;
+  static TextMeshProUGUI? _textCredit, _textHint;
+  static RawImage? _textPreviewImg;
+  static string _fieldWas = "";
+  static string _hintFor = "";
+  static string _textSaid = "";
+  static int _textMissing;
+  static string _textMissingChars = "";
+  const float TextH = 72;
+  // The fold button above the bar's right corner (above the Text panel while that is open).
+  static RectTransform? _fold;
+  // Basic (two rows: the everyday controls) or Advanced (every row), as built; a change builds the bar again.
+  static bool _builtAdvanced;
+  static Texture2D? _ringTex, _hueTex;
 
   /// <summary>Any window shape (Andreas plays from a phone at times: 1080 x 2248): the canvas is 1440 units high, so
   /// its width follows the aspect. On a wide screen the bar sits between the Painter's menus and the Studio panel;
@@ -57,12 +75,26 @@ internal static class Hud
     _tab!.localScale = _bar.localScale;
     _tab.anchoredPosition = _bar.anchoredPosition;
     _picker!.localScale = new Vector3(scale, scale, 1);
+    // The Text tool's panel sits on the bar; the picker and the paints list go above it (the pen colour is the
+    // picker's, so both are open at once).
+    var up = 0f;
+    if (_textPanel != null)
+    {
+      _textPanel.localScale = _picker.localScale;
+      _textPanel.anchoredPosition = new Vector2(x, 96 + (_barHeight + 6) * scale);
+      up = _textPanel.gameObject.activeSelf ? (TextH + 6) * scale : 0f;
+    }
+    if (_fold != null)
+    {
+      // In the bar's own units, so above the Text panel when that is open.
+      _fold.anchoredPosition = new Vector2(W - 40, 34 + up / Math.Max(0.01f, scale));
+    }
     // Wide screens: the picker opens on the left, over the Painter's own menus, so it doesn't cover the unit (seen
     // covering the legs at 2560 x 1440); narrow ones keep it above the bar.
     var left = width >= 2 * W + 60;
     _picker.anchoredPosition = left
-      ? new Vector2(-width / 2 + 20 + W / 2, 96 + (_barHeight + 6) * scale)
-      : new Vector2(x, 96 + (_barHeight + 6) * scale);
+      ? new Vector2(-width / 2 + 20 + W / 2, 96 + (_barHeight + 6) * scale + up)
+      : new Vector2(x, 96 + (_barHeight + 6) * scale + up);
     if (_paints != null)
     {
       _paints.localScale = _picker.localScale;
@@ -88,13 +120,30 @@ internal static class Hud
       return _tab != null && RectTransformUtility.RectangleContainsScreenPoint(_tab, at, null);
     }
     return RectTransformUtility.RectangleContainsScreenPoint(_bar, at, null)
+      || (_fold != null && RectTransformUtility.RectangleContainsScreenPoint(_fold, at, null))
       || (_picker != null && _picker.gameObject.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_picker, at, null))
+      || (_textPanel != null && _textPanel.gameObject.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_textPanel, at, null))
       || (_paints != null && _paints.gameObject.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_paints, at, null));
   }
 
   internal static bool PickerOpen => _picker != null && !_picker.WasCollected && _picker.gameObject.activeSelf;
 
   static T Add<T>(GameObject go) where T : Component => go.AddComponent(Il2CppType.Of<T>()).Cast<T>();
+
+  static bool Alive([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Object? o) => o != null && !o.WasCollected;
+
+  /// <summary>The bar in Advanced mode (every row); else Basic (two rows).</summary>
+  internal static bool Advanced => string.Equals(Plugin.Cfg.HudMode.Value, "Advanced", StringComparison.OrdinalIgnoreCase);
+
+  /// <summary>Basic or Advanced (remembered as [Hud] Mode); the bar is built again on the next frame.</summary>
+  internal static string SetMode(string mode)
+  {
+    var advanced = mode.StartsWith("a", StringComparison.OrdinalIgnoreCase);
+    Plugin.Cfg.HudMode.Value = advanced ? "Advanced" : "Basic";
+    return advanced
+      ? "bar: Advanced (colours; techniques; finishes; size, hardness, opacity, flow; part, protect, primer, decals, steady, mirror, paints)"
+      : "bar: Basic (colours, Pick, Eraser, Fill, Text, Undo, Redo; size, opacity, Stay in part, Mirror); every key still works";
+  }
 
   /// <summary>A child at (x, y) from its parent's top left, w x h.</summary>
   static RectTransform Box(string name, Transform parent, float x, float y, float w, float h)
@@ -163,6 +212,8 @@ internal static class Hud
     Labels.Clear();
     Lit.Clear();
     RecentImgs.Clear();
+    // A new colour list shows its colours even when their count is the same as before.
+    _paletteCount = -1;
     _root = new GameObject("DoW4Freehand_Hud");
     Object.DontDestroyOnLoad(_root);
     var canvas = Add<Canvas>(_root);
@@ -175,8 +226,13 @@ internal static class Hud
     scaler.matchWidthOrHeight = 1;
     Add<GraphicRaycaster>(_root);
 
-    // The bar: between the Painter's left menus and the Studio panel, above the unit selector.
-    const float height = Gap * 7 + Row * 5 + 28;
+    // The bar: between the Painter's left menus and the Studio panel, above the unit selector. Basic (Andreas, Dec 16:
+    // "whittle it down a bit into 'basic mode' and 'advanced' mode"): the colour row and one row of size, opacity, part
+    // and mirror. Advanced: techniques, finishes and every setting. The keys work in both.
+    var advanced = Advanced;
+    _builtAdvanced = advanced;
+    var rows = advanced ? 5 : 2;
+    var height = Gap * (rows + 2) + Row * rows + 28;
     _bar = Box("Bar", _root.transform, 0, 0, W, height);
     _bar.anchorMin = _bar.anchorMax = new Vector2(0.5f, 0);
     _bar.pivot = new Vector2(0.5f, 0);
@@ -184,7 +240,7 @@ internal static class Hud
     Add<Image>(_bar.gameObject).color = Panel;
 
     // The fold button above the bar's right corner, and the tab that stands in for the folded bar.
-    Btn(_bar, "fold", W - 40, -34, 40, "–", () => Fold(true), 30);
+    _fold = Btn(_bar, "fold", W - 40, -34, 40, "–", () => Fold(true), 30).rectTransform;
     _tab = Btn(_root.transform, "tab", 0, 0, 220, "Freehand brush +", () => Fold(false), 36).rectTransform;
     _tab.anchorMin = _tab.anchorMax = new Vector2(0.5f, 0);
     _tab.pivot = new Vector2(0.5f, 0);
@@ -210,24 +266,26 @@ internal static class Hud
       x += Row - 2 + 3;
     }
     x += Gap;
-    // Pick, Eraser, Fill, Undo, Redo share what is left of the row (their keys are on the status line).
-    var bw = (W - x - Gap - 4 * 4) / 5;
+    // Pick, Eraser, Fill, Text, Undo, Redo share what is left of the row (their keys are on the status line).
+    var bw = (W - x - Gap - 5 * 4) / 6;
     Btn(_bar, "pick", x, y, bw, "Pick", () => { Brush.Picking = !Brush.Picking; Brush.Filling = false; });
     x += bw + 4;
     Btn(_bar, "eraser", x, y, bw, "Eraser (X)", () => Brush.Eraser = !Brush.Eraser);
     x += bw + 4;
     Btn(_bar, "fill", x, y, bw, "Fill", () => { Brush.Filling = !Brush.Filling; Brush.Picking = false; });
     x += bw + 4;
-    Btn(_bar, "undo", x, y, bw, "Undo", () => Brush.Undo());
+    Btn(_bar, "text", x, y, bw, "Text", () => TextTool.SetOn(!TextTool.On));
     x += bw + 4;
-    Btn(_bar, "redo", x, y, bw, "Redo", () => Brush.Redo());
+    Btn(_bar, "undo", x, y, bw, "Undo", () => _styleSaid = Brush.Undo());
+    x += bw + 4;
+    Btn(_bar, "redo", x, y, bw, "Redo", () => _styleSaid = Brush.Redo());
 
-    // The rows below share their width by label length, so every label has room for its words.
-    void Share(params (string Key, string Text, Action Click)[] items)
+    // The rows below share their width (from x = from) by label length, so every label has room for its words.
+    void Share(float from, params (string Key, string Text, Action Click)[] items)
     {
-      var room = W - 2 * Gap - 4 * (items.Length - 1);
+      var room = W - Gap - from - 4 * (items.Length - 1);
       var weight = items.Sum(i => Math.Max(5, i.Text.Length) + 3);
-      x = Gap;
+      x = from;
       foreach (var (key, text, click) in items)
       {
         var w = room * (Math.Max(5, text.Length) + 3) / weight;
@@ -236,31 +294,8 @@ internal static class Hud
       }
     }
 
-    // Row 2: techniques.
-    y += Row + Gap;
-    Share(Brush.Presets.Where(p => !Brush.Varnishes.Contains(p.Name) && p.Name is not ("Chipping" or "Dust"))
-      .Select(p => p.Name).Select(name => ("preset " + name, name, (Action)(() => Brush.UsePreset(name)))).ToArray());
-
-    // Row 3: varnish and weathering, then what the paint is: metal, sheen, or a Painter style.
-    y += Row + Gap;
-    Share(
-      ("varnish", "Varnish: gloss", () => Brush.NextVarnish()),
-      ("preset Chipping", "Chipping", () => Brush.UsePreset("Chipping")),
-      ("preset Dust", "Dust", () => Brush.UsePreset("Dust")),
-      ("barmetal", "Metal: off", () => Brush.Metal = !Brush.Metal),
-      ("sheen", "Sheen: the paint's own", () => Brush.NextSheen()),
-      ("style", "Use Painter style", () => _styleSaid = Brush.UsePainterStyle()),
-      // All freehand paint out of sight to judge the Painter's styles under it, and the unit's paint gone in one click
-      // (Andreas, Dec 13: "we should likely have a 'hide all freehand' or 'clear all freehand' ... right now we only
-      // have eraser which is manual effort").
-      ("hide", "Hide paint", () => _styleSaid = Brush.ToggleShown()),
-      ("clearunit", "Clear unit", () => _styleSaid = Brush.ClearUnit()));
-
-    // Row 4: size, hardness, opacity, flow.
-    y += Row + Gap;
-    x = Gap;
-    var lw = (W - 2 * Gap - 3 * Gap) / 4 - 2 * 34;
-    void Setting(string key, Action down, Action up)
+    // A setting: its value, then - and +.
+    void Setting(string key, float lw, Action down, Action up)
     {
       var l = Box("Setting " + key, _bar!, x, y, lw, Row);
       Labels[key] = Text(l, key, 15);
@@ -270,40 +305,290 @@ internal static class Hud
       Btn(_bar!, key + "+", x, y, 32, "+", up);
       x += 32 + Gap;
     }
-    Setting("size", () => Brush.Size = MathF.Max(1f, Brush.Size / 1.25f), () => Brush.Size = MathF.Min(400f, Brush.Size * 1.25f));
-    Setting("edge", () => Brush.Hardness = MathF.Max(0f, MathF.Round(Brush.Hardness - 0.1f, 2)), () => Brush.Hardness = MathF.Min(1f, MathF.Round(Brush.Hardness + 0.1f, 2)));
-    Setting("opacity", () => Brush.Opacity = MathF.Max(0.05f, MathF.Round(Brush.Opacity - 0.1f, 2)), () => Brush.Opacity = MathF.Min(1f, MathF.Round(Brush.Opacity + 0.1f, 2)));
-    Setting("flow", () => Brush.Flow = MathF.Max(0.05f, MathF.Round(Brush.Flow - 0.1f, 2)), () => Brush.Flow = MathF.Min(1f, MathF.Round(Brush.Flow + 0.1f, 2)));
+    Action sizeDown = () => Brush.Size = MathF.Max(1f, Brush.Size / 1.25f), sizeUp = () => Brush.Size = MathF.Min(400f, Brush.Size * 1.25f);
+    Action opacityDown = () => Brush.Opacity = MathF.Max(0.05f, MathF.Round(Brush.Opacity - 0.1f, 2));
+    Action opacityUp = () => Brush.Opacity = MathF.Min(1f, MathF.Round(Brush.Opacity + 0.1f, 2));
+    (string, string, Action) part = ("part", "Stay in part: on", () => Brush.StayInPart = !Brush.StayInPart);
+    (string, string, Action) mirror = ("mirror", "Mirror (M)", () => Brush.Mirror = !Brush.Mirror);
 
-    // Row 5: where the paint may go, the primer, decals over or under the paint, the stabiliser, symmetry, paints used.
-    y += Row + Gap;
-    Share(
-      ("part", "Stay in part: on", () => Brush.StayInPart = !Brush.StayInPart),
-      ("protect", "Protect other paint: off", () => Brush.Protect = !Brush.Protect),
-      ("primer", "Primer: zenithal", () => Brush.NextPrimer()),
-      // Decals over the paint, or under it to paint over or around them (Andreas, Dec 10).
-      ("decals", "Decals: on top of paint", () =>
-      {
-        Plugin.Cfg.DecalsOnTop.Value = !Plugin.Cfg.DecalsOnTop.Value;
-        Game.Rebake();
-      }),
-      ("steady", "Steady (L)", () => Brush.Steady = Brush.Steady > 0 ? 0 : Brush.SteadyOn),
-      ("mirror", "Mirror (M)", () => Brush.Mirror = !Brush.Mirror),
-      ("paints", "Paints", () => TogglePaints()));
+    if (advanced)
+    {
+      // Row 2: techniques.
+      y += Row + Gap;
+      Share(Gap, Brush.Presets.Where(p => !Brush.Varnishes.Contains(p.Name) && p.Name is not ("Chipping" or "Dust"))
+        .Select(p => p.Name).Select(name => ("preset " + name, name, (Action)(() => Brush.UsePreset(name)))).ToArray());
 
-    // Row 6: status.
+      // Row 3: varnish and weathering, then what the paint is: metal, sheen, or a Painter style.
+      y += Row + Gap;
+      Share(Gap,
+        ("varnish", "Varnish: gloss", () => Brush.NextVarnish()),
+        ("preset Chipping", "Chipping", () => Brush.UsePreset("Chipping")),
+        ("preset Dust", "Dust", () => Brush.UsePreset("Dust")),
+        ("barmetal", "Metal: off", () => Brush.Metal = !Brush.Metal),
+        ("sheen", "Sheen: the paint's own", () => Brush.NextSheen()),
+        ("style", "Use Painter style", () => _styleSaid = Brush.UsePainterStyle()),
+        // All freehand paint out of sight to judge the Painter's styles under it, and the unit's paint gone in one click
+        // (Andreas, Dec 13: "we should likely have a 'hide all freehand' or 'clear all freehand' ... right now we only
+        // have eraser which is manual effort").
+        ("hide", "Hide paint", () => _styleSaid = Brush.ToggleShown()),
+        ("clearunit", "Clear unit", () => _styleSaid = Brush.ClearUnit()));
+
+      // Row 4: size, hardness, opacity, flow.
+      y += Row + Gap;
+      x = Gap;
+      var lw = (W - 2 * Gap - 3 * Gap) / 4 - 2 * 34;
+      Setting("size", lw, sizeDown, sizeUp);
+      Setting("edge", lw, () => Brush.Hardness = MathF.Max(0f, MathF.Round(Brush.Hardness - 0.1f, 2)), () => Brush.Hardness = MathF.Min(1f, MathF.Round(Brush.Hardness + 0.1f, 2)));
+      Setting("opacity", lw, opacityDown, opacityUp);
+      Setting("flow", lw, () => Brush.Flow = MathF.Max(0.05f, MathF.Round(Brush.Flow - 0.1f, 2)), () => Brush.Flow = MathF.Min(1f, MathF.Round(Brush.Flow + 0.1f, 2)));
+
+      // Row 5: where the paint may go, the primer, decals over or under the paint, the stabiliser, symmetry, paints used.
+      y += Row + Gap;
+      Share(Gap,
+        part,
+        ("protect", "Protect other paint: off", () => Brush.Protect = !Brush.Protect),
+        ("primer", "Primer: zenithal", () => _styleSaid = Brush.NextPrimer()),
+        // Decals over the paint, or under it to paint over or around them (Andreas, Dec 10).
+        ("decals", "Decals: on top of paint", () =>
+        {
+          Plugin.Cfg.DecalsOnTop.Value = !Plugin.Cfg.DecalsOnTop.Value;
+          Game.Rebake();
+        }),
+        ("steady", "Steady (L)", () => Brush.Steady = Brush.Steady > 0 ? 0 : Brush.SteadyOn),
+        mirror,
+        ("paints", "Paints", () => TogglePaints()));
+    }
+    else
+    {
+      // Row 2 (Basic): size, opacity, where the paint may go, symmetry.
+      y += Row + Gap;
+      x = Gap;
+      Setting("size", 130, sizeDown, sizeUp);
+      Setting("opacity", 150, opacityDown, opacityUp);
+      Share(x, part, mirror);
+    }
+
+    // Last row: what the brush does now and its keys; Basic or Advanced.
     y += Row + Gap;
-    _status = Text(Box("Status", _bar, Gap, y, W - 2 * Gap, 24), "", 14, TextAlignmentOptions.MidlineLeft);
+    _status = Text(Box("Status", _bar, Gap, y, W - 3 * Gap - 132, 24), "", 14, TextAlignmentOptions.MidlineLeft);
+    Btn(_bar, "mode", W - Gap - 132, y, 132, advanced ? "Mode: Advanced" : "Mode: Basic", () => SetMode(advanced ? "Basic" : "Advanced"), 24);
 
     BuildPicker(height);
     BuildPaints();
+    BuildText();
 
     _ring = Box("Ring", _root.transform, 0, 0, 10, 10);
     _ring.anchorMin = _ring.anchorMax = Vector2.zero;
     _ring.pivot = new Vector2(0.5f, 0.5f);
     var ringImg = Add<RawImage>(_ring.gameObject);
-    ringImg.texture = RingTexture();
+    // Kept across rebuilds (Basic / Advanced), as are the picker's textures.
+    ringImg.texture = Alive(_ringTex) ? _ringTex : _ringTex = RingTexture();
     ringImg.raycastTarget = false;
+
+    // The letters at the cursor, turned about their middle. No raycasts: a click through it must reach the model (the
+    // game's own over-the-menus test would take it for a menu).
+    _textPreview = Box("Text preview", _root.transform, 0, 0, 10, 10);
+    _textPreview.anchorMin = _textPreview.anchorMax = Vector2.zero;
+    _textPreviewImg = Add<RawImage>(_textPreview.gameObject);
+    _textPreviewImg.raycastTarget = false;
+    _textPreviewImg.color = new Color(1f, 1f, 1f, 0.85f);
+    _textPreview.gameObject.SetActive(false);
+  }
+
+  /// <summary>The Text tool's panel, one low strip over the bar: the box (two lines) on the left; right of it the font
+  /// (the arrows: the next or previous font; a click on its name: the next group, Shift: the one before) and the size,
+  /// then the font's licence, Clear, Close and the turn. How a font is typed shows in the empty box; the last stamp and
+  /// missing characters show on the bar's status line.</summary>
+  static void BuildText()
+  {
+    // "Text" stays its name and the panel a child of the canvas: the painter mod keeps its Rem-Forge box clear of the
+    // canvas's "Bar", "Text" and "Picker".
+    _textPanel = Box("Text", _root!.transform, 0, 0, W, TextH);
+    _textPanel.anchorMin = _textPanel.anchorMax = new Vector2(0.5f, 0);
+    _textPanel.pivot = new Vector2(0.5f, 0);
+    Add<Image>(_textPanel.gameObject).color = Panel;
+    const float boxW = 360, h = 28, arrow = 30, small = 28, setW = 184, clearW = 58, zoneW = 150;
+    _textField = Field(_textPanel, Gap, Gap, boxW, TextH - 2 * Gap);
+    _fieldWas = "";
+    _hintFor = "\0";
+    _textSaid = TextTool.LastResult;
+    var x = Gap + boxW + 8;
+    var sx = W - Gap - setW;
+    var mid = sx - 8 - x;
+    float y = Gap;
+    var shift = () => Native.KeyHeld(0x10);
+    // Row 1: the font, the size (Shift: finer steps).
+    Btn(_textPanel, "tfont-", x, y, arrow, "<", () => TextTool.StepFont(-1), h);
+    Btn(_textPanel, "tfont", x + arrow + 4, y, mid - 2 * arrow - 8, "Font", () => TextTool.StepGroup(shift() ? -1 : 1), h);
+    Btn(_textPanel, "tfont+", x + mid - arrow, y, arrow, ">", () => TextTool.StepFont(1), h);
+    Btn(_textPanel, "tsize-", sx, y, small, "-", () => TextTool.SetSize(TextTool.Size / (shift() ? 1.05f : 1.2f)), h);
+    Labels["tsize"] = Text(Box("Setting tsize", _textPanel, sx + small + 2, y, setW - 2 * small - 4, h), "", 14);
+    Btn(_textPanel, "tsize+", sx + setW - small, y, small, "+", () => TextTool.SetSize(TextTool.Size * (shift() ? 1.05f : 1.2f)), h);
+    // Row 2: the zone (whole unit, this part, this colour zone), the font's name and licence (FONT-CREDITS.txt has the
+    // rest), Clear, Close; the turn (its middle: upright).
+    y += h + 4;
+    Btn(_textPanel, "tzone", x, y, zoneW, "Zone: this part", () => TextTool.StepZone(), h);
+    _textCredit = Text(Box("Credit", _textPanel, x + zoneW + 6, y, mid - zoneW - 2 * clearW - 16, h), "", 13, TextAlignmentOptions.MidlineLeft);
+    _textCredit.color = new Color(0.68f, 0.66f, 0.6f, 1f);
+    Btn(_textPanel, "tclear", x + mid - 2 * clearW - 4, y, clearW, "Clear", () => TextTool.Content = "", h);
+    Btn(_textPanel, "tclose", x + mid - clearW, y, clearW, "Close", () => TextTool.SetOn(false), h);
+    Btn(_textPanel, "trot-", sx, y, small, "-", () => TextTool.SetRotation(TextTool.Rotation - (shift() ? 1f : 5f)), h);
+    Btn(_textPanel, "trot", sx + small + 2, y, setW - 2 * small - 4, "Turn 0°", () => TextTool.SetRotation(0), h);
+    Btn(_textPanel, "trot+", sx + setW - small, y, small, "+", () => TextTool.SetRotation(TextTool.Rotation + (shift() ? 1f : 5f)), h);
+    Plugin.Logger.LogInfo($"Freehand: {Fonts.All.Count} font(s) for the Text tool");
+    _textPanel.gameObject.SetActive(false);
+  }
+
+  /// <summary>The Text tool's box: several lines (Enter starts a new one), in the game's font.</summary>
+  static TMP_InputField Field(RectTransform parent, float x, float y, float w, float h)
+  {
+    // Made while inactive, so the field never runs without its parts.
+    var box = Box("Text box", parent, x, y, w, h);
+    var go = box.gameObject;
+    go.SetActive(false);
+    var bg = Add<Image>(go);
+    bg.color = new Color(0.015f, 0.015f, 0.02f, 1f);
+    var area = Box("Text Area", box, 8, 5, w - 16, h - 10);
+    Add<RectMask2D>(area.gameObject);
+    _textHint = Text(Box("Placeholder", area, 0, 0, w - 16, h - 10), "", 13, TextAlignmentOptions.TopLeft);
+    _textHint.fontStyle = FontStyles.Italic;
+    _textHint.color = new Color(0.62f, 0.6f, 0.56f, 1f);
+    _textHint.enableWordWrapping = true;
+    var text = Text(Box("Text", area, 0, 0, w - 16, h - 10), "", 16, TextAlignmentOptions.TopLeft);
+    text.overflowMode = TextOverflowModes.Overflow;
+    var input = Add<TMP_InputField>(go);
+    input.textViewport = area;
+    input.textComponent = text;
+    input.placeholder = _textHint;
+    input.targetGraphic = bg;
+    input.lineType = TMP_InputField.LineType.MultiLineNewline;
+    input.characterLimit = 240;
+    // Esc ends typing and keeps the text.
+    input.restoreOriginalTextOnEscape = false;
+    input.richText = false;
+    input.onFocusSelectAll = false;
+    input.customCaretColor = true;
+    input.caretColor = Gold;
+    go.SetActive(true);
+    return input;
+  }
+
+  /// <summary>The Text tool's box has the keyboard.</summary>
+  internal static bool TextFocused
+  {
+    get
+    {
+      try
+      {
+        return _textField != null && !_textField.WasCollected && _textPanel != null && _textPanel.gameObject.activeInHierarchy && _textField.isFocused;
+      }
+      catch (Exception)
+      {
+        return false;
+      }
+    }
+  }
+
+  /// <summary>The box takes the keyboard (dev bridge) or lets it go (the tool turned off).</summary>
+  internal static string FocusText(bool on)
+  {
+    if (_textField == null || _textField.WasCollected || _textPanel == null)
+    {
+      return "no text box yet (the bar isn't built)";
+    }
+    if (on)
+    {
+      if (!_textPanel.gameObject.activeInHierarchy)
+      {
+        return "the Text tool's panel isn't open";
+      }
+      _textField.Select();
+      _textField.ActivateInputField();
+      return "the text box takes the keyboard";
+    }
+    if (_textField.isFocused)
+    {
+      _textField.DeactivateInputField(false);
+      UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(null);
+    }
+    return "the text box lets the keyboard go";
+  }
+
+  /// <summary>Every frame while the Text tool's panel is open: the box and the tool's text agree (the player's typing
+  /// wins; text set elsewhere, the dev bridge, shows in the box), the labels, the font's licence and how it is typed,
+  /// and a stamp's answer for the status line.</summary>
+  static void TickText()
+  {
+    if (_textField != null)
+    {
+      var now = _textField.text ?? "";
+      if (now != _fieldWas)
+      {
+        _fieldWas = now;
+        TextTool.Content = now;
+      }
+      else if (TextTool.Content != now)
+      {
+        _textField.text = TextTool.Content;
+        _fieldWas = TextTool.Content;
+      }
+    }
+    Say("tsize", $"Size {TextTool.Size:0} px");
+    Say("tzone", "Zone: " + TextTool.ZoneName);
+    Say("trot", TextTool.Rotation == 0 ? "Turn 0°" : $"Turn {TextTool.Rotation:0}°");
+    var font = TextTool.Font;
+    Say("tfont", font == null ? TextTool.NoFonts : font.Group == "" ? font.Name : $"{font.Group} · {font.Name}");
+    if (_textCredit != null)
+    {
+      _textCredit.text = font == null ? "fonts ship inside the mod" : font.Licence == "" ? font.Name : $"{font.Name} · {font.Licence}";
+    }
+    // How the font is typed (capitals only, Latin letters as runes...) in the empty box, instead of a line of its own.
+    if (_textHint != null && (font?.Id ?? "") != _hintFor)
+    {
+      _hintFor = font?.Id ?? "";
+      _textHint.text = "Type here. Enter: new line, Esc: done." + (font is { Keys: not "" } ? " " + font.Keys : " Then click the model.");
+    }
+    var b = font != null && TextTool.Content.Trim() != "" ? TextTool.Bitmap(out _) : null;
+    _textMissing = b?.Missing ?? 0;
+    _textMissingChars = b?.MissingChars ?? "";
+    // A stamp's answer, or why there was none, on the status line for a few seconds.
+    if (TextTool.LastResult != _textSaid)
+    {
+      _textSaid = TextTool.LastResult;
+      if (_textSaid != "")
+      {
+        _styleSaid = _textSaid;
+        _styleSaidUntil = 0;
+      }
+    }
+  }
+
+  /// <summary>The letters at the cursor while the Text tool is on and the cursor is off the bar.</summary>
+  static void TickPreview(bool show, Vector2 at)
+  {
+    if (_textPreview == null || _textPreviewImg == null)
+    {
+      return;
+    }
+    TextBitmap? b = null;
+    var tex = show ? TextTool.Preview(out b) : null;
+    var on = tex != null && b != null;
+    if (_textPreview.gameObject.activeSelf != on)
+    {
+      _textPreview.gameObject.SetActive(on);
+    }
+    if (!on)
+    {
+      return;
+    }
+    // The canvas scales by height: screen pixels -> canvas units. The pivot is the letters' middle (the cursor).
+    var k = 1440f / Screen.height;
+    _textPreviewImg.texture = tex;
+    _textPreview.pivot = new Vector2(b!.OriginX / b.W, 1f - b.OriginY / b.H);
+    _textPreview.sizeDelta = new Vector2(b.W, b.H) * k;
+    _textPreview.anchoredPosition = at * k;
+    _textPreview.localEulerAngles = new Vector3(0, 0, TextTool.Rotation);
+    TextTool.TickClip(at, b!);
   }
 
   static void BuildPicker(float barHeight)
@@ -315,20 +600,26 @@ internal static class Hud
     Add<Image>(_picker.gameObject).color = Panel;
     _sv = Box("SV", _picker, 10, 10, 256, 256);
     _svImg = Add<RawImage>(_sv.gameObject);
-    _svTex = new Texture2D(64, 64, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
-    Keep.Asset(_svTex);
+    if (!Alive(_svTex))
+    {
+      _svTex = new Texture2D(64, 64, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+      Keep.Asset(_svTex);
+    }
     _svImg.texture = _svTex;
     _hueStrip = Box("Hue", _picker, 274, 10, 28, 256);
-    var hue = new Texture2D(1, 128, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
-    var hp = new Color32[128];
-    for (var i = 0; i < 128; i++)
+    if (!Alive(_hueTex))
     {
-      hp[i] = UnityEngine.Color.HSVToRGB(i / 127f, 1, 1);
+      _hueTex = new Texture2D(1, 128, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+      var hp = new Color32[128];
+      for (var i = 0; i < 128; i++)
+      {
+        hp[i] = UnityEngine.Color.HSVToRGB(i / 127f, 1, 1);
+      }
+      _hueTex.SetPixels32((Il2CppStructArray<Color32>)hp);
+      _hueTex.Apply(false, false);
+      Keep.Asset(_hueTex);
     }
-    hue.SetPixels32((Il2CppStructArray<Color32>)hp);
-    hue.Apply(false, false);
-    Keep.Asset(hue);
-    Add<RawImage>(_hueStrip.gameObject).texture = hue;
+    Add<RawImage>(_hueStrip.gameObject).texture = _hueTex;
     var prev = Box("Preview", _picker, 312, 10, 116, 60);
     _pickPreview = Add<Image>(prev.gameObject);
     Btn(_picker, "metal", 312, 78, 116, "Metal: off", () => Brush.Metal = !Brush.Metal, 36);
@@ -657,7 +948,20 @@ internal static class Hud
       {
         Build();
       }
+      else if (_builtAdvanced != Advanced)
+      {
+        // Basic <-> Advanced (the bar's button, the dev bridge, the settings menu): built again. The picker and the
+        // paints list close; the brush, the colour and the typed text stay.
+        _root.SetActive(false);
+        Object.Destroy(_root);
+        Build();
+      }
       _root!.SetActive(true);
+      var textOpen = TextTool.On && !Plugin.Cfg.Folded.Value;
+      if (_textPanel != null && _textPanel.gameObject.activeSelf != textOpen)
+      {
+        _textPanel.gameObject.SetActive(textOpen);
+      }
       Place();
       // Turning the brush on (F10) opens a folded bar.
       if (Brush.On && Plugin.Cfg.Folded.Value)
@@ -670,6 +974,7 @@ internal static class Hud
       if (folded)
       {
         _ring!.gameObject.SetActive(false);
+        TickPreview(false, Vector2.zero);
         return;
       }
       Say("brush", Brush.On ? "Brush ON (F10)" : "Brush off (F10)");
@@ -684,6 +989,11 @@ internal static class Hud
       }
       Light("pick", Brush.Picking);
       Light("fill", Brush.Filling);
+      Light("text", TextTool.On);
+      if (textOpen)
+      {
+        TickText();
+      }
       Light("steady", Brush.Steady > 0);
       Light("mirror", Brush.Mirror);
       Light("paints", PaintsOpen);
@@ -721,6 +1031,59 @@ internal static class Hud
       Say("primer", "Primer: " + (primer == "" ? "off" : primer));
       var painted = Store.InMemory.Count(m => m.Scheme == Game.SchemeId && !m.Empty);
       var mode = Brush.Picking ? " · click the model to pick its colour" : Brush.Filling ? " · click a part to fill it (Shift: the whole unit)" : "";
+      if (TextTool.On && !Brush.Picking && !Brush.Filling)
+      {
+        mode += Fonts.All.Count == 0 ? " · Text: " + TextTool.NoFonts : TextTool.Typing ? " · Text: typing (game keys off)" : " · Text: click the model to stamp";
+        if (Fonts.All.Count > 0 && _textMissing > 0)
+        {
+          mode += $" (not in this font, left blank: {string.Join(" ", _textMissingChars.ToCharArray())})";
+        }
+        if (TextTool.CutCells > 0)
+        {
+          mode += TextTool.Zone == TextTool.TextZone.Unit ? " · red letters miss the model and won't paint" : $" · red letters fall outside the zone ({TextTool.ZoneName}) and won't paint";
+        }
+      }
+      if (!_builtAdvanced)
+      {
+        // Set in Advanced, which Basic has no button for: still on, so the status line says it.
+        var still = new List<string>();
+        if (!BakeHook.Show)
+        {
+          still.Add("paint hidden");
+        }
+        if (Brush.Protect)
+        {
+          still.Add("Protect on");
+        }
+        if (primer != "")
+        {
+          still.Add("primer " + primer);
+        }
+        if (Brush.Sheen >= 0)
+        {
+          still.Add("sheen " + Brush.SheenName);
+        }
+        if (Brush.PainterStyle is { } style)
+        {
+          still.Add("Painter style " + style.Name);
+        }
+        if (Brush.Steady > 0)
+        {
+          still.Add("Steady on");
+        }
+        if (still.Count > 0)
+        {
+          mode += " · " + string.Join(", ", still) + " (Mode: Advanced to change)";
+        }
+      }
+      // Painting one Armoury piece alone: said first, where it can't be missed (Andreas, Dec 16).
+      var only = Brush.PickedPiece() is { } piece ? $"ONLY {Pieces.NameOf(piece).ToUpperInvariant()} TAKES PAINT (click outside it for the whole unit) · " : "";
+      if (Brush.Note != "")
+      {
+        _styleSaid = Brush.Note;
+        _styleSaidUntil = 0;
+        Brush.Note = "";
+      }
       var said = _styleSaid != "" && Time.unscaledTime < _styleSaidUntil ? _styleSaid + " · " : "";
       if (_styleSaid != "" && _styleSaidUntil == 0)
       {
@@ -731,7 +1094,10 @@ internal static class Hud
         _styleSaid = "";
         _styleSaidUntil = 0;
       }
-      _status!.text = $"{said}{(Brush.Eraser ? "Eraser (X)" : Brush.ColorName + (Brush.Metal ? " (metal)" : ""))} · {Brush.Preset}{mode} · X: eraser · Shift+click: line · Alt+click: pick · F: fill · Ctrl+Z / Ctrl+Y: undo / redo{(painted > 0 ? $" · {painted} painted" : "")}";
+      // Outside the scheme edit the brush, eraser, Fill, Clear unit, primer and Undo don't change paint (EditGuard).
+      _status!.text = Game.Editing
+        ? $"{said}{only}{(Brush.Eraser ? "Eraser (X)" : Brush.ColorName + (Brush.Metal ? " (metal)" : ""))} · {Brush.Preset}{mode} · X: eraser · Shift+click: line · Alt+click: pick · F: fill · Ctrl+Z / Ctrl+Y: undo / redo{(painted > 0 ? $" · {painted} painted" : "")}"
+        : $"{said}Open Edit scheme to paint: until then the brush, eraser, Fill, Clear unit, primer and Undo leave the paint alone · Pick (Alt+click) and Hide paint work{(painted > 0 ? $" · {painted} painted" : "")}";
       if (PickerOpen)
       {
         RedrawPalette();
@@ -740,7 +1106,11 @@ internal static class Hud
         Say("metal", Brush.Metal ? "Metal: on" : "Metal: off");
         Light("metal", Brush.Metal);
       }
-      var show = Brush.On && Native.GameFocused() && !Over(Native.CursorInGame());
+      var cursor = Native.CursorInGame();
+      var show = Brush.On && Native.GameFocused() && !Over(cursor);
+      // The Text tool shows its letters at the cursor instead of the ring.
+      TickPreview(show && TextTool.On && !Brush.Picking && !Brush.Filling, cursor);
+      show = show && (!TextTool.On || Brush.Picking || Brush.Filling);
       _ring!.gameObject.SetActive(show);
       if (show)
       {

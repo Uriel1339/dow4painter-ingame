@@ -797,7 +797,7 @@ internal static class NativePanel
 
   /// <summary>
   /// The "Made with mods" tags of the scheme on show, for the site's share form (dow4painter.com 0.58.0 pre-ticks them):
-  /// this mod's decal changes and freehand paint, Imperial Red Beams switched on, a Warlord Titan on show, an Astra
+  /// this mod's decal changes and freehand paint, Imperial Red Beams switched on, a God Machines Titan on show, an Astra
   /// Militarum army. Comma separated; empty when none.
   /// </summary>
   internal static string ModTags(string army)
@@ -829,8 +829,14 @@ internal static class NativePanel
           tags.Add("mark-vii-helmets");
         }
       }
+      // God Machines' Titan on show: warlord-titan, reaver-titan, warhound-titan (0.1.9; the site ignores tags it doesn't
+      // know yet). "gm_warlord": God Machines 0.1.0's type.
       var shown = Studio.Scene?._archetype?.Identifier ?? "";
-      if (shown.Contains("warlord", StringComparison.OrdinalIgnoreCase))
+      if (Studio.Titans.Tag(shown) is { } titan)
+      {
+        tags.Add(titan);
+      }
+      else if (shown.Contains("warlord", StringComparison.OrdinalIgnoreCase))
       {
         tags.Add("warlord-titan");
       }

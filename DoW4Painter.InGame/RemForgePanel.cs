@@ -142,27 +142,45 @@ internal static class RemForgePanel
     Place(true, x, y);
   }
 
-  static RectTransform? _bar;
+  static Transform? _hud;
   static int _nextBarLook;
 
   /// <summary>
-  /// DoW4 Painter Freehand's brush bar in screen pixels, with the room its fold button takes above it (34 of the bar's
-  /// 1440 canvas units), or null while it's folded or not there.
+  /// DoW4 Painter Freehand's brush bar, with its Text panel, colour picker and paints list while they're open, in screen
+  /// pixels, with the room the fold button takes above them (34 canvas units); null while it's folded or not there. (Dec 16: the helmet box covered the right end of the Text panel's font row.)
   /// </summary>
   static Rect? FreehandBar()
   {
-    if ((_bar == null || _bar.WasCollected) && Time.frameCount >= _nextBarLook)
+    if ((_hud == null || _hud.WasCollected) && Time.frameCount >= _nextBarLook)
     {
       _nextBarLook = Time.frameCount + 60;
-      _bar = GameObject.Find("DoW4Freehand_Hud")?.transform.Find("Bar")?.TryCast<RectTransform>();
+      _hud = GameObject.Find("DoW4Freehand_Hud")?.transform;
     }
-    if (_bar == null || _bar.WasCollected || !_bar.gameObject.activeInHierarchy)
+    if (_hud == null || _hud.WasCollected)
     {
       return null;
     }
+    Rect? all = null;
+    var unit = Screen.height / 1440f;
     var corners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
-    _bar.GetWorldCorners(corners);
-    return Rect.MinMaxRect(corners[0].x, corners[0].y, corners[2].x, corners[2].y + 40f * Screen.height / 1440f);
+    // The fold button sits above the topmost of the bar and the Text panel; the paints list opens where the picker does.
+    foreach (var name in new[] { "Bar", "Text", "Picker", "Paints" })
+    {
+      var part = _hud.Find(name)?.TryCast<RectTransform>();
+      if (part == null || part.WasCollected || !part.gameObject.activeInHierarchy)
+      {
+        continue;
+      }
+      part.GetWorldCorners(corners);
+      if (part.rect.height > 1f)
+      {
+        // Screen pixels per canvas unit (the bar shrinks on narrow screens).
+        unit = (corners[1].y - corners[0].y) / part.rect.height;
+      }
+      var r = Rect.MinMaxRect(corners[0].x, corners[0].y, corners[2].x, corners[2].y);
+      all = all is { } a ? Rect.MinMaxRect(Mathf.Min(a.xMin, r.xMin), Mathf.Min(a.yMin, r.yMin), Mathf.Max(a.xMax, r.xMax), Mathf.Max(a.yMax, r.yMax)) : r;
+    }
+    return all is { } u ? Rect.MinMaxRect(u.xMin, u.yMin, u.xMax, u.yMax + 40f * unit) : null;
   }
 
   /// <summary>The block at its home position (canvas units, bottom right anchor) overlaps the Studio panel (screen pixels).</summary>

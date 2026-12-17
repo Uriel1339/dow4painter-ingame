@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>DoW4Painter.InGame</AssemblyName>
-    <Version>0.10.1</Version>
+    <Version>0.11.0</Version>
     <Product>DoW4 Painter In-Game</Product>
     <Company>dow4painter.com</Company>
     <RootNamespace>DoW4Painter.InGame</RootNamespace>
@@ -51,6 +51,7 @@
     <Reference Include="KingArt.Rendering.Shared.Runtime"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Rendering.Shared.Runtime.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.PhysicsModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.PhysicsModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.ParticleSystemModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.ParticleSystemModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Dow4.WorldMap"><HintPath>$(GameDir)\BepInEx\interop\Dow4.WorldMap.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.VFXModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.VFXModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.Dow.Vfx.Code.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Dow.Vfx.Code.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Unity.RenderPipelines.Core.Runtime"><HintPath>$(GameDir)\BepInEx\interop\Unity.RenderPipelines.Core.Runtime.dll</HintPath><Private>false</Private></Reference>

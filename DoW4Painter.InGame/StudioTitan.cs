@@ -7,17 +7,113 @@ namespace DoW4Painter.InGame;
 internal static partial class Studio
 {
   /// <summary>
-  /// God Machines' Warlord Titan at full size or smaller in the Painter (Andreas, Dec 13: "give warlord titan an option
-  /// for 'full size' versus 'smaller size'"). God Machines 0.1.5 shrinks the Painter's Titan to a quarter every frame
-  /// (GodMachines.PainterScale.Update: the model's scale to 0.25 while the unit is "warlord"), so it fits the Painter's
-  /// camera, but next to parade copies of other units it stands a quarter of its size. Full size skips that method
-  /// (a Harmony prefix, nothing of God Machines' files changes) and puts the model back to 1; Smaller lets it run again.
-  /// The Painter's camera stays where it was for the small Titan: Battlefield or the free camera frames the big one.
-  /// Setting: Studio TitanFullSize.
+  /// God Machines' Titans (LJC's mod, Nexus 63): 0.1.5 had the Warlord, 0.1.9 (Dec 16) adds the Reaver and the Warhound,
+  /// each a unit type of its own ("warlord", "reaver", "warhound") that starts from the Knight Castellan's paint data (its
+  /// donor) and shows in the Painter at a scale of its own. Read from God Machines' own list (ModBuild.Archetypes, by
+  /// reflection; nothing of its files changes), so a Titan it adds later gets the same treatment; the list as of 0.1.9
+  /// when that can't be read.
+  /// </summary>
+  internal static class Titans
+  {
+    internal sealed record Titan(string Id, string Name, float PainterScale, string Donor);
+
+    static readonly Titan[] Known =
+    {
+      new("warlord", "Warlord", 0.25f, "adm_knightcastellan"),
+      new("reaver", "Reaver", 0.38f, "adm_knightcastellan"),
+      new("warhound", "Warhound", 0.7f, "adm_knightcastellan"),
+      new("ork_gargant", "Ork Gargant", 0.284f, "ork_gorkanaut"),
+    };
+
+    static Titan[]? _all;
+
+    /// <summary>Where the list came from (for the dev bridge).</summary>
+    internal static string Source = "not read yet";
+
+    internal static IReadOnlyList<Titan> All
+    {
+      get
+      {
+        if (_all != null)
+        {
+          return _all;
+        }
+        var asm = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "GodMachines");
+        if (asm == null)
+        {
+          // Not loaded (yet): asked again next time.
+          Source = "God Machines not loaded";
+          return Known;
+        }
+        try
+        {
+          var field = asm.GetType("ModBuild")?.GetField("Archetypes", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+          if (field?.GetValue(null) is Array defs && defs.Length > 0)
+          {
+            var list = new List<Titan>();
+            foreach (var d in defs)
+            {
+              var t = d.GetType();
+              string? Str(string name) => t.GetField(name)?.GetValue(d) as string;
+              var id = Str("ArchId");
+              if (string.IsNullOrEmpty(id))
+              {
+                continue;
+              }
+              var scale = t.GetField("PainterScale")?.GetValue(d) is float f ? f : 1f;
+              list.Add(new Titan(id, Str("ArchName") ?? id, scale, Str("DonorArchId") ?? ""));
+            }
+            if (list.Count > 0)
+            {
+              _all = list.ToArray();
+              Source = "God Machines " + asm.GetName().Version;
+              Plugin.Logger.LogInfo("Titans: " + string.Join(", ", _all.Select(x => $"{x.Id} ({x.Name}, Painter scale {x.PainterScale}, paint from {x.Donor})")));
+              return _all;
+            }
+          }
+          Source = "God Machines' list not found (changed?): the 0.1.9 list";
+        }
+        catch (Exception e)
+        {
+          Source = "God Machines' list unreadable (" + e.Message + "): the 0.1.9 list";
+        }
+        _all = Known;
+        Plugin.Logger.LogInfo("Titans: " + Source);
+        return _all;
+      }
+    }
+
+    /// <summary>The Titan of a unit type, or null.</summary>
+    internal static Titan? Of(string? archetype) => string.IsNullOrEmpty(archetype) ? null : All.FirstOrDefault(t => t.Id == archetype);
+
+    /// <summary>The game unit type a Titan's paint data starts from, or null.</summary>
+    internal static string? DonorOf(string? archetype) => Of(archetype)?.Donor is { Length: > 0 } d ? d : null;
+
+    /// <summary>The Titan on show in the Painter, or null.</summary>
+    internal static Titan? OnShow => Of(Scene?._archetype?.Identifier);
+
+    /// <summary>The site's "Made with mods" tag of a Titan; null for one the site has no tag for.</summary>
+    internal static string? Tag(string? archetype) => archetype switch
+    {
+      "warlord" => "warlord-titan",
+      "reaver" => "reaver-titan",
+      "warhound" => "warhound-titan",
+      _ => null,
+    };
+  }
+
+  /// <summary>
+  /// God Machines' Titans at full size or smaller in the Painter (Andreas, Dec 13: "give warlord titan an option for
+  /// 'full size' versus 'smaller size'"). God Machines shrinks the Painter's Titan every frame so it fits the Painter's
+  /// camera (GodMachines.PainterScale.Update): 0.1.5 scaled the model to 0.25; 0.1.9 scales the Painter's root (the scene
+  /// manager's _root, with the post-processing volumes under it scaled back) to each Titan's own size (Warlord 0.25, Reaver
+  /// 0.38, Warhound 0.7). Next to parade copies of other units the Titan then stands at that fraction of its size. Full
+  /// size skips that method (a Harmony prefix, nothing of God Machines' files changes) and puts root and model back to 1;
+  /// Smaller lets it run again. The Painter's camera stays where it was for the small Titan: Battlefield or the free camera
+  /// frames the big one. Setting: Studio TitanFullSize (one switch for every Titan).
   /// </summary>
   internal static class TitanSize
   {
-    const string Archetype = "warlord";
     static bool _tried;
     static bool _patched;
 
@@ -26,10 +122,24 @@ internal static partial class Studio
 
     internal static bool Full => Plugin.Cfg.TitanFullSize.Value;
 
-    /// <summary>The Titan is the unit on show.</summary>
-    internal static bool OnShow => Scene?._archetype?.Identifier == Archetype;
+    /// <summary>A Titan is the unit on show.</summary>
+    internal static bool OnShow => Titans.OnShow != null;
 
-    internal static string Label => Full ? "Warlord Titan: full size" : "Warlord Titan: smaller (a quarter)";
+    internal static string Label
+    {
+      get
+      {
+        var t = Titans.OnShow;
+        var name = t != null ? t.Name + " Titan" : "Titans";
+        return Full ? name + ": full size" : name + ": smaller (" + Fraction(t) + ")";
+      }
+    }
+
+    static string Fraction(Titans.Titan? t) =>
+      t == null ? "as God Machines shows them"
+      : Mathf.Abs(t.PainterScale - 0.25f) < 0.005f ? "a quarter"
+      : Mathf.Abs(t.PainterScale - 0.5f) < 0.005f ? "half"
+      : $"{t.PainterScale * 100:0} %";
 
     /// <summary>Once, when the Painter opens: the prefix on God Machines' scaling, if God Machines is there.</summary>
     internal static void Prepare()
@@ -53,7 +163,7 @@ internal static partial class Studio
         }
         new Harmony("com.dow4painter.ingame.titansize").Patch(method, prefix: new HarmonyMethod(typeof(TitanSize), nameof(Skip)));
         _patched = true;
-        Plugin.Logger.LogInfo("Titan size: God Machines' Painter scaling found");
+        Plugin.Logger.LogInfo($"Titan size: God Machines' Painter scaling found ({string.Join(", ", Titans.All.Select(x => x.Id))})");
       }
       catch (Exception e)
       {
@@ -67,24 +177,38 @@ internal static partial class Studio
     internal static void Toggle()
     {
       Plugin.Cfg.TitanFullSize.Value = !Full;
+      // Smaller: God Machines scales the Titan again from its next frame on. Setting a scale here as well (0.10.0 put the
+      // model at 0.25) shrank it twice with 0.1.9, which scales the root.
       Hold();
-      if (!Full && Model is { } m && OnShow)
-      {
-        m.localScale = Vector3.one * 0.25f;
-      }
+      var t = Titans.OnShow;
+      var name = t != null ? "The " + t.Name + " Titan" : "God Machines' Titans";
       StudioPanel.Say(Full
-        ? "The Warlord Titan at full size (as next to other units in a battle). Battlefield or the free camera (F8) frames it."
-        : "The Warlord Titan smaller, a quarter of its size, as God Machines shows it in the Painter.");
+        ? name + " at full size (as next to other units in a battle). Battlefield or the free camera (F8) frames it."
+        : name + " smaller (" + Fraction(t) + " of its size), as God Machines shows it in the Painter.");
     }
 
-    /// <summary>Every frame while the Painter is open: the Titan back to full size if something shrank it.</summary>
+    /// <summary>Every frame while the Painter is open: a Titan back to full size if something shrank it.</summary>
     internal static void Hold()
     {
-      if (!_patched || !Full || !OnShow || Model is not { } m)
+      if (!_patched || !Full || !OnShow)
       {
         return;
       }
-      if (Mathf.Abs(m.localScale.x - 1f) > 0.001f)
+      // God Machines 0.1.9: the Painter's root, and the post-processing volumes under it that it scaled the other way.
+      if (Scene?._root is { } root && !root.WasCollected && Mathf.Abs(root.localScale.x - 1f) > 0.001f)
+      {
+        root.localScale = Vector3.one;
+        for (var i = 0; i < root.childCount; i++)
+        {
+          var child = root.GetChild(i);
+          if (child.GetComponent<UnityEngine.Rendering.Volume>() != null)
+          {
+            child.localScale = Vector3.one;
+          }
+        }
+      }
+      // God Machines 0.1.5: the model.
+      if (Model is { } m && Mathf.Abs(m.localScale.x - 1f) > 0.001f)
       {
         m.localScale = Vector3.one;
       }
@@ -104,10 +228,10 @@ internal static partial class Studio
   /// </summary>
   internal static class UnitData
   {
-    /// <summary>A mod unit type and the game unit type whose data it starts from.</summary>
-    static readonly Dictionary<string, string> Donor = new() { ["warlord"] = "adm_knightcastellan" };
     static readonly HashSet<string> Logged = new();
     static float _next;
+    // Titan data already given the Knight's styles on its own parts (ArchetypeParts.Fill), or found painted.
+    static readonly HashSet<IntPtr> Filled = new();
 
     /// <summary>Four times a second while the Painter is open.</summary>
     internal static void Tick()
@@ -125,10 +249,85 @@ internal static partial class Studio
       var made = Ensure(Painter?._workingScheme, unit);
       made |= Ensure(Palette.Module?._workingScheme, unit);
       made |= Ensure(Palette.Scheme, unit);
+      // Once every mask of the Titan is in (none for two seconds).
+      if (Titans.Of(unit) != null && MaskClean.PartsOf.TryGetValue(unit, out var parts)
+        && Time.unscaledTime - MaskClean.PartsChanged.GetValueOrDefault(unit) > 2f)
+      {
+        made |= Fill(Painter?._workingScheme, unit, parts);
+        made |= Fill(Palette.Module?._workingScheme, unit, parts);
+        made |= Fill(Palette.Scheme, unit, parts);
+        made |= FitPlaces(Painter?._workingScheme, unit);
+      }
       if (made)
       {
         Painter?.SetPreviewDirty();
       }
+    }
+
+    /// <summary>A Titan's parts the Knight lacks take the styles of its nearest Knight part (ArchetypeParts.Fill), once per
+    /// paint data.</summary>
+    static bool Fill(Assets.Code.ArmyPainter.Serialization.ArmyPainterSchemeData? scheme, string unit, (HashSet<int> Parts, string[] Materials) model)
+    {
+      var dict = scheme?.ArchetypeDataDictionary;
+      if (dict == null || !dict.ContainsKey(unit) || dict[unit] is not { } data || !Filled.Add(data.Pointer))
+      {
+        return false;
+      }
+      var note = ArchetypeParts.Fill(data, unit, model.Parts, model.Materials);
+      if (note == "")
+      {
+        return false;
+      }
+      Plugin.Logger.LogInfo($"Unit data: '{scheme!.Title}' {unit}: {note}");
+      return true;
+    }
+
+    // Decal place lists already put on the Titan's body (DecalPlace.FitToBody).
+    static readonly HashSet<IntPtr> Placed = new();
+
+    /// <summary>The Knight's decal places of a Titan on show moved onto its own body (or dropped), once per place list
+    /// (the Painter's copy of the scheme on show; editing makes a new copy, fitted again).</summary>
+    static bool FitPlaces(Assets.Code.ArmyPainter.Serialization.ArmyPainterSchemeData? scheme, string unit)
+    {
+      var byUnit = scheme?.DecalValues?._archetypeDecalTargets;
+      if (byUnit == null || !byUnit.ContainsKey(unit) || byUnit[unit]?._decalTargets?.Writable is not { } list || !Placed.Add(list.Pointer))
+      {
+        return false;
+      }
+      // The donor's places (the Knight Castellan's) stay where they are: a Titan's list or place that is the very same
+      // object as the donor's is not moved (the list) or is moved as a copy (a place).
+      var shared = new HashSet<IntPtr>();
+      if (Titans.DonorOf(unit) is { } donor && byUnit.ContainsKey(donor) && byUnit[donor]?._decalTargets?.Writable is { } theirs)
+      {
+        if (theirs.Pointer == list.Pointer)
+        {
+          Plugin.Logger.LogInfo($"Titan decal places: {unit} shares its place list with {donor}; left as it is");
+          return false;
+        }
+        for (var i = 0; i < theirs.Count; i++)
+        {
+          if (theirs[i] != null)
+          {
+            shared.Add(theirs[i].Pointer);
+          }
+        }
+      }
+      string note;
+      try
+      {
+        note = DecalPlace.FitToBody(list, shared);
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogWarning($"Titan decal places: {unit}: {e.Message}");
+        return false;
+      }
+      if (note == "")
+      {
+        return false;
+      }
+      Plugin.Logger.LogInfo($"Titan decal places: '{scheme!.Title}' {unit}: {note}");
+      return true;
     }
 
     static bool Ensure(Assets.Code.ArmyPainter.Serialization.ArmyPainterSchemeData? scheme, string unit)
@@ -139,7 +338,9 @@ internal static partial class Studio
         return false;
       }
       Assets.Code.ArmyPainter.Serialization.ArmyPainterArchetypeData? from = null;
-      if (Donor.TryGetValue(unit, out var donor) && dict.ContainsKey(donor))
+      // A mod unit type and the game unit type whose data it starts from (God Machines' Titans: the Knight Castellan).
+      var donor = Titans.DonorOf(unit);
+      if (donor != null && dict.ContainsKey(donor))
       {
         from = dict[donor];
       }

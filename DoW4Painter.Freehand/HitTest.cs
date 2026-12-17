@@ -22,9 +22,14 @@ internal sealed class Part
   public ArmyPainterModelBakerScope? Baker;
   /// <summary>Rem-Forge Mark VII's helmet baker when this mesh is its helmet (Helmet); Baker is null then.</summary>
   public ArmyPainterModelBaker? Helmet;
-  /// <summary>Where this mesh's paint is kept: the Painter baker's GUID, or the helmet's key; "" for none.</summary>
+  /// <summary>The Armoury's pack id when this mesh is one of its pieces (Pieces), else null.</summary>
+  public string? Piece;
+  /// <summary>The piece's own baker, looked up on every use (the Armoury makes it again when the piece's part map
+  /// changes); null until it baked (Baker is null then).</summary>
+  public ArmyPainterModelBaker? PieceBaker => Piece != null ? Pieces.BakerOf(Piece) : null;
+  /// <summary>Where this mesh's paint is kept: the Painter baker's GUID, or the helmet's or piece's key; "" for none.</summary>
   public string Key = "";
-  public ArmyPainterModelBaker? AnyBaker => Baker != null ? Baker : Helmet;
+  public ArmyPainterModelBaker? AnyBaker => Baker != null ? Baker : Helmet != null ? Helmet : PieceBaker;
   /// <summary>The mesh's own vertices (a skinned mesh's rest pose; a rigid mesh in its local space), in the order of V;
   /// null when the game's mesh can't be read. Mirror works on these: the rest pose is symmetric, the posed model isn't.</summary>
   public V3[]? Rest;
@@ -100,6 +105,35 @@ internal struct Hit
   public V3 RayDir;
 }
 
+/// <summary>The Painter camera as plain numbers, for paint projected from the screen (the Text tool): its world-to-clip
+/// matrix (row major), its pixel rectangle, where it stands and looks, the size of a screen pixel at depth 1, and rays
+/// through screen points.</summary>
+internal sealed class CamView
+{
+  public readonly float[] M = new float[16];
+  public float X, Y, Width, Height;
+  public V3 Pos, Fwd;
+  public float PixelAt1;
+  public Func<float, float, (V3 O, V3 D)> Ray = (_, _) => (V3.Zero, V3.UnitZ);
+
+  /// <summary>A world point on screen (Unity pixels, origin bottom left) and its depth along the view; false behind the
+  /// camera.</summary>
+  public bool Project(V3 p, out float sx, out float sy, out float w)
+  {
+    var m = M;
+    w = m[12] * p.X + m[13] * p.Y + m[14] * p.Z + m[15];
+    if (w <= 1e-5f)
+    {
+      sx = sy = 0;
+      return false;
+    }
+    var inv = 1f / w;
+    sx = X + ((m[0] * p.X + m[1] * p.Y + m[2] * p.Z + m[3]) * inv * 0.5f + 0.5f) * Width;
+    sy = Y + ((m[4] * p.X + m[5] * p.Y + m[6] * p.Z + m[7]) * inv * 0.5f + 0.5f) * Height;
+    return true;
+  }
+}
+
 /// <summary>
 /// The hit test and the brush, in plain .NET: the posed model is copied once per stroke (SkinnedMeshRenderer.BakeMesh,
 /// as the painter mod's parade does), then rays and dabs are worked out on .NET arrays. Unity's own
@@ -145,6 +179,22 @@ internal static class Mesh3D
         list.Add(new V3(f.x, f.y, f.z));
       }
     }
+    // The Armoury's pieces: put on, taken off, moved, turned or sized while the unit stands still.
+    foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<MeshRenderer>(), false))
+    {
+      var r = c.Cast<MeshRenderer>();
+      if (Pieces.PackOf(r) == null)
+      {
+        continue;
+      }
+      var t = r.transform;
+      var p = t.position;
+      var f = t.forward;
+      var u = t.up;
+      list.Add(new V3(p.x, p.y, p.z));
+      list.Add(new V3(f.x, f.y, f.z));
+      list.Add(new V3(u.x, u.y, u.z) * t.lossyScale.x);
+    }
     return list.ToArray();
   }
 
@@ -156,7 +206,16 @@ internal static class Mesh3D
   /// <summary>Meshes another mod adds to the model (Rem-Forge Mark VII's helmets, "RemForge_MkVII"): they block the
   /// brush, but get no baker of the Painter's (their paint is the other mod's own bake). With the Painter's only baker
   /// as a guess, helmet strokes landed on the body texture at helmet UVs.</summary>
-  internal static bool Foreign(Renderer r) => r.name.StartsWith("RemForge_");
+  internal static bool Foreign(Renderer r) => r.name.StartsWith("RemForge_") || r.name.StartsWith(Pieces.Prefix);
+
+  /// <summary>The meshes the hit test sees (and dabs reach, unless DabOnly says otherwise); null: all. Set per stroke
+  /// (Brush: a stroke stays on the Armoury piece or the unit it starts on; on the piece picked for painting alone while
+  /// there is one).</summary>
+  internal static Func<Part, bool>? Only;
+
+  /// <summary>The meshes dabs reach when they differ from Only's (a stroke on the unit: pieces hide the unit behind them
+  /// but take no paint).</summary>
+  internal static Func<Part, bool>? DabOnly;
 
   internal static IReadOnlyList<Part> Current => Parts;
 
@@ -208,6 +267,14 @@ internal static class Mesh3D
     {
       LastBuildMs = watch.Elapsed.TotalMilliseconds;
       Reused++;
+      // A piece's key needs the unit's Painter baker, which can come after the copy.
+      foreach (var p in Parts)
+      {
+        if (p.Piece != null && p.Key == "")
+        {
+          p.Key = Pieces.Key(p.Piece);
+        }
+      }
       return Parts.Count;
     }
     _pose = pose;
@@ -232,8 +299,11 @@ internal static class Mesh3D
     foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<Renderer>(), false))
     {
       var r = c.Cast<Renderer>();
-      // Shadow casters only (Rem-Forge's fallback hides the original body this way) are not on screen.
-      if (!r.enabled || !r.gameObject.activeInHierarchy || r.forceRenderingOff || r.shadowCastingMode == ShadowCastingMode.ShadowsOnly)
+      // Shadow casters only (Rem-Forge's fallback hides the original body this way) are not on screen. Except a skin
+      // the Armoury draws as a copy without the triangles a piece covers (Armoury 0.4.0 "hides", e.g. its chest wings):
+      // the copy (ArmouryHid_<name>, outside the model) is the same skin, so the skin stays the surface to paint.
+      if (!r.enabled || !r.gameObject.activeInHierarchy || r.forceRenderingOff
+        || (r.shadowCastingMode == ShadowCastingMode.ShadowsOnly && !ArmouryDraws(r)))
       {
         continue;
       }
@@ -307,14 +377,25 @@ internal static class Mesh3D
         part.Helmet = helmet;
         part.Key = Freehand.Helmet.Key(helmet);
       }
+      if (baker == null && Pieces.PackOf(r) is { } pack)
+      {
+        part.Piece = pack;
+        part.Key = Pieces.Key(pack);
+      }
       part.Skinned = smr != null;
+      if (part.Piece != null)
+      {
+        // An Armoury piece that "conforms" gets its positions bent to the armour on each place or move (same
+        // triangles and UVs; Armoury agent, Dec 16): its rest copy is read again, not kept.
+        RestCache.Remove(part.RendererId);
+      }
       part.Rest = RestOf(part.RendererId, smr != null ? smr.sharedMesh : mesh, part.V.Length) ?? (smr != null ? RestByBones(smr, part.RendererId, part.V.Length) : null);
       part.StartGrid();
       Parts.Add(part);
     }
     LastBuildMs = watch.Elapsed.TotalMilliseconds;
     LastInfo = $"{Parts.Count} meshes, {Parts.Sum(p => p.Tri.Length / 3)} triangles, copied in {LastBuildMs:0} ms; baker of each: "
-      + string.Join(", ", Parts.Select(p => $"{p.Name}={(p.Key == "" ? "none" : p.Key[..Math.Min(8, p.Key.Length)])}{(p.Helmet != null ? " (Mark VII helmet)" : "")}"))
+      + string.Join(", ", Parts.Select(p => $"{p.Name}={(p.Key == "" ? "none" : p.Key[..Math.Min(8, p.Key.Length)])}{(p.Helmet != null ? " (Mark VII helmet)" : "")}{(p.Piece != null ? " (Armoury piece)" : "")}"))
       + (skipped.Count > 0 ? "; skipped " + string.Join(", ", skipped) : "");
     return Parts.Count;
   }
@@ -544,14 +625,22 @@ internal static class Mesh3D
     return guess && bakers.Count == 1 ? bakers[0] : null;
   }
 
+  /// <summary>The Armoury draws this (shadow-only) skin as a copy without the triangles its pieces hide.</summary>
+  static bool ArmouryDraws(Renderer r)
+  {
+    var copy = GameObject.Find("ArmouryHid_" + r.gameObject.name);
+    return copy != null && copy.activeInHierarchy;
+  }
+
   /// <summary>The nearest surface under a camera ray (both faces count).</summary>
   internal static Hit? Raycast(V3 o, V3 d)
   {
     Hit? best = null;
     var bestT = float.MaxValue;
+    var only = Only;
     foreach (var p in Parts)
     {
-      if (!RayBox(o, d, p.Min, p.Max, bestT))
+      if ((only != null && !only(p)) || !RayBox(o, d, p.Min, p.Max, bestT))
       {
         continue;
       }
@@ -1293,8 +1382,13 @@ internal static class Mesh3D
     var r2 = radius * radius;
     var P = h.Pos;
     var N = h.Normal;
+    var only = DabOnly ?? Only;
     foreach (var p in Parts)
     {
+      if (only != null && !only(p))
+      {
+        continue;
+      }
       // The model box against the brush ball.
       var closest = V3.Clamp(P, p.Min, p.Max);
       if (V3.DistanceSquared(closest, P) > r2)
@@ -1418,6 +1512,345 @@ internal static class Mesh3D
       }
     }
     return touched;
+  }
+
+  /// <summary>
+  /// A stamp of screen coverage (the Text tool's letters): every texel whose surface point shows on screen under the
+  /// mask takes paint, weighted by the mask there, so the letters read upright from the camera and follow the surface.
+  /// What shows comes from a depth buffer over the mask's box, drawn from the triangles there (on big meshes those the
+  /// grid finds between depths zLo and zHi, which the caller probed): no ray per pixel. Only surfaces facing the camera
+  /// the way the one under the cursor does take paint (<paramref name="side"/> 1: front faces, -1: back faces), and none
+  /// seen edge-on. Returns the texels touched.
+  /// </summary>
+  internal static int StampMask(ScreenMask mask, CamView cam, float zLo, float zHi, int side, Func<Part, ModelPaint?> paintFor, out string info)
+  {
+    int mw = mask.W, mh = mask.H;
+    var depth = new float[mw * mh];
+    Array.Fill(depth, float.MaxValue);
+    var only = Only;
+    var dabOnly = DabOnly ?? Only;
+    // Rays through the box's corners: the slice of space the grid is asked for, and the texels under the box.
+    var corners = new[] { cam.Ray(mask.X0, mask.Y0), cam.Ray(mask.X0 + mw, mask.Y0), cam.Ray(mask.X0, mask.Y0 + mh), cam.Ray(mask.X0 + mw, mask.Y0 + mh) };
+    var sliceMin = new V3(float.MaxValue);
+    var sliceMax = new V3(float.MinValue);
+    foreach (var (o, d) in corners)
+    {
+      var along = V3.Dot(d, cam.Fwd);
+      if (along < 1e-4f)
+      {
+        continue;
+      }
+      var start = V3.Dot(o - cam.Pos, cam.Fwd);
+      foreach (var z in new[] { MathF.Max(zLo, start), MathF.Max(zHi, start) })
+      {
+        var q = o + d * ((z - start) / along);
+        sliceMin = V3.Min(sliceMin, q);
+        sliceMax = V3.Max(sliceMax, q);
+      }
+    }
+    if (sliceMin.X > sliceMax.X)
+    {
+      info = "the letters' box isn't in front of the camera";
+      return 0;
+    }
+    var kept = new List<(Part P, List<int> Tris)>();
+    int seen = 0, over = 0;
+    foreach (var p in Parts)
+    {
+      if ((only != null && !only(p)) || !BoxOnMask(p.Min, p.Max, mask, cam))
+      {
+        continue;
+      }
+      var grid = p.Grid;
+      if (grid != null && (p.Min.X > sliceMax.X || p.Min.Y > sliceMax.Y || p.Min.Z > sliceMax.Z || p.Max.X < sliceMin.X || p.Max.Y < sliceMin.Y || p.Max.Z < sliceMin.Z))
+      {
+        continue;
+      }
+      var found = grid != null ? grid.Query(sliceMin, sliceMax, ref _candidates) : -1;
+      var count = found >= 0 ? found : p.Tri.Length / 3;
+      var list = new List<int>();
+      for (var k = 0; k < count; k++)
+      {
+        var i = found >= 0 ? _candidates[k] : k * 3;
+        if (DepthOf(p, i, mask, cam, depth))
+        {
+          list.Add(i);
+        }
+      }
+      seen += count;
+      over += list.Count;
+      if (list.Count > 0)
+      {
+        kept.Add((p, list));
+      }
+    }
+    var touched = 0;
+    var painted = 0;
+    // Texels counted once (neighbouring triangles share the texels along their edges, and UV islands may overlap): the
+    // count said is texels inked, not touches.
+    var inked = new HashSet<long>();
+    var outOfPart = 0;
+    var paints = new Dictionary<ModelPaint, long>();
+    foreach (var (p, list) in kept)
+    {
+      if (dabOnly != null && !dabOnly(p))
+      {
+        continue;
+      }
+      var mp = paintFor(p);
+      if (mp?.Current == null)
+      {
+        continue;
+      }
+      if (!paints.TryGetValue(mp, out var paintKey))
+      {
+        paints[mp] = paintKey = (long)paints.Count << 32;
+      }
+      var size = mp.Size;
+      var v = p.V;
+      var uv = p.Uv;
+      var tri = p.Tri;
+      foreach (var i in list)
+      {
+        var a = v[tri[i]];
+        var b = v[tri[i + 1]];
+        var c = v[tri[i + 2]];
+        var e1 = b - a;
+        var e2 = c - a;
+        var n = V3.Cross(e1, e2);
+        var nl = n.Length();
+        if (nl < 1e-12f)
+        {
+          continue;
+        }
+        var toCam = cam.Pos - (a + b + c) / 3f;
+        var facing = side * V3.Dot(n, toCam) / (nl * MathF.Max(toCam.Length(), 1e-9f));
+        // Facing away, or seen edge-on (the letters would smear along it).
+        if (facing < 0.08f)
+        {
+          continue;
+        }
+        // How far this surface may lie behind the depth buffer and still be what shows: a pixel and a half, more on a
+        // slanted surface (its depth changes faster from pixel to pixel), as a share of the depth.
+        var slope = MathF.Min(8f, MathF.Sqrt(MathF.Max(0f, 1f - facing * facing)) / facing);
+        var tolerance = cam.PixelAt1 * (1.5f + 1.5f * slope);
+        var ua = uv[tri[i]] * size;
+        var f1 = uv[tri[i + 1]] * size - ua;
+        var f2 = uv[tri[i + 2]] * size - ua;
+        var detF = f1.X * f2.Y - f1.Y * f2.X;
+        if (MathF.Abs(detF) < 1e-6f)
+        {
+          continue;
+        }
+        var ub = ua + f1;
+        var uc = ua + f2;
+        float bx0 = MathF.Min(ua.X, MathF.Min(ub.X, uc.X)), bx1 = MathF.Max(ua.X, MathF.Max(ub.X, uc.X));
+        float by0 = MathF.Min(ua.Y, MathF.Min(ub.Y, uc.Y)), by1 = MathF.Max(ua.Y, MathF.Max(ub.Y, uc.Y));
+        // The box's corners on this triangle's plane, in texels: only texels within them can be under the mask (a big
+        // triangle with the letters on a corner of it).
+        float g11 = V3.Dot(e1, e1), g12 = V3.Dot(e1, e2), g22 = V3.Dot(e2, e2);
+        var detG = g11 * g22 - g12 * g12;
+        if (detG < 1e-20f)
+        {
+          continue;
+        }
+        float i11 = g22 / detG, i12 = -g12 / detG, i22 = g11 / detG;
+        float cx0 = float.MaxValue, cx1 = float.MinValue, cy0 = float.MaxValue, cy1 = float.MinValue;
+        var bounded = true;
+        foreach (var (o, d) in corners)
+        {
+          var den = V3.Dot(d, n);
+          var along = MathF.Abs(den) < 1e-12f * nl ? -1f : V3.Dot(a - o, n) / den;
+          if (along <= 0)
+          {
+            // The corner's ray doesn't meet the plane in front of the camera: no bound from the corners.
+            bounded = false;
+            break;
+          }
+          var rp = o + d * along - a;
+          float r1 = V3.Dot(e1, rp), r2 = V3.Dot(e2, rp);
+          var s0 = i11 * r1 + i12 * r2;
+          var t0 = i12 * r1 + i22 * r2;
+          var qu = ua.X + s0 * f1.X + t0 * f2.X;
+          var qv = ua.Y + s0 * f1.Y + t0 * f2.Y;
+          cx0 = MathF.Min(cx0, qu);
+          cx1 = MathF.Max(cx1, qu);
+          cy0 = MathF.Min(cy0, qv);
+          cy1 = MathF.Max(cy1, qv);
+        }
+        if (bounded)
+        {
+          bx0 = MathF.Max(bx0, cx0);
+          bx1 = MathF.Min(bx1, cx1);
+          by0 = MathF.Max(by0, cy0);
+          by1 = MathF.Min(by1, cy1);
+        }
+        int x0 = (int)MathF.Floor(bx0) - 1, x1 = (int)MathF.Ceiling(bx1) + 1;
+        int y0 = (int)MathF.Floor(by0) - 1, y1 = (int)MathF.Ceiling(by1) + 1;
+        if (x1 < x0 || y1 < y0 || (long)(x1 - x0) * (y1 - y0) > 4_000_000)
+        {
+          continue;
+        }
+        // Texels bigger than a screen pixel (seen up close) average a few samples each, so letter edges stay smooth.
+        cam.Project(a, out var pax, out var pay, out _);
+        cam.Project(b, out var pbx, out var pby, out _);
+        cam.Project(c, out var pcx, out var pcy, out _);
+        var screenArea = MathF.Abs((pbx - pax) * (pcy - pay) - (pcx - pax) * (pby - pay));
+        var taps = Math.Clamp((int)MathF.Ceiling(MathF.Sqrt(screenArea / MathF.Abs(detF)) - 0.25f), 1, 4);
+        // Texels up to 0.7 texel outside the triangle count too, as for a dab (bilinear sampling at UV island edges).
+        var area = MathF.Abs(detF);
+        var len0 = (uc - ub).Length();
+        var len1 = f2.Length();
+        var len2 = f1.Length();
+        var invF = 1f / detF;
+        var any = false;
+        for (var y = y0; y <= y1; y++)
+        {
+          for (var x = x0; x <= x1; x++)
+          {
+            var qx = x + 0.5f - ua.X;
+            var qy = y + 0.5f - ua.Y;
+            var s = (qx * f2.Y - qy * f2.X) * invF;
+            var t = (f1.X * qy - f1.Y * qx) * invF;
+            var rest = 1 - s - t;
+            if (rest * area < -0.7f * len0 || s * area < -0.7f * len1 || t * area < -0.7f * len2)
+            {
+              continue;
+            }
+            float sum = 0;
+            for (var j = 0; j < taps; j++)
+            {
+              for (var k = 0; k < taps; k++)
+              {
+                // A point in the texel (its centre with one sample), as weights of the triangle's corners, clamped into it.
+                var ox = (k + 0.5f) / taps - 0.5f;
+                var oy = (j + 0.5f) / taps - 0.5f;
+                var sc = MathF.Max(0, s + (ox * f2.Y - oy * f2.X) * invF);
+                var tc = MathF.Max(0, t + (f1.X * oy - f1.Y * ox) * invF);
+                var st = sc + tc;
+                if (st > 1)
+                {
+                  sc /= st;
+                  tc /= st;
+                }
+                if (!cam.Project(a + e1 * sc + e2 * tc, out var sx, out var sy, out var w))
+                {
+                  continue;
+                }
+                var px = (int)MathF.Floor(sx - mask.X0);
+                var py = (int)MathF.Floor(sy - mask.Y0);
+                // Off the mask, or hidden: something lies nearer at that pixel than this surface can.
+                if (px < 0 || py < 0 || px >= mw || py >= mh || w > depth[py * mw + px] + tolerance * w)
+                {
+                  continue;
+                }
+                sum += mask.Sample(sx, sy);
+              }
+            }
+            var wgt = sum / (taps * taps);
+            if (wgt < 0.004f)
+            {
+              continue;
+            }
+            var tx = ((x % size) + size) % size;
+            var ty = ((y % size) + size) % size;
+            var took = mp.Touch(ty * size + tx, (byte)MathF.Min(255, wgt * 255 + 0.5f));
+            if (took == 0 && inked.Add(paintKey | (uint)(ty * size + tx)))
+            {
+              touched++;
+            }
+            else if (took == 1)
+            {
+              outOfPart++;
+            }
+            any = true;
+          }
+        }
+        if (any)
+        {
+          painted++;
+        }
+      }
+    }
+    info = $"{seen} triangles near, {over} over the letters' box, {painted} took paint{(outOfPart > 0 ? $", {outOfPart} texel touches kept out by Stay in part" : "")}";
+    return touched;
+  }
+
+  /// <summary>A box (a part's) may show inside the mask's box on screen; true too when part of it is behind the camera.</summary>
+  static bool BoxOnMask(V3 min, V3 max, ScreenMask mask, CamView cam)
+  {
+    float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+    for (var k = 0; k < 8; k++)
+    {
+      var p = new V3((k & 1) == 0 ? min.X : max.X, (k & 2) == 0 ? min.Y : max.Y, (k & 4) == 0 ? min.Z : max.Z);
+      if (!cam.Project(p, out var sx, out var sy, out _))
+      {
+        return true;
+      }
+      x0 = MathF.Min(x0, sx);
+      y0 = MathF.Min(y0, sy);
+      x1 = MathF.Max(x1, sx);
+      y1 = MathF.Max(y1, sy);
+    }
+    return x1 >= mask.X0 && y1 >= mask.Y0 && x0 <= mask.X0 + mask.W && y0 <= mask.Y0 + mask.H;
+  }
+
+  /// <summary>One triangle (index offset i into Tri) into the depth buffer over the mask's box: the nearest depth per
+  /// pixel centre. True when it lies over the box at all (its texels may be under the letters where it covers no pixel
+  /// centre); false too when a corner is behind the camera.</summary>
+  static bool DepthOf(Part p, int i, ScreenMask mask, CamView cam, float[] depth)
+  {
+    var v = p.V;
+    var tri = p.Tri;
+    if (!cam.Project(v[tri[i]], out var x0, out var y0, out var w0) || !cam.Project(v[tri[i + 1]], out var x1, out var y1, out var w1)
+      || !cam.Project(v[tri[i + 2]], out var x2, out var y2, out var w2))
+    {
+      return false;
+    }
+    x0 -= mask.X0;
+    x1 -= mask.X0;
+    x2 -= mask.X0;
+    y0 -= mask.Y0;
+    y1 -= mask.Y0;
+    y2 -= mask.Y0;
+    float minX = MathF.Min(x0, MathF.Min(x1, x2)), maxX = MathF.Max(x0, MathF.Max(x1, x2));
+    float minY = MathF.Min(y0, MathF.Min(y1, y2)), maxY = MathF.Max(y0, MathF.Max(y1, y2));
+    if (maxX < 0 || maxY < 0 || minX > mask.W || minY > mask.H)
+    {
+      return false;
+    }
+    var area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+    if (MathF.Abs(area) < 1e-9f)
+    {
+      return true;
+    }
+    var inv = 1f / area;
+    int xs = Math.Max(0, (int)MathF.Ceiling(minX - 0.5f)), xe = Math.Min(mask.W - 1, (int)MathF.Floor(maxX - 0.5f));
+    int ys = Math.Max(0, (int)MathF.Ceiling(minY - 0.5f)), ye = Math.Min(mask.H - 1, (int)MathF.Floor(maxY - 0.5f));
+    // Depth is interpolated as 1/w across the screen (perspective).
+    float iw0 = 1f / w0, iw1 = 1f / w1, iw2 = 1f / w2;
+    for (var y = ys; y <= ye; y++)
+    {
+      var qy = y + 0.5f;
+      for (var x = xs; x <= xe; x++)
+      {
+        var qx = x + 0.5f;
+        var l1 = ((qx - x0) * (y2 - y0) - (x2 - x0) * (qy - y0)) * inv;
+        var l2 = ((x1 - x0) * (qy - y0) - (qx - x0) * (y1 - y0)) * inv;
+        var l0 = 1 - l1 - l2;
+        if (l0 < 0 || l1 < 0 || l2 < 0)
+        {
+          continue;
+        }
+        var d = 1f / (l0 * iw0 + l1 * iw1 + l2 * iw2);
+        var k = y * mask.W + x;
+        if (d < depth[k])
+        {
+          depth[k] = d;
+        }
+      }
+    }
+    return true;
   }
 
   static float Falloff(float d, float hardness)

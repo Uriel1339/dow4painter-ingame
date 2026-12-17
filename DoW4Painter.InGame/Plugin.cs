@@ -19,7 +19,7 @@ namespace DoW4Painter.InGame;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.10.1";
+  public const string Version = "0.11.0";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -124,6 +124,25 @@ public class Plugin : BasePlugin
     {
       // Optional: without it, the Painter bakes at the game's size.
       Logger.LogWarning("Close-up detail hook unavailable: " + e.Message);
+    }
+    try
+    {
+      // Discard Changes takes back what the mods keep beside the scheme (decal In/Out, mod extras, Armoury pieces).
+      harmony.PatchAll(typeof(Studio.EditWatch));
+    }
+    catch (Exception e)
+    {
+      Logger.LogWarning("Edit watch unavailable (Discard Changes takes back the game's scheme only): " + e.Message);
+    }
+    try
+    {
+      // The Armoury's pieces as Painter parts (click, hover, slots): its own hooks, so a game update that breaks one
+      // leaves the rest of the Painter's hooks alone. Without the Armoury they do nothing.
+      harmony.PatchAll(typeof(Studio.ArmouryPieces));
+    }
+    catch (Exception e)
+    {
+      Logger.LogWarning("Armoury piece hooks unavailable: " + e.Message);
     }
     try
     {
@@ -268,9 +287,9 @@ internal sealed class Settings
     Backdrop = c.Bind("Studio", "Backdrop", "Highland", D("The Painter's scene, loaded when the game starts: Highland (the game's), Iceland or Wasteland.", new AcceptableValueList<string>("Highland", "Iceland", "Wasteland"), Restart));
     ShareDecals = c.Bind("Studio", "ShareDecals", true, "Your decal changes and freehand paint go to dow4painter.com with each scheme code you create, and codes you redeem bring theirs (only the decal data, the paint masks and a random key of this install are sent).");
     ExtraUnits = c.Bind("Painter", "ExtraUnits", true, "Units the game has but doesn't list in the Painter: The Lion with the Space Marines, the Canoptek Scarabs with the Necrons, and the Astra Militarum (Imperial Guard) as a fifth army with a Cadian army base.");
-    CleanModMasks = c.Bind("Studio", "CleanModMasks", true, "Part masks of mod models (not the game's own, e.g. God Machines' Warlord Titan): one-texel specks and holes take the part around them when the Painter loads the model, so the selection outline and the paint follow the parts.");
-    ModModelNames = c.Bind("Studio", "ModModelNames", "warlord_", "Model names (start of the name, comma-separated) that are mod models even though they're named like the game's (..._LOD0): their part masks are cleaned too. God Machines 0.1.5 names the Warlord Titan's parts warlord_..._LOD0.");
-    TitanFullSize = c.Bind("Studio", "TitanFullSize", false, "God Machines' Warlord Titan at full size in the Painter (true) or a quarter of it, as God Machines shows it (false). Also the Studio's Mods section.");
+    CleanModMasks = c.Bind("Studio", "CleanModMasks", true, "Part masks of mod models (not the game's own, e.g. God Machines' Titans): one-texel specks and holes take the part around them when the Painter loads the model, so the selection outline and the paint follow the parts.");
+    ModModelNames = c.Bind("Studio", "ModModelNames", "warlord_", "Model names (start of the name, comma-separated) that are mod models even though they're named like the game's (..._LOD0): their part masks are cleaned too. God Machines names its Titans' parts after their unit type (warlord_..._LOD0); every Titan it lists counts without being named here.");
+    TitanFullSize = c.Bind("Studio", "TitanFullSize", false, "God Machines' Titans (Warlord, Reaver, Warhound) at full size in the Painter (true) or smaller, as God Machines shows them (false: Warlord a quarter, Reaver 38 %, Warhound 70 %). Also the Studio's Mods section.");
     StructuresOnBattlefield = c.Bind("Studio", "StructuresOnBattlefield", true, "The Thunderhawk and the Drop Pod stand on the battlefield with the other units. Off: the game's own stage for them, 120 m away in the sky (Andreas, Dec 13: \"way away from the battlefield\").");
     MoveRemForgePanel = c.Bind("Studio", "MoveRemForgePanel", true, "With Rem-Forge Mark VII installed: its helmet panel moves to the left of the Studio panel while the two would overlap (Andreas, Dec 13: \"its kinda in the way of studio\"). Off: it stays where Rem-Forge puts it.");
     StudioOpenSections = c.Bind("Studio", "OpenSections", "", D("The Studio sections that are open (by title, comma separated); the panel remembers what you open. Empty: all closed (Andreas, Dec 13: \"opening the studio in collapsed view by default\").", null, Adv));

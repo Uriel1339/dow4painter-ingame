@@ -24,8 +24,9 @@ internal static class Share
     {
       return null;
     }
-    var dir = Folder(scheme);
-    if (!Directory.Exists(dir))
+    // The scheme as saved: while an edit changes its paint, the copy kept for Discard Changes (EditGuard).
+    var dir = EditGuard.SavedFolder(scheme);
+    if (dir == null || !Directory.Exists(dir))
     {
       return null;
     }

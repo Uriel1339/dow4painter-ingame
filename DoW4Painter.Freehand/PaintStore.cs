@@ -219,19 +219,21 @@ internal sealed class ModelPaint
     return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * ty;
   }
 
-  /// <summary>A dab's weight (0..255) at one texel, through the stroke's filters.</summary>
-  public void Touch(int i, byte w)
+  /// <summary>A dab's weight (0..255) at one texel, through the stroke's filters. Returns 0 when the texel takes the
+  /// paint (or has it already), 1 when Stay in part keeps it out, 2 when another filter does (zone, protect, chips,
+  /// stipple).</summary>
+  public int Touch(int i, byte w)
   {
     var s = Current!;
     var st = s.Style;
     var maps = Maps;
     if (st.Parts != null && maps != null && !st.Parts.Contains(maps.Part[i]))
     {
-      return;
+      return 1;
     }
     if (st.Zone != null && (i >= st.Zone.Length || st.Zone[i] == 0))
     {
-      return;
+      return 2;
     }
     if (st.Protect && s.Target >= 0)
     {
@@ -239,13 +241,13 @@ internal sealed class ModelPaint
       {
         if (k != s.Target && s.Pre[k] is { } p && p[i] > 40)
         {
-          return;
+          return 2;
         }
       }
     }
     if (st.Chips > 0 && ChipNoise(i % Size, i / Size, st.Seed) < st.Chips)
     {
-      return;
+      return 2;
     }
     float f = w / 255f;
     if (st.Zone != null)
@@ -264,7 +266,7 @@ internal sealed class ModelPaint
     }
     if (st.Stipple > 0 && Hash(i % Size / 3, i / Size / 3, st.Seed) >= st.Stipple)
     {
-      return;
+      return 2;
     }
     byte nw;
     if (st.Flow >= 1)
@@ -272,7 +274,7 @@ internal sealed class ModelPaint
       nw = (byte)Math.Min(255, f * 255 + 0.5f);
       if (nw <= s.W[i])
       {
-        return;
+        return 0;
       }
     }
     else
@@ -280,13 +282,13 @@ internal sealed class ModelPaint
       // Build-up: once per dab, each adds its share of what is left.
       if (s.DabOf[i] == Dab)
       {
-        return;
+        return 0;
       }
       s.DabOf[i] = Dab;
       nw = (byte)Math.Min(255, s.W[i] + (255 - s.W[i]) * st.Flow * f + 0.5f);
       if (nw == s.W[i])
       {
-        return;
+        return 0;
       }
     }
     s.W[i] = nw;
@@ -317,10 +319,74 @@ internal sealed class ModelPaint
       }
       Layers[k].Cov[i] = (byte)(v + 0.5f);
     }
+    return 0;
   }
 
   /// <summary>Counts changes, so paint redrawn for other levels of detail (LodMap) knows when it is stale.</summary>
   public int Revision;
+
+  /// <summary>
+  /// The paint at another size (texels per side): every colour and the primer's shades resampled (bilinear between
+  /// texel centres), the model's masks read again at the new size on next use. Only between strokes. Undo and redo steps
+  /// on this paint go: their copies have the old size. The Text tool makes coarse paint finer this way (TextPaintSize).
+  /// </summary>
+  internal bool Resize(int n)
+  {
+    if (n == Size || n < 16 || Current != null)
+    {
+      return false;
+    }
+    var old = Size;
+    foreach (var l in Layers)
+    {
+      if (l.Cov.Length == old * old)
+      {
+        l.Cov = Resample(l.Cov, old, n);
+      }
+      else
+      {
+        l.Cov = new byte[n * n];
+      }
+      l.Dispose();
+    }
+    if (PrimerCov != null)
+    {
+      PrimerCov = PrimerCov.Length == old * old ? Resample(PrimerCov, old, n) : null;
+      PrimerDirty = true;
+    }
+    Size = n;
+    Maps = null;
+    Store.DropHistory(this);
+    MarkDirty();
+    return true;
+  }
+
+  /// <summary>A square map at another size, bilinear between texel centres (edges clamped).</summary>
+  internal static byte[] Resample(byte[] src, int from, int to)
+  {
+    var dst = new byte[to * to];
+    var k = (float)from / to;
+    for (var y = 0; y < to; y++)
+    {
+      var sy = (y + 0.5f) * k - 0.5f;
+      var y0 = Math.Clamp((int)MathF.Floor(sy), 0, from - 1);
+      var y1 = Math.Min(y0 + 1, from - 1);
+      var fy = Math.Clamp(sy - y0, 0f, 1f);
+      int r0 = y0 * from, r1 = y1 * from, o = y * to;
+      for (var x = 0; x < to; x++)
+      {
+        var sx = (x + 0.5f) * k - 0.5f;
+        var x0 = Math.Clamp((int)MathF.Floor(sx), 0, from - 1);
+        var x1 = Math.Min(x0 + 1, from - 1);
+        var fx = Math.Clamp(sx - x0, 0f, 1f);
+        float a = src[r0 + x0], b = src[r0 + x1], c = src[r1 + x0], d = src[r1 + x1];
+        var top = a + (b - a) * fx;
+        var bottom = c + (d - c) * fx;
+        dst[o + x] = (byte)(top + (bottom - top) * fy + 0.5f);
+      }
+    }
+    return dst;
+  }
 
   public void MarkDirty()
   {
@@ -383,7 +449,7 @@ internal static class Store
     }
     if (mp == null && create)
     {
-      mp = new ModelPaint { Scheme = scheme, Model = model, Size = Math.Clamp(Plugin.Cfg.MaskSize.Value, 256, 4096) };
+      mp = new ModelPaint { Scheme = scheme, Model = model, Size = Plugin.PaintSize };
       Cache[key] = mp;
     }
     return mp;
@@ -694,6 +760,20 @@ internal static class Store
 
   internal static int UndoCount => Undo.Count;
   internal static int RedoCount => Redo.Count;
+
+  /// <summary>Undo and redo steps on one model's paint gone (its paint changed size: ModelPaint.Resize).</summary>
+  internal static void DropHistory(ModelPaint mp)
+  {
+    Undo.RemoveAll(u => u.Any(p => p.Paint == mp));
+    Redo.RemoveAll(r => r.Undo.Any(p => p.Paint == mp) || r.Redo.Any(p => p.Paint == mp));
+  }
+
+  /// <summary>Undo and redo steps on a scheme's paint gone (its paint was put back as an edit found it, EditGuard).</summary>
+  internal static void DropHistory(string scheme)
+  {
+    Undo.RemoveAll(u => u.Any(p => p.Paint.Scheme == scheme));
+    Redo.RemoveAll(r => r.Undo.Any(p => p.Paint.Scheme == scheme) || r.Redo.Any(p => p.Paint.Scheme == scheme));
+  }
 
   /// <summary>What undo took back, to put it again (redo): per model the coverage after the stroke of the colours that
   /// existed before it, and the colours the stroke added. Undo only swaps arrays, so these are the stroke's own arrays,

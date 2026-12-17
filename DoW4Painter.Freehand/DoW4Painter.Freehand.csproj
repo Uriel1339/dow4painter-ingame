@@ -13,7 +13,7 @@
     <Interop>$(GameDir)\BepInEx\interop</Interop>
     <AssemblyName>DoW4Painter.Freehand</AssemblyName>
     <RootNamespace>DoW4Painter.Freehand</RootNamespace>
-    <Version>0.5.1</Version>
+    <Version>0.6.0</Version>
     <Product>DoW4 Painter Freehand</Product>
     <!-- Ships beside the painter mod (0.7.0 package): BepInEx/plugins/DoW4Painter/DoW4Painter.Freehand.dll. -->
     <PluginFolder>DoW4Painter</PluginFolder>
@@ -62,6 +62,14 @@
     <Reference Include="Dow4.WorldMap"><HintPath>$(Interop)\Dow4.WorldMap.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.GameLib.Public"><HintPath>$(Interop)\KingArt.GameLib.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.Input.Public"><HintPath>$(Interop)\KingArt.Input.Public.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The Text tool's fonts: glyph atlases baked offline (<id>.png, 8-bit greyscale coverage; <id>.json, metrics),
+         inside the DLL as fonts/<file>. Their credits and licences go along, so the atlases never travel without them
+         (the OFL asks that); the package should still ship fonts\FONT-CREDITS.txt as a file. -->
+    <EmbeddedResource Include="Resources\fonts\*.*" LogicalName="fonts/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="fonts\FONT-CREDITS.txt" LogicalName="fonts/FONT-CREDITS.txt" />
+    <EmbeddedResource Include="fonts\licences\*.*" LogicalName="fonts/licences/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <Target Name="CopyToGame" AfterTargets="Build" Condition="'$(SkipCopyToGame)' != 'true'">

@@ -10,9 +10,15 @@ namespace DoW4Painter.Freehand;
 /// the top left, as the painter mod's "click" takes them. Commands:
 /// status | paint X Y | stroke X1 Y1 X2 Y2 | hit X Y | clear | undo | save | load | brush on|off | color NAME|N|#hex |
 /// size PX | opacity F | hardness F | eraser on|off | rebake [dirty|refresh|preview] | show on|off | channel RGBA|R|G|B|A|R8|A8 |
+/// masksize N|config (new paint's texels per side, this session) | overlayfmt A8|WA (layer textures) |
 /// recipe [KEY VALUE | default | clear] | bakers | dump [N] | probe | grid [CELLS] | dot U V RADIUS | mesh | time |
 /// drag X1 Y1 X2 Y2 [FRAMES] | mclick X Y | key VK [ctrl] | job | release (real input through SendInput, game in front only) |
-/// selftest [all|recipes|channels|rebake|hit] (phase 0 by reading the baked textures back; results in selftest.txt) | wait S
+/// selftest [all|recipes|channels|rebake|hit] (phase 0 by reading the baked textures back; results in selftest.txt) | wait S |
+/// hud basic|advanced (the bar's mode; hud alone says which) |
+/// text on|off | text set STRING (\n: a new line; spaces kept) | text font ID|NAME|next|prev|group [prev] | text fonts | text size PX | text rot DEG |
+/// text stamp X Y (the letters' middle there, as a click with the Text tool) | text focus on|off (the box takes or lets go
+/// of the keyboard) | text keys on|off (the game's keyboard switched off while typing) | text png (the letters as PNGs in
+/// the Freehand folder) | text status
 /// </summary>
 internal static class DevBridge
 {
@@ -107,6 +113,13 @@ internal static class DevBridge
         return Mesh3D.Boxes();
       case "helmet":
         return Helmet.Describe() + " | parts: " + Mesh3D.LastInfo;
+      case "edit":
+        // The scheme edit as Freehand follows it: copies kept for Discard Changes, paint put back (EditGuard).
+        return EditGuard.Describe() + " | " + Brush.LastStamp;
+      case "pieces":
+        // The Armoury's pieces as Freehand sees them (meshes, bakers, paint keys, the piece picked for painting).
+        Mesh3D.Build();
+        return Pieces.Describe() + $" | last stroke on {(Brush.StrokeOn == null ? "-" : Brush.StrokeOn == "" ? "the unit" : Brush.StrokeOn)} | {Brush.LastStamp}";
       case "decals":
         // decals [u|v]: the decals recorded from the Painter's bakes (u, v: flip the box's u or v, calibration)
         if (a.Length > 0 && a[0] == "u")
@@ -130,6 +143,8 @@ internal static class DevBridge
       case "brush":
         Brush.SetOn(a.Length == 0 ? !Brush.On : a[0] == "on");
         return "brush " + (Brush.On ? "on" : "off");
+      case "text":
+        return TextCommand(cmd, a);
       case "color":
         return Brush.PickColor(string.Join(" ", a));
       case "size":
@@ -185,6 +200,10 @@ internal static class DevBridge
       }
       case "clear":
       {
+        if (!EditGuard.MayPaint(out var why))
+        {
+          return "clear: " + why;
+        }
         var n = 0;
         foreach (var b in Game.Bakers())
         {
@@ -271,6 +290,19 @@ internal static class DevBridge
         BakeHook.Show = a.Length == 0 || a[0] == "on";
         Brush.RequestBake();
         return "show " + BakeHook.Show;
+      case "overlayfmt":
+        // overlayfmt A8|WA: the layers' texture format (A8 a quarter of WA's memory); every layer uploads again.
+        Overlay.Format = a.Length > 0 ? a[0] : Overlay.Format;
+        foreach (var mp in Store.InMemory)
+        {
+          mp.MarkDirty();
+        }
+        Brush.RequestBake();
+        return $"overlay textures {Overlay.FormatNow} (asked {Overlay.Format}, shader {Overlay.ShaderName})";
+      case "masksize":
+        // New paint (a model with none yet) at this size for the session; the config's again with "masksize config".
+        Plugin.PaintSizeOverride = a.Length == 0 || a[0] == "config" ? null : Math.Clamp(int.Parse(a[0]), 256, 4096);
+        return $"new paint at {Plugin.PaintSize} texels per side{(Plugin.PaintSizeOverride == null ? " (config)" : " (this session)")}";
       case "channel":
         BakeHook.ChannelOverride = a[0];
         foreach (var mp in Store.InMemory)
@@ -403,7 +435,7 @@ internal static class DevBridge
         {
           return "miss";
         }
-        var maps = ModelMaps.For(hit.Part.Baker, Plugin.Cfg.MaskSize.Value);
+        var maps = ModelMaps.For(hit.Part.Baker, Plugin.PaintSize);
         if (maps == null)
         {
           return "no maps";
@@ -415,6 +447,9 @@ internal static class DevBridge
       }
       case "picker":
         return "picker open: " + Hud.TogglePickerForDev();
+      case "hud":
+        // hud basic|advanced: the bar's mode (as its Mode button); hud: the mode now.
+        return a.Length > 0 ? Hud.SetMode(a[0]) : "bar: " + (Hud.Advanced ? "Advanced" : "Basic");
       case "pclick":
       {
         // pclick X Y (window pixels) | pclick sv S V | pclick hue H | pclick list I
@@ -563,6 +598,58 @@ internal static class DevBridge
         return $"slowest dab {Brush.WorstDabMs:0.0} ms (hit test {Brush.WorstHitMs:0.0} ms), last posed copy {Mesh3D.LastBuildMs:0} ms (reused {Mesh3D.Reused}x), grid {(TriGrid.Enabled ? "on" : "off")} ({string.Join(" ", Mesh3D.Current.Select(p => p.GridState).GroupBy(s => s).Select(g => $"{g.Count()} {g.Key}"))}); rebakes: whole unit {Brush.FullRebakes}, parts only {Brush.PartRebakes} ({Brush.PartBakers} parts); slowest frame while stroking {Brush.WorstStrokeFrame * 1000:0} ms; RenderCallback {BakeHook.Calls} (Painter {BakeHook.PainterBakes}), Bake {BakeHook.BakeCalls}, with paint {BakeHook.Injected}; RenderCallback with paint last {BakeHook.LastMs:0.00} ms, most {BakeHook.MaxMs:0.00} ms on the CPU; {BakeHook.LastRebake}";
     }
     return "unknown command";
+  }
+
+  /// <summary>The Text tool without a keyboard or mouse (see the list at the top).</summary>
+  static string TextCommand(string cmd, string[] a)
+  {
+    switch (a.Length > 0 ? a[0] : "status")
+    {
+      case "on":
+      case "off":
+        TextTool.SetOn(a[0] == "on");
+        return TextTool.Status();
+      case "set":
+      {
+        // Everything after "set" as written, spaces kept.
+        var m = System.Text.RegularExpressions.Regex.Match(cmd, @"^\s*text\s+set\s?(.*)$");
+        TextTool.Content = (m.Success ? m.Groups[1].Value : "").Replace("\\n", "\n");
+        return TextTool.Status();
+      }
+      case "font":
+        // text font next|prev (as the panel's arrows) | group [prev] (as a click on the font's name) | ID|NAME
+        return a.Length < 2 ? TextTool.Status()
+          : a[1] == "next" ? TextTool.StepFont(1)
+          : a[1] == "prev" ? TextTool.StepFont(-1)
+          : a[1] == "group" ? TextTool.StepGroup(a.Length > 2 && a[2] == "prev" ? -1 : 1)
+          : TextTool.SetFont(string.Join(" ", a.Skip(1)));
+      case "fonts":
+        return TextTool.FontList();
+      case "size":
+        TextTool.SetSize(F(a[1]));
+        return TextTool.Status();
+      case "rot":
+        TextTool.SetRotation(F(a[1]));
+        return TextTool.Status();
+      case "stamp":
+        return TextTool.StampAt(Screen2(a[1], a[2]));
+      case "focus":
+        return Hud.FocusText(a.Length < 2 || a[1] == "on");
+      case "keys":
+        Plugin.Cfg.TextBlocksKeys.Value = a.Length < 2 || a[1] == "on";
+        return TextTool.Status();
+      case "zone":
+        // text zone unit|part|colour (as the panel's Zone button), or the next one
+        return a.Length < 2 ? TextTool.StepZone()
+          : TextTool.SetZone(a[1].StartsWith("u") ? TextTool.TextZone.Unit : a[1].StartsWith("c") ? TextTool.TextZone.Colour : TextTool.TextZone.Part);
+      case "clip":
+        return TextTool.ClipNow(Screen2(a[1], a[2]));
+      case "png":
+        return TextTool.SavePng();
+      case "status":
+        return TextTool.Status();
+    }
+    return "text: on|off | set STRING | font ID | fonts | size PX | rot DEG | stamp X Y | zone unit|part|colour | clip X Y | focus on|off | keys on|off | png | status";
   }
 
   static string Status()

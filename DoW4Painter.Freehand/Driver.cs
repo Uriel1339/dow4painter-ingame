@@ -21,7 +21,10 @@ internal class Driver : MonoBehaviour
     using var perf = Perf.Measure(Perf.FrameWork);
     Guard(DevBridge.Tick);
     Guard(SelfTest.Tick);
+    // Before the brush: whether the Text tool's box has the keyboard.
+    Guard(TextTool.Tick);
     Guard(Brush.Tick);
+    Guard(EditGuard.Tick);
     if (Time.unscaledTime >= _nextWatch)
     {
       _nextWatch = Time.unscaledTime + 0.5f;

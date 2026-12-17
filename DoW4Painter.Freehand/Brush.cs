@@ -60,9 +60,14 @@ internal static class Brush
   static readonly List<ModelPaint> Touched = new();
   static StrokeStyle _style = new();
   static bool _partsPending;
+  // A Text stamp: the Text panel's zone decides what the first hit keeps to, not Stay in part.
+  static bool _textStroke;
+  static bool ZoneFirst => _textStroke ? TextTool.Zone != TextTool.TextZone.Unit : StayInPart;
   /// <summary>The decal the current stroke keeps to ("" when none), for the status line.</summary>
   internal static string LastDecal = "";
   static bool _bakePending;
+  // The Armoury piece painted since the last bake.
+  static string? PieceDabbed;
   static float _nextBake;
   static bool _leftWas;
   static readonly Dictionary<int, bool> KeysWas = new();
@@ -102,6 +107,11 @@ internal static class Brush
     On = on;
     Captured = false;
     Picking = false;
+    if (!on)
+    {
+      // The Text tool is a way of using the brush: it goes off with it.
+      TextTool.SetOn(false);
+    }
     try
     {
       // Paused while painting; turned off, the brush leaves the animation as it found it (Garessta, Dec 10: turning the
@@ -122,7 +132,7 @@ internal static class Brush
       // The model's part and effect masks now (two read-backs), not at the first dab.
       foreach (var b in Game.Bakers())
       {
-        ModelMaps.For(b, Store.Get(Game.SchemeId, b.AssetGUID ?? "", false)?.Size ?? Math.Clamp(Plugin.Cfg.MaskSize.Value, 256, 4096));
+        ModelMaps.For(b, Store.Get(Game.SchemeId, b.AssetGUID ?? "", false)?.Size ?? Plugin.PaintSize);
         if (Plugin.Cfg.BattlePaint.Value)
         {
           LodMap.EnsureLod0(b);
@@ -373,10 +383,20 @@ internal static class Brush
   // --- Strokes ---
 
   /// <summary>The paint of the model a mesh belongs to, in the scheme on show; the stroke starts there on first touch.</summary>
+  /// <summary>Paint made finer by the stroke under way (lettering), for its result line.</summary>
+  internal static readonly List<string> Resized = new();
+
   static ModelPaint? PaintFor(Part p)
   {
     var guid = p.Key;
     if (string.IsNullOrEmpty(guid) || p.AnyBaker is not { } baker)
+    {
+      return null;
+    }
+    // Unity's == sees model data destroyed under the stroke (an Armoury piece baked again on the same click; Andreas's
+    // log Dec 16: NullReferenceException in get_name here); ?. doesn't. That dab is skipped.
+    var md = baker._modelData;
+    if (md == null)
     {
       return null;
     }
@@ -387,10 +407,22 @@ internal static class Brush
     }
     if (mp.ModelName == "")
     {
-      mp.ModelName = baker._modelData?.name ?? "";
+      mp.ModelName = md.name ?? "";
       mp.VertexCount = baker.Mesh?.vertexCount ?? 0;
     }
-    mp.Maps ??= ModelMaps.For(guid, baker._modelData, mp.Size);
+    // Lettering on coarse paint: the model's paint is made finer first (TextPaintSize; Andreas, Dec 16: stamped text
+    // "super pixely" at 2048, half the game's 4096 texels across).
+    var fine = Math.Clamp(Plugin.Cfg.TextPaintSize.Value, 256, 4096);
+    if (mp.Current == null && _style.Technique == "Lettering" && mp.Size < fine)
+    {
+      var was = mp.Size;
+      if (mp.Resize(fine))
+      {
+        Resized.Add($"{mp.ModelName} {was} -> {fine}");
+        Plugin.Logger.LogInfo($"Freehand: paint of {mp.ModelName} ({mp.Scheme}) made finer for lettering: {was} -> {fine} texels per side");
+      }
+    }
+    mp.Maps ??= ModelMaps.For(guid, md, mp.Size);
     if (_style.Mask == MaskKind.Low && mp.Maps is { Low.Length: 0 } lm)
     {
       LastLow = PrimerMap.Low(lm, baker);
@@ -403,9 +435,17 @@ internal static class Brush
     return mp;
   }
 
-  /// <summary>Starts a stroke (copies the posed model once); false when the scheme or model isn't known.</summary>
-  internal static bool BeginStroke()
+  /// <summary>Starts a stroke (copies the posed model once); false when the scheme or model isn't known. A text stamp
+  /// (<paramref name="text"/>) is one stroke too: full strength per texel, no stipple, chips or technique masks (they
+  /// would eat the letters), recorded as lettering.</summary>
+  internal static bool BeginStroke(bool text = false)
   {
+    // Only in the scheme edit, which keeps the paint as it found it for Discard Changes (EditGuard).
+    if (!EditGuard.MayPaint(out var why))
+    {
+      LastStamp = why;
+      return false;
+    }
     if (Game.SchemeId == "" || Mesh3D.Build() == 0)
     {
       LastStamp = Game.SchemeId == "" ? "no scheme on show" : "no model meshes";
@@ -419,10 +459,33 @@ internal static class Brush
       RequestBake();
     }
     _style = MakeStyle();
-    _partsPending = StayInPart;
-    if (StayInPart)
+    if (text)
     {
-      // The Painter's selected parts, else (at the first dab) the part under the cursor.
+      _style.Flow = 1;
+      _style.Mask = MaskKind.None;
+      _style.Stipple = 0;
+      _style.Chips = 0;
+      if (!Eraser)
+      {
+        _style.Technique = "Lettering";
+      }
+    }
+    _textStroke = text;
+    _partsPending = ZoneFirst;
+    // An Armoury piece picked for painting: the stroke goes on it alone (hit test and dabs), never on the unit under it.
+    // Else the first dab decides: a stroke stays on the piece or on the unit it starts on.
+    StrokeOn = null;
+    Mesh3D.Only = Mesh3D.DabOnly = null;
+    _picked = null;
+    if (PickedPiece() is { } picked && Mesh3D.Current.Any(p => p.Piece == picked))
+    {
+      OnPiece(picked);
+      _picked = picked;
+    }
+    if (!text && StayInPart && StrokeOn == null)
+    {
+      // The Painter's selected parts, else (at the first dab) the part under the cursor. Text keeps to the part under
+      // the click (its zone).
       try
       {
         var sel = Game.Scene?.GetSelectedBodyParts();
@@ -442,6 +505,74 @@ internal static class Brush
       }
     }
     return true;
+  }
+
+  /// <summary>What the stroke paints: null until its first dab, "" the unit, else an Armoury piece's pack id.</summary>
+  internal static string? StrokeOn;
+
+  // The piece picked for painting alone that this stroke started on (until its first dab lands), and the pick the
+  // player let go of by clicking outside it.
+  static string? _picked, _released;
+
+  /// <summary>A line for the status bar, said once (Hud reads and clears it).</summary>
+  internal static string Note = "";
+
+  /// <summary>The Armoury piece picked for painting alone, unless the player clicked outside it since: then the unit
+  /// paints again until the Armoury's pick changes (Andreas, Dec 16: text "wouldn't paint anymore" on a chainsword while
+  /// a belt tabard was still picked; the status line said so at its far end).</summary>
+  internal static string? PickedPiece()
+  {
+    var p = Pieces.Selected();
+    if (p == null || (_released != null && p != _released))
+    {
+      _released = null;
+    }
+    return p == null || p == _released ? null : p;
+  }
+
+  /// <summary>The Armoury's pick switched off (ApiVersion 3) or let go of here; what the status line says.</summary>
+  static string LetGoNote(string pack)
+  {
+    var off = Pieces.Unpick();
+    return $"Painting the whole unit again: {Pieces.NameOf(pack)} was set to take paint alone"
+      + (off ? " (switched off in the Armoury panel)" : "; set it again in the Armoury panel to paint only it");
+  }
+
+  /// <summary>A stroke's first click missed the picked piece: with the unit (or another piece) under the cursor, the
+  /// pick is let go of and the click paints what is there; null (the pick stays) when nothing else is there either.</summary>
+  static Hit? LetGoOfPick(Vector2 screen, out float radius)
+  {
+    radius = 0;
+    if (_picked == null || StrokeOn != _picked)
+    {
+      return null;
+    }
+    var pack = _picked;
+    Mesh3D.Only = Mesh3D.DabOnly = null;
+    var h = HitAt(screen, out radius);
+    if (h == null || h.Value.Part.Piece == pack)
+    {
+      OnPiece(pack);
+      return null;
+    }
+    StrokeOn = null;
+    _picked = null;
+    _released = pack;
+    _style.Parts = null;
+    _partsPending = ZoneFirst;
+    Note = LetGoNote(pack);
+    Plugin.Logger.LogInfo("Freehand: " + Note);
+    return h;
+  }
+
+  /// <summary>The stroke on one Armoury piece: hit test and dabs on its mesh alone; "In part" takes the piece's part under
+  /// the first dab (the Painter's selected parts are the unit's).</summary>
+  static void OnPiece(string pack)
+  {
+    StrokeOn = pack;
+    Mesh3D.Only = Mesh3D.DabOnly = p => p.Piece == pack;
+    _style.Parts = null;
+    _partsPending = ZoneFirst;
   }
 
   internal static Hit? HitAt(Vector2 screen, out float radius)
@@ -467,6 +598,39 @@ internal static class Brush
     return hit;
   }
 
+  /// <summary>The stroke's parts for the status: body part:colour zone, or a whole body part.</summary>
+  static string PartsText()
+  {
+    var ps = _style.Parts;
+    if (ps == null)
+    {
+      return "any part";
+    }
+    if (ps.Count == 32 && ps.Select(k => k / 32).Distinct().Count() == 1)
+    {
+      return $"part {ps.First() / 32} (all its colour zones)";
+    }
+    return string.Join(",", ps.Select(k => $"{k / 32}:{k % 32}"));
+  }
+
+  /// <summary>The part key (body part * 32 + colour zone) under a hit without starting paint there (the Text tool's
+  /// preview); null where the model's masks aren't known.</summary>
+  internal static ushort? KeyAt(Hit h)
+  {
+    var p = h.Part;
+    if (string.IsNullOrEmpty(p.Key) || p.AnyBaker is not { } baker)
+    {
+      return null;
+    }
+    var md = baker._modelData;
+    if (md == null)
+    {
+      return null;
+    }
+    var maps = Store.Get(Game.SchemeId, p.Key, false)?.Maps ?? ModelMaps.Cached(p.Key) ?? ModelMaps.For(p.Key, md, Plugin.PaintSize);
+    return maps == null ? null : PartAt(h, maps);
+  }
+
   /// <summary>The part at a hit (nearest texel with one), for "stay in part" when nothing is selected.</summary>
   static void PartsFromHit(Hit h)
   {
@@ -479,8 +643,9 @@ internal static class Brush
     }
     int size = maps.Size, cx = (int)((h.Uv0.X - MathF.Floor(h.Uv0.X)) * size), cy = (int)((h.Uv0.Y - MathF.Floor(h.Uv0.Y)) * size);
     // On a decal: the stroke keeps to the decal's colour zone there and goes over the decals (Andreas, Dec 10: "lock
-    // the underlying part and then be able to paint the decal").
-    if (!Eraser && DecalMask.ZoneAt(mp!, Math.Clamp(cy, 0, size - 1) * size + Math.Clamp(cx, 0, size - 1), out var what) is { } zone)
+    // the underlying part and then be able to paint the decal"). Not for Text: its zone is the part or colour zone
+    // under the click, decal or not (a pauldron's chapter icon made the letters keep to the icon's zone).
+    if (!Eraser && !_textStroke && DecalMask.ZoneAt(mp!, Math.Clamp(cy, 0, size - 1) * size + Math.Clamp(cx, 0, size - 1), out var what) is { } zone)
     {
       _style.Zone = zone;
       _style.OnDecal = true;
@@ -510,7 +675,10 @@ internal static class Brush
           var part = maps.Part[y * size + x];
           if (part != ushort.MaxValue)
           {
-            _style.Parts = new HashSet<ushort> { part };
+            // Text with the zone "this part": every colour zone of the body part (the pauldron with its trim).
+            _style.Parts = _textStroke && TextTool.Zone == TextTool.TextZone.Part
+              ? Enumerable.Range(0, 32).Select(m => ModelMaps.Key(part / 32, m)).ToHashSet()
+              : new HashSet<ushort> { part };
             return;
           }
         }
@@ -521,6 +689,11 @@ internal static class Brush
   /// <summary>One dab where a click at this screen point (Unity pixels, origin bottom left) lands on the model.</summary>
   internal static string StampAt(Vector2 screen)
   {
+    if (!Stroking)
+    {
+      // Dabs belong to a stroke (BeginStroke): none after it ended or when it couldn't start.
+      return LastStamp;
+    }
     var watch = System.Diagnostics.Stopwatch.StartNew();
     try
     {
@@ -554,10 +727,33 @@ internal static class Brush
   {
     var hitWatch = System.Diagnostics.Stopwatch.StartNew();
     var hit = HitAt(screen, out var radius);
+    hit ??= LetGoOfPick(screen, out radius);
     WorstHitMs = Math.Max(WorstHitMs, hitWatch.Elapsed.TotalMilliseconds);
     if (hit is not { } h)
     {
-      return LastStamp = $"miss at {screen.x:0},{screen.y:0}";
+      return LastStamp = $"miss at {screen.x:0},{screen.y:0}" + (_picked != null ? $" (only the Armoury piece {_picked} takes paint)" : "");
+    }
+    _picked = null;
+    if (StrokeOn == null)
+    {
+      if (h.Part.Piece is { } piece)
+      {
+        OnPiece(piece);
+      }
+      else
+      {
+        // On the unit: the pieces still hide what's behind them, but take no paint.
+        StrokeOn = "";
+        Mesh3D.DabOnly = p => p.Piece == null;
+      }
+    }
+    if (StrokeOn == "" && h.Part.Piece != null)
+    {
+      return LastStamp = $"on an Armoury piece at {screen.x:0},{screen.y:0} (the stroke started on the unit)";
+    }
+    if (StrokeOn is { Length: > 0 } && h.Part.AnyBaker == null)
+    {
+      return LastStamp = "the Armoury piece isn't painted by the Painter yet (no bake of it seen)";
     }
     var mirror = Mirror ? MirrorHit(h, radius) : null;
     if (_partsPending)
@@ -583,8 +779,150 @@ internal static class Brush
       mp.MarkDirty();
     }
     _bakePending = true;
-    var parts = _style.Parts == null ? "any part" : string.Join(",", _style.Parts.Select(k => $"{k / 32}:{k % 32}"));
+    var parts = PartsText();
+    if (StrokeOn is { Length: > 0 })
+    {
+      PieceDabbed = StrokeOn;
+    }
     return LastStamp = $"hit {h.Part.Name} uv {h.Uv.X:0.0000},{h.Uv.Y:0.0000} radius {radius * 100:0.0} cm, {n} texels{(Mirror ? $" ({mirrored} mirrored{(mirror == null ? ", no mirror point" : "")})" : "")}, {Preset}{(Eraser ? " eraser" : "")}, parts {parts}";
+  }
+
+  // --- Text ---
+
+  /// <summary>A text stamp (the Text tool): the letters' coverage on screen onto the surface under them, as one stroke
+  /// with the brush's colour, technique, opacity, eraser, "Stay in part" and "Protect" (no mirror: mirrored letters
+  /// read backwards). What is under the cursor decides as for a stroke's first dab: the Armoury piece it is on (or the
+  /// one picked for painting) alone, else the unit.</summary>
+  internal static string StampText(Vector2 at, ScreenMask mask)
+  {
+    if (Stroking)
+    {
+      return LastStamp = "text: a stroke is under way";
+    }
+    Resized.Clear();
+    if (!BeginStroke(true))
+    {
+      return LastStamp = "text: " + LastStamp;
+    }
+    try
+    {
+      var cam = Game.Cam;
+      var first = cam == null ? null : HitAt(at, out _);
+      first ??= cam == null ? null : LetGoOfPick(at, out _);
+      if (cam == null || first is not { } h)
+      {
+        return LastStamp = $"text: nothing under the cursor at {at.x:0},{at.y:0}" + (_picked != null ? $" (only the Armoury piece {_picked} takes paint)" : "");
+      }
+      _picked = null;
+      if (StrokeOn == null)
+      {
+        if (h.Part.Piece is { } piece)
+        {
+          OnPiece(piece);
+        }
+        else
+        {
+          // On the unit: the pieces still hide what's behind them, but take no paint.
+          StrokeOn = "";
+          Mesh3D.DabOnly = p => p.Piece == null;
+        }
+      }
+      if (StrokeOn is { Length: > 0 } && h.Part.AnyBaker == null)
+      {
+        return LastStamp = "text: the Armoury piece isn't painted by the Painter yet (no bake of it seen)";
+      }
+      if (_partsPending)
+      {
+        PartsFromHit(h);
+      }
+      var view = View(cam);
+      // How deep the surfaces under the letters' box lie (the cursor's hit and rays across the box), so the grid of a
+      // big mesh is asked for that slice of the model only.
+      float near = float.MaxValue, far = float.MinValue;
+      void Depth(V3 q)
+      {
+        var z = V3.Dot(q - view.Pos, view.Fwd);
+        near = MathF.Min(near, z);
+        far = MathF.Max(far, z);
+      }
+      Depth(h.Pos);
+      for (var j = 0; j < 5; j++)
+      {
+        for (var i = 0; i < 5; i++)
+        {
+          var (o, d) = view.Ray(mask.X0 + (i + 0.5f) / 5f * mask.W, mask.Y0 + (j + 0.5f) / 5f * mask.H);
+          if (Mesh3D.Raycast(o, d) is { } probe)
+          {
+            Depth(probe.Pos);
+          }
+        }
+      }
+      // A surface curving away under the letters can lie deeper than any ray found: the box's size at that depth more.
+      var reach = MathF.Max(mask.W, mask.H) * view.PixelAt1 * far;
+      var side = V3.Dot(h.Normal, view.Pos - h.Pos) >= 0 ? 1 : -1;
+      ModelPaint.Dab++;
+      var n = Mesh3D.StampMask(mask, view, near - reach, far + reach, side, PaintForDab, out var info);
+      foreach (var mp in Touched)
+      {
+        mp.MarkDirty();
+      }
+      _bakePending = true;
+      if (StrokeOn is { Length: > 0 })
+      {
+        PieceDabbed = StrokeOn;
+      }
+      var parts = PartsText();
+      var finer = Resized.Count > 0 ? $"; paint made finer for lettering ({string.Join(", ", Resized)}): earlier strokes on it can't be undone" : "";
+      return LastStamp = n == 0
+        ? $"text on {h.Part.Name}: no texel took paint (parts {parts}; {info}){finer}"
+        : $"text on {h.Part.Name}: {n} texels, {Preset}{(Eraser ? " eraser" : "")}, parts {parts}; {info}{finer}";
+    }
+    finally
+    {
+      // One stroke: one undo step, saved like any stroke (the edit's copy covers it for Discard Changes).
+      EndStroke();
+    }
+  }
+
+  /// <summary>The camera as plain numbers (Mesh3D.StampMask).</summary>
+  static CamView View(Camera cam)
+  {
+    var m = cam.projectionMatrix * cam.worldToCameraMatrix;
+    var view = new CamView();
+    var e = view.M;
+    e[0] = m.m00;
+    e[1] = m.m01;
+    e[2] = m.m02;
+    e[3] = m.m03;
+    e[4] = m.m10;
+    e[5] = m.m11;
+    e[6] = m.m12;
+    e[7] = m.m13;
+    e[8] = m.m20;
+    e[9] = m.m21;
+    e[10] = m.m22;
+    e[11] = m.m23;
+    e[12] = m.m30;
+    e[13] = m.m31;
+    e[14] = m.m32;
+    e[15] = m.m33;
+    var r = cam.pixelRect;
+    view.X = r.x;
+    view.Y = r.y;
+    view.Width = r.width;
+    view.Height = r.height;
+    var t = cam.transform;
+    var p = t.position;
+    var f = t.forward;
+    view.Pos = new V3(p.x, p.y, p.z);
+    view.Fwd = V3.Normalize(new V3(f.x, f.y, f.z));
+    view.PixelAt1 = 2f * MathF.Tan(cam.fieldOfView * MathF.PI / 360f) / MathF.Max(1f, r.height);
+    view.Ray = (x, y) =>
+    {
+      var ray = cam.ScreenPointToRay(new UnityEngine.Vector3(x, y, 0));
+      return (new V3(ray.origin.x, ray.origin.y, ray.origin.z), V3.Normalize(new V3(ray.direction.x, ray.direction.y, ray.direction.z)));
+    };
+    return view;
   }
 
   /// <summary>The surface point mirrored across the unit's left-right plane (the model root's local x), when the
@@ -680,6 +1018,10 @@ internal static class Brush
     {
       return Fill(at, shift);
     }
+    if (TextTool.On)
+    {
+      return TextTool.StampAt(at);
+    }
     if (!BeginStroke())
     {
       return LastStamp;
@@ -734,6 +1076,9 @@ internal static class Brush
   internal static void EndStroke()
   {
     Stroking = false;
+    _textStroke = false;
+    StrokeOn = null;
+    Mesh3D.Only = Mesh3D.DabOnly = null;
     var parts = new List<Store.UndoPart>();
     foreach (var mp in Touched)
     {
@@ -838,6 +1183,11 @@ internal static class Brush
   /// the Painter, else the part under the screen point; wholeUnit: every part of every model on show. One undo step.</summary>
   internal static string Fill(Vector2 at, bool wholeUnit)
   {
+    if (!EditGuard.MayPaint(out var why))
+    {
+      // Fill mode stays on for the click after Edit scheme opens.
+      return LastStamp = "fill: " + why;
+    }
     Filling = false;
     if (Game.SchemeId == "" || Mesh3D.Build() == 0)
     {
@@ -849,6 +1199,27 @@ internal static class Brush
     var what = "the whole unit";
     if (!wholeUnit)
     {
+      // An Armoury piece under the click (the piece picked for painting only, while there is one): its part there.
+      var picked = PickedPiece();
+      Mesh3D.Only = picked != null ? p => p.Piece == picked : null;
+      var onPiece = HitAt(at, out _);
+      Mesh3D.Only = null;
+      if (onPiece == null && picked != null)
+      {
+        // Outside the picked piece: what is there, and the pick let go of (as a stroke's first click).
+        onPiece = HitAt(at, out _);
+        if (onPiece == null)
+        {
+          return LastStamp = $"fill: only the Armoury piece {picked} takes paint; click it";
+        }
+        _released = picked;
+        Note = LetGoNote(picked);
+        Plugin.Logger.LogInfo("Freehand: " + Note);
+      }
+      if (onPiece is { } ph && ph.Part.Piece != null)
+      {
+        return LastStamp = FillPiece(ph, style);
+      }
       var sel = Game.Scene?.GetSelectedBodyParts();
       if (sel != null && sel.Count > 0)
       {
@@ -865,7 +1236,7 @@ internal static class Brush
         {
           return LastStamp = "fill: nothing there";
         }
-        var maps0 = ModelMaps.For(h.Part.Baker, Store.Get(Game.SchemeId, h.Part.Baker.AssetGUID ?? "", false)?.Size ?? Math.Clamp(Plugin.Cfg.MaskSize.Value, 256, 4096));
+        var maps0 = ModelMaps.For(h.Part.Baker, Store.Get(Game.SchemeId, h.Part.Baker.AssetGUID ?? "", false)?.Size ?? Plugin.PaintSize);
         if (maps0 == null || PartAt(h, maps0) is not { } p)
         {
           return LastStamp = "fill: no part there";
@@ -917,6 +1288,53 @@ internal static class Brush
     Stroking = true;
     EndStroke();
     return LastStamp = $"filled {what} on {models} model(s): {texels} texels, {Preset}{(Eraser ? " eraser" : "")}";
+  }
+
+  /// <summary>Fill on an Armoury piece: the piece's part under the click, on the piece's own paint.</summary>
+  static string FillPiece(Hit h, StrokeStyle style)
+  {
+    if (h.Part.PieceBaker is not { } baker || h.Part.Key == "" || baker._modelData is not { } md || md == null)
+    {
+      return "fill: the Armoury piece isn't painted by the Painter yet (no bake of it seen)";
+    }
+    var mp = Store.Get(Game.SchemeId, h.Part.Key, true);
+    if (mp == null)
+    {
+      return "fill: no paint for the piece";
+    }
+    if (mp.ModelName == "")
+    {
+      mp.ModelName = md.name ?? "";
+      mp.VertexCount = baker.Mesh?.vertexCount ?? 0;
+    }
+    var maps = mp.Maps ??= ModelMaps.For(h.Part.Key, md, mp.Size);
+    if (maps == null || PartAt(h, maps) is not { } p)
+    {
+      return "fill: no part of the piece there";
+    }
+    if (style.Mask == MaskKind.Low && maps.Low.Length == 0)
+    {
+      LastLow = PrimerMap.Low(maps, baker);
+    }
+    style.Parts = new HashSet<ushort> { p };
+    Touched.Clear();
+    ModelPaint.Dab++;
+    mp.Begin(Eraser ? null : Color, style, Metal);
+    Touched.Add(mp);
+    var texels = 0;
+    for (var i = 0; i < maps.Part.Length; i++)
+    {
+      if (maps.Part[i] != ushort.MaxValue)
+      {
+        mp.Touch(i, 255);
+        texels++;
+      }
+    }
+    mp.MarkDirty();
+    PieceDabbed = h.Part.Piece;
+    Stroking = true;
+    EndStroke();
+    return $"filled part {p / 32}:{p % 32} of the Armoury piece {h.Part.Piece}: {texels} texels, {Preset}{(Eraser ? " eraser" : "")}";
   }
 
   // --- Eyedropper ---
@@ -983,6 +1401,11 @@ internal static class Brush
     {
       return "no primer " + kind;
     }
+    // The primer is saved with the scheme's paint: changed in the scheme edit only.
+    if (!EditGuard.MayPaint(out var why))
+    {
+      return LastStamp = "primer: " + why;
+    }
     var n = 0;
     var info = "";
     foreach (var b in Game.Bakers())
@@ -1017,6 +1440,10 @@ internal static class Brush
 
   internal static string SetPrimer(bool on)
   {
+    if (!EditGuard.MayPaint(out var why))
+    {
+      return LastStamp = "primer: " + why;
+    }
     var n = 0;
     foreach (var b in Game.Bakers())
     {
@@ -1050,6 +1477,16 @@ internal static class Brush
     return held && !was;
   }
 
+  /// <summary>The keys as they are now, without acting on them (a key typed into the Text tool's box and still held
+  /// when it lets go of the keyboard isn't a new press).</summary>
+  static void Hush()
+  {
+    foreach (var vk in KeysWas.Keys.ToList())
+    {
+      KeysWas[vk] = Native.KeyHeld(vk);
+    }
+  }
+
   /// <summary>Over the Painter's menus (the game's own test, as its part picking uses) or the brush bar.</summary>
   static bool OverUi(Vector2 at)
   {
@@ -1075,9 +1512,24 @@ internal static class Brush
       SetOn(false);
     }
     var focused = Native.GameFocused();
-    if (open && focused && Pressed(Plugin.Cfg.ToggleVk.Value))
+    // The Text tool's box has the keyboard (or its keys are still held): typing doesn't work the brush's keys.
+    var keysFree = !TextTool.KeysTaken;
+    if (!keysFree)
+    {
+      Hush();
+    }
+    if (open && focused && keysFree && Pressed(Plugin.Cfg.ToggleVk.Value))
     {
       SetOn(!On);
+    }
+    var editing = Game.Editing;
+    if (Stroking && !editing)
+    {
+      // The scheme edit closed mid-stroke (Save, Discard Changes, Esc): the stroke ends here as a release ends it, and a
+      // held button doesn't start another. A discarded edit then takes it back with the rest (EditGuard).
+      BridgeHeld = false;
+      Release();
+      Captured = false;
     }
     if (BridgeHeld)
     {
@@ -1085,15 +1537,31 @@ internal static class Brush
     }
     else if (On && focused)
     {
-      Keys();
+      if (keysFree)
+      {
+        Keys();
+      }
       var left = Native.KeyHeld(0x01);
       var at = Native.CursorInGame();
       if (left && !_leftWas)
       {
         Captured = !OverUi(at);
-        if (Captured)
+        var alt = Native.KeyHeld(0x12);
+        if (Captured && !editing && !Picking && !alt)
         {
-          Press(at, Native.KeyHeld(0x10), Native.KeyHeld(0x12));
+          // Outside the scheme edit the brush doesn't paint (Andreas, Dec 16: a brush left on could ruin a finished paint
+          // job): the click stays the game's (camera), the bar says to open Edit scheme. Pick still works.
+          Captured = false;
+          LastStamp = EditGuard.NotEditing;
+        }
+        if (Captured && TextTool.On && TextTool.JustTyped)
+        {
+          // The click on the model that ends the typing doesn't stamp the text as well (the box's hint: click again).
+          LastStamp = TextTool.LastResult = "text: typing done; click again to stamp";
+        }
+        else if (Captured)
+        {
+          Press(at, Native.KeyHeld(0x10), alt);
         }
       }
       else if (left && Stroking)
@@ -1122,6 +1590,17 @@ internal static class Brush
     {
       _bakePending = false;
       _nextBake = Time.unscaledTime + 1f / Math.Max(1f, Plugin.Cfg.RebakesPerSecond.Value);
+      // Paint on an Armoury piece: the piece alone bakes again when the Armoury can (ApiVersion 2), else the whole unit
+      // (the Armoury bakes its pieces after each Painter bake).
+      if (PieceDabbed is { } dabbed)
+      {
+        PieceDabbed = null;
+        if (Pieces.Rebake(dabbed))
+        {
+          PartRebakes++;
+          return;
+        }
+      }
       // A unit of many parts (God Machines' Titan: 9, Dec 10 "it starts lagging"): while the stroke goes on, only the
       // parts under the brush bake again; the whole unit when it ends.
       if (Stroking && Touched.Count > 0 && Plugin.Cfg.PartBakes.Value && Game.Bakers().Count >= PartBakeFrom
@@ -1207,6 +1686,10 @@ internal static class Brush
     {
       return "painting";
     }
+    if (!EditGuard.MayPaint(out var why))
+    {
+      return LastStamp = "undo: " + why;
+    }
     if (!Store.UndoLast())
     {
       return "nothing to undo";
@@ -1224,6 +1707,10 @@ internal static class Brush
     if (Stroking)
     {
       return "painting";
+    }
+    if (!EditGuard.MayPaint(out var why))
+    {
+      return LastStamp = "redo: " + why;
     }
     if (!Store.RedoLast())
     {
@@ -1261,6 +1748,14 @@ internal static class Brush
   /// gone, as one undo step.</summary>
   internal static string ClearUnit()
   {
+    if (Stroking)
+    {
+      return "painting";
+    }
+    if (!EditGuard.MayPaint(out var why))
+    {
+      return "Clear unit: " + why;
+    }
     var paints = new List<ModelPaint>();
     foreach (var b in Game.Bakers())
     {
@@ -1272,6 +1767,13 @@ internal static class Brush
     if (Helmet.Live() is { } h && Store.Get(Game.SchemeId, Helmet.Key(h), false) is { } hp)
     {
       paints.Add(hp);
+    }
+    foreach (var piece in Mesh3D.Current.Where(p => p.Piece != null && p.Key != ""))
+    {
+      if (Store.Get(Game.SchemeId, piece.Key, false) is { } pp && !paints.Contains(pp))
+      {
+        paints.Add(pp);
+      }
     }
     var n = Store.ClearUndoable(paints);
     if (Plugin.Cfg.AutoSave.Value)

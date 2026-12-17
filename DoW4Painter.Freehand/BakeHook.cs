@@ -83,6 +83,13 @@ internal static class BakeHook
         AddHelmet(__instance);
         return;
       }
+      if (Game.PainterBaker(__instance) == null && Pieces.Is(__instance) && Game.PainterOpen)
+      {
+        // An Armoury piece, baked after the Painter's bake (or alone after a stroke on it).
+        Pieces.Baked(__instance);
+        AddOwn(__instance, Pieces.Key(__instance), "Armoury piece");
+        return;
+      }
       if (Game.PainterBaker(__instance) == null)
       {
         // Not the Painter's: a battle bake may carry the player's paint (BattlePaint).
@@ -230,7 +237,11 @@ internal static class BakeHook
   }
 
   /// <summary>The helmet's paint, drawn in the RenderCallback postfix (or at the decal marker) like a Painter part's.</summary>
-  static void AddHelmet(ArmyPainterModelBaker baker)
+  static void AddHelmet(ArmyPainterModelBaker baker) => AddOwn(baker, Helmet.Key(baker), "Mark VII helmet");
+
+  /// <summary>Another mod's baker with paint of its own (Rem-Forge's helmet, an Armoury piece): its paint drawn in the
+  /// RenderCallback postfix (or at the decal marker).</summary>
+  static void AddOwn(ArmyPainterModelBaker baker, string key, string what)
   {
     var stack = baker._stack;
     if (stack == null || !Show || Route != "overlay")
@@ -238,7 +249,6 @@ internal static class BakeHook
       return;
     }
     Remove(stack);
-    var key = Helmet.Key(baker);
     var mp = key == "" ? null : TestPaint ?? Store.Get(Game.SchemeId, key, false);
     if (mp == null || mp.Empty || (TestPaint != null && TestPaint.Model != key))
     {
@@ -246,7 +256,7 @@ internal static class BakeHook
     }
     _overlay = (baker, mp);
     Injected++;
-    LastInject = $"Mark VII helmet {baker._modelData?.name}: overlay of {mp.Layers.Count} colours";
+    LastInject = $"{what} {baker._modelData?.name}: overlay of {mp.Layers.Count} colours";
     if (LiftedOf(stack) is { } lifted)
     {
       lifted.Draw = cmd => Overlay.Draw(cmd, mp);
@@ -309,9 +319,9 @@ internal static class BakeHook
         return;
       }
     }
-    else if (Helmet.Is(baker) && Game.PainterOpen)
+    else if ((Helmet.Is(baker) || Pieces.Is(baker)) && Game.PainterOpen)
     {
-      var key = Helmet.Key(baker);
+      var key = Helmet.Is(baker) ? Helmet.Key(baker) : Pieces.Key(baker);
       var mp = key == "" ? null : Store.Get(Game.SchemeId, key, false);
       if (!Show || Route != "overlay" || mp == null || mp.Empty)
       {

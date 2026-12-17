@@ -155,7 +155,15 @@ internal static partial class Studio
 
     // --- Copy: upload, code on the clipboard ---
 
-    internal static void Copy()
+    internal static void Copy() => Copy(null, false);
+
+    /// <summary>The last upload's answer, for the dev bridge ("CODE status" or "refused: why"; "" while none).</summary>
+    internal static string LastAnswer { get; private set; } = "";
+
+    /// <summary>Copy with a title of its own and, held, pending until a moderator approves it (the dev bridge's example
+    /// setups for the Studio Room: Andreas approves them in wp-admin). A held upload leaves the clipboard and the code a
+    /// scheme code carries alone.</summary>
+    internal static void Copy(string? ownTitle, bool hold)
     {
       if (Painter == null || Scene == null)
       {
@@ -170,24 +178,31 @@ internal static partial class Studio
       var d = Capture();
       var json = ToJson(d);
       var summary = JsonSerializer.Serialize(Summary(d));
-      var title = Title(d);
+      var title = string.IsNullOrWhiteSpace(ownTitle) ? Title(d) : ownTitle.Trim();
       var picture = Picture();
       var key = DecalShare.Key;
       var scheme = Painter?.SelectedPreset?.SchemeData?.Identifier ?? "";
       _busy = true;
+      LastAnswer = "";
       StudioPanel.Say("Saving the studio setup on dow4painter.com…");
       Task.Run(async () =>
       {
         try
         {
-          var (code, url, message) = await SiteApi.PutSetup(title, json, summary, "", key, picture).ConfigureAwait(false);
-          Plugin.Logger.LogInfo($"Studio setup: {code ?? "refused"} ({json.Length / 1024} KB): {message}");
+          var (code, url, message, status) = await SiteApi.PutSetup(title, json, summary, "", key, picture, hold).ConfigureAwait(false);
+          Plugin.Logger.LogInfo($"Studio setup: {code ?? "refused"} ({json.Length / 1024} KB{(hold ? ", held" : "")}, status {status}, '{title}'): {message}");
+          LastAnswer = code != null ? $"{code} {status} {url} '{title}'" : "refused: " + message;
           DecalShare.Post(() =>
           {
             _busy = false;
             if (code == null)
             {
               StudioPanel.Say("Setup not saved: " + message);
+              return;
+            }
+            if (hold)
+            {
+              StudioPanel.Say($"Example setup {code} saved ({status}): it waits for a moderator.");
               return;
             }
             LastCode = code;
@@ -200,6 +215,7 @@ internal static partial class Studio
         catch (Exception e)
         {
           Plugin.Logger.LogInfo("Studio setup: upload failed: " + e.Message);
+          LastAnswer = "refused: " + e.Message;
           DecalShare.Post(() =>
           {
             _busy = false;

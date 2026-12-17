@@ -26,6 +26,12 @@ internal sealed class ModelMaps
 
   internal static ushort Key(int x, int y) => (ushort)(x * 32 + y);
 
+  /// <summary>A model's maps if read already, at any size.</summary>
+  internal static ModelMaps? Cached(string guid) => Cache.TryGetValue(guid, out var m) ? m : null;
+
+  /// <summary>A model's maps read again on next use (an Armoury piece's part map was made again).</summary>
+  internal static void Forget(string guid) => Cache.Remove(guid);
+
   /// <summary>The maps of a baker's model at <paramref name="size"/> texels per side (cached per model).</summary>
   internal static ModelMaps? For(ArmyPainterModelBakerScope? baker, int size) => For(baker?.AssetGUID, baker?._modelData, size);
 
