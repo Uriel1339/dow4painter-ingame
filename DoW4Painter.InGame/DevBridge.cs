@@ -1498,6 +1498,9 @@ internal static class DevBridge
         // decalset <index>: the picked decal shows symbol <index> (-1: the army's own), as a click in the symbol grid
         Studio.Decals.SetSymbol(Studio.Decals.Picked, int.Parse(arg));
         return Studio.Decals.SymbolName;
+      case "decalexport":
+        // decalexport [folder]: every decal picture (all armies) as a PNG, default BepInEx/config/DoW4Painter/decal-export
+        return Studio.Decals.ExportIcons(arg != "" ? arg : Path.Combine(Dir, "decal-export"));
       case "decalsyms":
       {
         // decalsyms: every symbol's index, name, stencil and whether it has a picture
@@ -1542,6 +1545,25 @@ internal static class DevBridge
         }
         var m = Studio.DecalPlace.Marker(t);
         return $"{Studio.Decals.PickedName}: scale {t.Scale}, centre {Studio.DecalPlace.SpotDepth * 100:0.0} cm in front of the surface, marker {m}";
+      }
+      case "decalprobe":
+        // decalprobe: what the depth fit sees under the picked decal (the place is left as it is)
+        return Studio.Decals.PickedPlace is { } tp ? Studio.DecalPlace.Probe(tp) : "no decal picked";
+      case "decalbox":
+      {
+        // decalbox <move cm> [depth cm]: the picked decal's box moved along its facing and given a depth, no fit
+        if (Studio.Decals.PickedPlace is not { } tb)
+        {
+          return "no decal picked";
+        }
+        var o = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        tb.Position += tb.Rotation * new Vector3(0, 0, float.Parse(o[0], System.Globalization.CultureInfo.InvariantCulture) / 100f);
+        if (o.Length > 1)
+        {
+          tb.Scale = new Vector3(tb.Scale.x, tb.Scale.y, float.Parse(o[1], System.Globalization.CultureInfo.InvariantCulture) / 100f);
+        }
+        Studio.Painter?.SetPreviewDirty();
+        return $"box at {tb.Position}, scale {tb.Scale}";
       }
       case "decalin":
         Studio.Decals.Sink(int.Parse(arg));

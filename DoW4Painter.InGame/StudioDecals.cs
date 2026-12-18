@@ -1448,6 +1448,74 @@ internal static partial class Studio
       return lines.Count == 0 ? "no libraries" : string.Join("\n", lines);
     }
 
+    /// <summary>Every pickable decal's picture as a PNG, all armies (dev bridge "decalexport"; the site's reference
+    /// icons, Dec 17): each sprite's part of its atlas, read once per atlas through a render target, plus index.tsv
+    /// (picture, identifier, icon type, factions, file).</summary>
+    internal static string ExportIcons(string dir)
+    {
+      Directory.CreateDirectory(dir);
+      var defs = new List<ArmyPainterPickableDecalDefinition>();
+      var seen = new HashSet<string>();
+      foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<ArmyPainterPickableDecalDefinition>()))
+      {
+        var d = o.Cast<ArmyPainterPickableDecalDefinition>();
+        if (!string.IsNullOrEmpty(d.TexturePattern) && seen.Add(d.TexturePattern))
+        {
+          defs.Add(d);
+        }
+      }
+      var groups = new Dictionary<IntPtr, (Texture tex, List<(ArmyPainterPickableDecalDefinition d, Sprite s)> list)>();
+      var lines = new List<string> { "picture\tidentifier\ttype\tfactions\tfile" };
+      var missing = 0;
+      foreach (var d in defs)
+      {
+        var s = SpriteFor(d.TexturePattern);
+        if (s == null || s.texture == null)
+        {
+          missing++;
+          lines.Add($"{d.TexturePattern}\t{d.Identifier}\t{d.IconType}\t{d.AllowedFactions}\t");
+          continue;
+        }
+        if (!groups.TryGetValue(s.texture.Pointer, out var g))
+        {
+          g = (s.texture, new());
+          groups[s.texture.Pointer] = g;
+        }
+        g.list.Add((d, s));
+      }
+      var written = 0;
+      foreach (var (tex, list) in groups.Values)
+      {
+        var rt = RenderTexture.GetTemporary(tex.width, tex.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+        var before = RenderTexture.active;
+        try
+        {
+          Graphics.Blit(tex, rt);
+          RenderTexture.active = rt;
+          foreach (var (d, s) in list)
+          {
+            var r = s.textureRect;
+            int w = Math.Max(1, (int)r.width), h = Math.Max(1, (int)r.height);
+            var read = new Texture2D(w, h, TextureFormat.RGBA32, false, false);
+            read.ReadPixels(new Rect((int)r.x, (int)r.y, w, h), 0, 0, false);
+            read.Apply(false);
+            var file = d.TexturePattern + ".png";
+            File.WriteAllBytes(Path.Combine(dir, file), ImageConversion.EncodeToPNG(read).ToArray());
+            UnityEngine.Object.Destroy(read);
+            lines.Add($"{d.TexturePattern}\t{d.Identifier}\t{d.IconType}\t{d.AllowedFactions}\t{file}");
+            written++;
+          }
+        }
+        finally
+        {
+          RenderTexture.active = before;
+          RenderTexture.ReleaseTemporary(rt);
+        }
+      }
+      File.WriteAllLines(Path.Combine(dir, "index.tsv"), lines);
+      return $"{written} pictures from {groups.Count} textures in {dir}; {missing} without a sprite";
+    }
+
     internal static int Count => Current().Targets?.Count ?? 0;
 
     /// <summary>The decal place picked in the panel.</summary>
@@ -1494,7 +1562,7 @@ internal static partial class Studio
     }
 
     /// <summary>The game's own place for a decal (to reset to), matched by its target id.</summary>
-    static ArmyPainterSerializedDecalTarget? Default(ArmyPainterSerializedDecalTarget t)
+    internal static ArmyPainterSerializedDecalTarget? Default(ArmyPainterSerializedDecalTarget t)
     {
       var b = Current().Data?.BaseDecalValues;
       for (var i = 0; b != null && i < b.Count; i++)
@@ -1987,7 +2055,7 @@ internal static partial class Studio
         t.BodyPartMask = DecalPlace.OnlyClickedPart();
         t.MaterialTypeMask = (MaskFlag32)LightsMask();
       }
-      DecalPlace.FitDepth(t);
+      DecalPlace.FitDepth(t, true);
       Rebake();
       return $"Moved {Name(Picked)}";
     }
@@ -2093,7 +2161,7 @@ internal static partial class Studio
       made.DecalStyleIdentifier = CopyOwnType(w.DecalValues, style, made.TargetIdentifier) ?? style;
       made.Position = position;
       made.Rotation = rotation;
-      DecalPlace.FitDepth(made);
+      DecalPlace.FitDepth(made, true);
       list.Add(made);
       Picked = list.Count - 1;
       DecalStore.Touch(w, archetype);

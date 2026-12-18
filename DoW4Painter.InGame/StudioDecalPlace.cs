@@ -712,7 +712,7 @@ internal static partial class Studio
         var from = t.Position;
         t.Position = new Vector3(hit.P.X, hit.P.Y, hit.P.Z);
         t.Rotation = Quaternion.LookRotation(forward, up.normalized);
-        FitDepth(t);
+        FitDepth(t, true);
         landed.Add((hit.P, size));
         names.Add($"{t.TargetIdentifier} moved {(t.Position - from).magnitude:0.0} m to part {hit.Body}/{hit.Material}");
         moved++;
@@ -749,7 +749,47 @@ internal static partial class Studio
     /// (Andreas, Dec 10: the aquila "still applies at the back of the neck"). The surface counted: triangles within the
     /// decal's width and height, on the parts its masks keep, facing it within 60 degrees (the side the surface under its
     /// centre faces). Depth from the nearest to the farthest of them, plus a centimetre each way.</summary>
-    internal static void FitDepth(ArmyPainterSerializedDecalTarget t)
+    /// <summary>Where each place's surface sat from its box's centre at its last fit (metres along its facing, In and Out
+    /// left out): the next fit (a resize, a nudge, a turn) keeps to that surface. Cleared with the model.</summary>
+    static readonly Dictionary<IntPtr, float> Anchors = new();
+
+    /// <summary>The depth of surface under a decal (metres) from which FitDepth keeps only the surface near its centre.</summary>
+    internal const float DeepCut = 1f;
+
+    /// <summary>The least depth FitDepth gives a box (metres); the game's own places are 60 cm deep.</summary>
+    internal const float MinDepth = 0.15f;
+
+    /// <summary>Dev bridge "decalprobe": what FitDepth saw, when set.</summary>
+    static List<string>? _trace;
+
+    /// <summary>Dev bridge "decalprobe": FitDepth's view of a place (the line through its centre, the surface it counts),
+    /// with the place left as it was.</summary>
+    internal static string Probe(ArmyPainterSerializedDecalTarget t)
+    {
+      var (p, s) = (t.Position, t.Scale);
+      var had = Anchors.TryGetValue(t.Pointer, out var a);
+      _trace = new();
+      try
+      {
+        FitDepth(t);
+        _trace.Add($"fit: centre moves {(Quaternion.Inverse(t.Rotation) * (t.Position - p)).z * 100f:0.0} cm, depth {t.Scale.z * 100f:0.0} cm");
+        return string.Join("\n", _trace);
+      }
+      finally
+      {
+        _trace = null;
+        t.Position = p;
+        t.Scale = s;
+        if (had)
+        {
+          Anchors[t.Pointer] = a;
+        }
+      }
+    }
+
+    /// <summary>The place's box fitted in depth to the surface under it. atCentre: the centre was just put on a clicked
+    /// point of the model, so that is the surface.</summary>
+    internal static void FitDepth(ArmyPainterSerializedDecalTarget t, bool atCentre = false)
     {
       var model = Model;
       if (model == null || Mathf.Abs(t.Scale.x) < 1e-4f || Mathf.Abs(t.Scale.y) < 1e-4f)
@@ -760,6 +800,7 @@ internal static partial class Studio
       {
         Binds.Clear();
         Shapes.Clear();
+        Anchors.Clear();
         _spotOn = null;
         _spotFor = IntPtr.Zero;
         _bindFor = model;
@@ -799,34 +840,97 @@ internal static partial class Studio
         {
           shapes.Add(shape);
           partsOf.Add(Parts.PartLookup(smr.sharedMesh.name.Replace(" Instance", "")));
+          _trace?.Add($"mesh {shapes.Count - 1}: {smr.name} ({smr.sharedMesh.name}), {shape.T.Length / 3} triangles");
         }
       }
-      // Which way the surface under the centre faces the projector (the game's places face into the surface or out of it).
-      var side = 0f;
-      var nearest = float.MaxValue;
-      // The depth of that surface along the decal's facing (0: through the centre).
-      var surface = 0f;
-      foreach (var (v, tr, n, _) in shapes)
+      // The surface under the centre: where the decal's facing line through its centre meets its own parts, and which way
+      // that surface faces the projector (the game's places face into the surface or out of it). The surface nearest the
+      // centre used to be it, but a box centred in a deep column (an Intercessor's backpack: the plate, then its insides)
+      // has an inside face nearest its centre, so the next resize fitted the box there: small decals vanished, the box
+      // walked 30 cm into the backpack over a few resizes, and Out took a click per centimetre (Dan [RC], Dec 17, with a
+      // clip). Now: the surface the last fit used (or the clicked point's), else the nearer outer end of the line.
+      var size = Mathf.Max(Mathf.Abs(t.Scale.x), Mathf.Abs(t.Scale.y));
+      const float far = 100f;
+      float? expect = atCentre ? 0f : Anchors.TryGetValue(t.Pointer, out var was) ? was - Decals.SinkFor(t) : null;
+      var tolerance = Mathf.Max(0.05f, 0.25f * size);
+      (float Surface, float Side)? Under(V3 at, float? expect, bool trace)
       {
-        for (var i = 0; i + 2 < tr.Length; i += 3)
+        float near = float.MaxValue, nearSide = 0f, nearZ = 0f;
+        float first = float.MaxValue, last = float.MinValue;
+        for (var si = 0; si < shapes.Count; si++)
         {
-          if (Ray3(centre - f * 0.5f, f, v[tr[i]], v[tr[i + 1]], v[tr[i + 2]], out var d, out _, out _) && MathF.Abs(d - 0.5f) < nearest)
+          var (v, tr, n, uv) = shapes[si];
+          var partOf = partsOf[si];
+          for (var i = 0; i + 2 < tr.Length; i += 3)
           {
-            nearest = MathF.Abs(d - 0.5f);
-            surface = d - 0.5f;
-            side = V3.Dot(n[tr[i]] + n[tr[i + 1]] + n[tr[i + 2]], -f) >= 0 ? 1f : -1f;
+            if (!Ray3(at - f * far, f, v[tr[i]], v[tr[i + 1]], v[tr[i + 2]], out var d, out var bu, out var bv))
+            {
+              continue;
+            }
+            var hp = uv.Length == v.Length ? partOf(uv[tr[i]] * (1 - bu - bv) + uv[tr[i + 1]] * bu + uv[tr[i + 2]] * bv) : null;
+            var masked = hp is { } hitPart && (((skipBody >> hitPart.x) & 1) != 0 || ((skipMaterial >> hitPart.y) & 1) != 0);
+            var z = d - far;
+            var facing = V3.Dot(n[tr[i]] + n[tr[i + 1]] + n[tr[i + 2]], -f) >= 0 ? 1f : -1f;
+            if (trace && _trace != null && MathF.Abs(z) < 1.5f)
+            {
+              _trace.Add($"line hit {z * 100f:0.0} cm, {(facing > 0 ? "facing" : "away")}, mesh {si} tri {i / 3}, part {hp?.ToString() ?? "-"}{(masked ? " (masked)" : "")}");
+            }
+            if (masked)
+            {
+              continue;
+            }
+            if (expect is { } e && MathF.Abs(z - e) < near)
+            {
+              near = MathF.Abs(z - e);
+              nearZ = z;
+              nearSide = facing;
+            }
+            if (facing > 0 && z < first)
+            {
+              first = z;
+            }
+            if (facing < 0 && z > last)
+            {
+              last = z;
+            }
           }
         }
+        if (expect != null && near <= tolerance)
+        {
+          return (nearZ, nearSide);
+        }
+        if (first < float.MaxValue && (last == float.MinValue || MathF.Abs(first) <= MathF.Abs(last)))
+        {
+          return (first, 1f);
+        }
+        return last > float.MinValue ? (last, -1f) : null;
       }
-      if (side == 0f)
+      if (Under(centre, expect, true) is not { } under)
       {
         return;
       }
-      float zmin = float.MaxValue, zmax = float.MinValue;
+      var (surface, side) = under;
+      _trace?.Add($"size {size * 100f:0} cm, expect {(expect is { } ex ? $"{ex * 100f:0.0} cm" : "none")}, surface {surface * 100f:0.0} cm, side {side}");
+      // The game's own places keep the game's box: its depth, and its centre as far behind the surface as the game put
+      // it. Fitted like a free decal, the Intercessor's shoulder icon drew nothing at 10 cm and lost its top at 40 cm,
+      // while the game's box drew it at both (Dec 17 tests); free decals draw with the fit below.
+      if (!t.TargetIdentifier.StartsWith(FreePrefix) && Decals.Default(t) is { } home && Mathf.Abs(home.Scale.z) > 1e-4f
+        && Under(new V3(home.Position.x, home.Position.y, home.Position.z), null, false) is { } homeUnder)
+      {
+        var keep = homeUnder.Surface;
+        var to = surface - keep;
+        t.Position += t.Rotation * new Vector3(0, 0, to + Decals.SinkFor(t));
+        Anchors[t.Pointer] = keep;
+        t.Scale = new Vector3(t.Scale.x, t.Scale.y, Mathf.Abs(home.Scale.z));
+        _trace?.Add($"game place: the game's box keeps the surface {keep * 100f:0.0} cm from its centre, {Mathf.Abs(home.Scale.z) * 100f:0} cm deep");
+        return;
+      }
+      var groups = _trace != null ? new Dictionary<string, (int N, float Lo, float Hi)>() : null;
+      float zmin = float.MaxValue, zmax = float.MinValue, looseMin = float.MaxValue, looseMax = float.MinValue;
       // The same, counting only surface within a quarter of the decal's size of the one under its centre: plates behind
       // plates on God Machines' Titans gave boxes metres deep (a 1.5 m decal 4.5 m deep), and those didn't draw at all
       // (Dec 16: the Warhound's head and leg plates; a 0.3 m deep one on its carapace drew).
-      var reach = Mathf.Max(0.05f, 0.25f * Mathf.Max(Mathf.Abs(t.Scale.x), Mathf.Abs(t.Scale.y)));
+      var reach = Mathf.Max(0.05f, 0.25f * size);
       float nearMin = float.MaxValue, nearMax = float.MinValue;
       var counted = 0;
       for (var si = 0; si < shapes.Count; si++)
@@ -846,7 +950,8 @@ internal static partial class Studio
             continue;
           }
           var nn = n[tr[i]] + n[tr[i + 1]] + n[tr[i + 2]];
-          if (nn.LengthSquared() < 1e-12f || V3.Dot(V3.Normalize(nn), -f * side) < 0.5f)
+          var toward = nn.LengthSquared() < 1e-12f ? -1f : V3.Dot(V3.Normalize(nn), -f * side);
+          if (toward <= 0f)
           {
             continue;
           }
@@ -870,8 +975,21 @@ internal static partial class Studio
             lo = Math.Min(lo, zc);
             hi = Math.Max(hi, zc);
           }
+          // Steeper surface (facing the decal's side, more than 60 degrees off): only where the front face goes.
+          looseMin = Math.Min(looseMin, lo);
+          looseMax = Math.Max(looseMax, hi);
+          if (toward < 0.5f)
+          {
+            continue;
+          }
           zmin = Math.Min(zmin, lo);
           zmax = Math.Max(zmax, hi);
+          if (groups != null)
+          {
+            var key = $"mesh {si} part {(uv.Length == v.Length ? partOf((uv[tr[i]] + uv[tr[i + 1]] + uv[tr[i + 2]]) / 3f)?.ToString() ?? "-" : "-")}";
+            var g = groups.TryGetValue(key, out var was2) ? was2 : (N: 0, Lo: float.MaxValue, Hi: float.MinValue);
+            groups[key] = (g.N + 1, Math.Min(g.Lo, lo), Math.Max(g.Hi, hi));
+          }
           if (hi >= surface - reach && lo <= surface + reach)
           {
             nearMin = Math.Min(nearMin, Math.Max(lo, surface - reach));
@@ -880,22 +998,50 @@ internal static partial class Studio
           counted++;
         }
       }
+      foreach (var (key, g) in groups ?? new())
+      {
+        _trace!.Add($"counted {key}: {g.N} triangles, {g.Lo * 100f:0.0} to {g.Hi * 100f:0.0} cm");
+      }
       if (counted == 0)
       {
         return;
       }
       const float margin = 0.01f;
-      // Deeper than the decal is wide: only the surface near the one under the centre.
-      if (zmax - zmin > Mathf.Max(Mathf.Abs(t.Scale.x), Mathf.Abs(t.Scale.y)) && nearMax >= nearMin)
+      // Deeper than a metre and than the decal is wide (God Machines' Titans, Dec 16): only the surface near the one under
+      // the centre. Not on anything smaller: a box the size of a unit's depth draws fine, as before 0.11.0.
+      if (zmax - zmin > Mathf.Max(DeepCut, size) && nearMax >= nearMin)
       {
         Plugin.Logger.LogInfo($"Decal depth: {(zmax - zmin) * 100f:0} cm of surface under the decal, kept to {(nearMax - nearMin) * 100f:0} cm around the spot");
         zmin = nearMin;
         zmax = nearMax;
       }
+      // The game draws a decal only on surface between its box's front face and its centre, whichever way the place
+      // faces (Dec 17 tests on an Intercessor's backpack plate, 5 cm decal, 15 cm box: centre 5 cm behind the plate draws,
+      // on it or 5 cm in front of it draws nothing). A box centred on a thin surface (a small decal on a flat plate) cut
+      // it in half and drew nothing or a sliver: Dan [RC]'s small backpack decals (Dec 17). So: centred as before when
+      // that puts the centre behind the surface under the decal, else just behind it; the front face 1 cm in front of
+      // the outermost surface, steeper surface included up to half the decal's size further out (the game draws on it
+      // too: a resized shoulder icon lost the top of its picture where the pad curves over, Dec 17); at least 15 cm deep.
+      var outer = side > 0
+        ? Math.Min(zmin, Math.Max(looseMin, zmin - 0.5f * size))
+        : Math.Max(zmax, Math.Min(looseMax, zmax + 0.5f * size));
+      _trace?.Add($"counted {zmin * 100f:0.0} to {zmax * 100f:0.0} cm, steeper from {looseMin * 100f:0.0} to {looseMax * 100f:0.0} cm, outer {outer * 100f:0.0} cm");
       var mid = 0.5f * (zmin + zmax);
-      // Centred on the surface, then pushed in or out as far as In and Out put it.
+      if (nearMax >= nearMin)
+      {
+        var behind = (side > 0 ? nearMax : nearMin) + side * margin;
+        if ((mid - behind) * side < 0)
+        {
+          mid = behind;
+        }
+      }
+      var front = outer - side * margin;
+      var half = Mathf.Max(MathF.Abs(mid - front), 0.5f * MinDepth);
+      mid = front + side * half;
+      // Then pushed in or out as far as In and Out put it.
       t.Position += t.Rotation * new Vector3(0, 0, mid + Decals.SinkFor(t));
-      t.Scale = new Vector3(t.Scale.x, t.Scale.y, Mathf.Max(zmax - zmin + 2 * margin, 0.03f));
+      Anchors[t.Pointer] = surface - mid;
+      t.Scale = new Vector3(t.Scale.x, t.Scale.y, 2 * half);
     }
 
     /// <summary>For the dev bridge: how far each of the game's decal places sits from the mesh as modelled (a check that
