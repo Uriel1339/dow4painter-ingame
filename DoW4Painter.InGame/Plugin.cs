@@ -19,7 +19,7 @@ namespace DoW4Painter.InGame;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.12.0";
+  public const string Version = "0.12.1";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
