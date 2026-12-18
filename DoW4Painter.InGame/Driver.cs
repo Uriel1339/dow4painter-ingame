@@ -155,8 +155,11 @@ internal class Driver : MonoBehaviour
       var ui = SchemeExtras.BattleHook.Manager?.UiStateMachine?.CurrentStateId ?? "";
       var any = ui == "" || OldScans;
       Perf.SetScreen(ui);
-      Session.Tick();
-      Guard(() => Studio.EditWatch.Tick(ui));
+      Timed(Perf.CheckSession, () =>
+      {
+        Session.Tick();
+        Studio.EditWatch.Tick(ui);
+      });
       // No screen name yet (the game starting, a minute or more): the scans find nothing there, so every 5 s instead of
       // twice a second (Dan [RC]'s report, Dec 14: 52 ms twice a second while his game started).
       var blind = ui == "" && !OldScans;
@@ -209,14 +212,14 @@ internal class Driver : MonoBehaviour
         _lastCode = "";
         return;
       }
-      Guard(WatchNewCode);
-      Guard(PaletteSection.Tick);
-      Guard(ColorLibrary.Tick);
-      Guard(StudioPanel.Tick);
-      Guard(SchemeCopy.TilesTick);
-      Guard(PatternTiles.Tick);
+      Timed(Perf.CheckNewCode, WatchNewCode);
+      Timed(Perf.CheckPalette, PaletteSection.Tick);
+      Timed(Perf.CheckColorLibrary, ColorLibrary.Tick);
+      Timed(Perf.CheckStudio, StudioPanel.Tick);
+      Timed(Perf.CheckSchemeTiles, SchemeCopy.TilesTick);
+      Timed(Perf.CheckPatternTiles, PatternTiles.Tick);
       _studioOpen = true;
-      Guard(NativePanel.Tick);
+      Timed(Perf.CheckNativePanel, NativePanel.Tick);
       if (BrowserPanel.Visible)
       {
         BrowserPanel.Reposition();

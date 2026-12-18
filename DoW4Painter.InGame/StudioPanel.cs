@@ -79,7 +79,7 @@ internal static class StudioPanel
   static TextMeshProUGUI? _decalToggleLabel;
   static TextMeshProUGUI? _decalResetLabel, _decalMoveLabel, _decalPlaceLabel, _decalSymbolLabel, _decalHint;
   static Image? _decalSymbol;
-  static TextMeshProUGUI? _decalUndoLabel, _decalRingLabel, _decalTileLabel, _decalSizeLabel, _decalFinishLabel, _animeLabel, _animeComicLabel, _animeRimLabel, _animeScopeLabel;
+  static TextMeshProUGUI? _decalUndoLabel, _decalRingLabel, _decalTileLabel, _decalSizeLabel, _decalLayerLabel, _decalFinishLabel, _animeLabel, _animeComicLabel, _animeRimLabel, _animeScopeLabel;
   static TextMeshProUGUI? _backgroundLabel, _lampLabel, _lampColourLabel, _painterLightsLabel;
   static TextMeshProUGUI? _armyTypeLabel;
   static TextMeshProUGUI? _symbolArmyLabel, _decalCopyLabel, _pasteModeLabel;
@@ -131,20 +131,32 @@ internal static class StudioPanel
       Build();
     }
     // Out of the way while the Painter's scheme list or a pop-up is open.
-    var cover = ListOpen() || PopUps.Open;
-    _root!.SetActive(!cover);
-    Place();
-    // A new model: its own animations; a hidden model stays hidden when the Painter loads another one.
-    Studio.Pose.Refresh();
-    Studio.DecalStore.Tick();
-    Studio.Anime.Tick();
-    Studio.PhotoStudio.Tick();
-    AutoParts.Tick();
-    if (Studio.Parade.ModelHidden)
+    using (Perf.Measure(Perf.PanelCover))
     {
-      Studio.Parade.ShowModel(false);
+      var cover = ListOpen() || PopUps.Open;
+      _root!.SetActive(!cover);
     }
-    Refresh();
+    using (Perf.Measure(Perf.PanelPlace))
+    {
+      Place();
+    }
+    // A new model: its own animations; a hidden model stays hidden when the Painter loads another one.
+    using (Perf.Measure(Perf.PanelModel))
+    {
+      Studio.Pose.Refresh();
+      Studio.DecalStore.Tick();
+      Studio.Anime.Tick();
+      Studio.PhotoStudio.Tick();
+      AutoParts.Tick();
+      if (Studio.Parade.ModelHidden)
+      {
+        Studio.Parade.ShowModel(false);
+      }
+    }
+    using (Perf.Measure(Perf.PanelRefresh))
+    {
+      Refresh();
+    }
   }
 
   internal static void Hide()
@@ -777,6 +789,28 @@ internal static class StudioPanel
     Btn(decalSize, "Bigger", () => Studio.Decals.Act(i => Studio.Decals.Resize(i, Studio.Decals.SizeStep)), 0, Look.Normal);
     Btn(decalSize, "-5°", () => Studio.Decals.Act(i => Studio.Decals.Turn(i, -Studio.Decals.TurnStep)), 40, Look.Normal);
     Btn(decalSize, "+5°", () => Studio.Decals.Act(i => Studio.Decals.Turn(i, Studio.Decals.TurnStep)), 40, Look.Normal);
+    // Flip in place (Andreas, Dec 18): one click mirrors the symbol where it is.
+    var decalFlip = Row(decals, 26);
+    var flipX = Btn(decalFlip, "Flip left-right", () => Say(Studio.Decals.Flip(true)), 0, Look.Normal);
+    Tip(flipX.img, "Mirror the picked decal where it is:\nleft and right swap. Click again to undo.");
+    var flipY = Btn(decalFlip, "Flip upside down", () => Say(Studio.Decals.Flip(false)), 0, Look.Normal);
+    Tip(flipY.img, "Mirror the picked decal where it is:\ntop and bottom swap. Click again to undo.");
+    // Layers (Andreas, Dec 18): where decals overlap, the higher layer lies on top.
+    var decalLayer = Row(decals, 26);
+    var layerDown = Btn(decalLayer, "Send back", () => Say(Studio.Decals.LayerBy(-1)), 0, Look.Normal);
+    Tip(layerDown.img, "One layer down: where decals overlap,\nthe ones above cover this one.");
+    _decalLayerLabel = Label(decalLayer, "", 12, TextColor, TextAlignmentOptions.Center);
+    _decalLayerLabel.enableWordWrapping = false;
+    _decalLayerLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Width(_decalLayerLabel.gameObject, 84);
+    var layerUp = Btn(decalLayer, "Bring forward", () => Say(Studio.Decals.LayerBy(1)), 0, Look.Normal);
+    Tip(layerUp.img, "One layer up: where decals overlap,\nthis one covers the ones below.");
+    // Copies of the picked decal, placed by a click (Andreas, Dec 18: link a new decal to an existing one).
+    var decalCopyAdd = Row(decals, 26);
+    var linkedAdd = Btn(decalCopyAdd, "Add a linked copy", () => Studio.DecalPlace.Arm("linked"), 0, Look.Normal);
+    Tip(linkedAdd.img, "Click the model to add a copy of the picked decal\nthat shares its symbol and colours (recolour one, both change).");
+    var copyAdd = Btn(decalCopyAdd, "Add a copy", () => Studio.DecalPlace.Arm("copy"), 0, Look.Normal);
+    Tip(copyAdd.img, "Click the model to add a copy of the picked decal\nwith colours of its own.");
     var decalShow = Row(decals, 26);
     Btn(decalShow, "In", () => Studio.Decals.Sink(1), 0, Look.Normal);
     Btn(decalShow, "Out", () => Studio.Decals.Sink(-1), 0, Look.Normal);
@@ -826,6 +860,9 @@ internal static class StudioPanel
     var copyRow = Row(decals, 26);
     Btn(copyRow, "Copy", () => Say(Studio.Decals.Copy()), 0, Look.Normal);
     Btn(copyRow, "Paste", () => Say(Studio.Decals.Paste()), 0, Look.Normal);
+    // Link (Dan [RC], Dec 18): the picked decal shares the copied decal's type, so both count as one when painting.
+    var linkBtn = Btn(copyRow, "Link", () => Say(Studio.Decals.Link()), 0, Look.Normal);
+    Tip(linkBtn.img, "Link the picked decal to the copied one (any unit of this scheme):\nthey share one symbol and one set of colours. Unlink separates them.");
     var pasteAllRow = Row(decals, 26);
     Btn(pasteAllRow, "Paste on all decals like it", () => Say(Studio.Decals.PasteOnAllLikeIt()), 0, Look.Normal);
     var pasteModeRow = Row(decals, 26);
@@ -1438,6 +1475,7 @@ internal static class StudioPanel
     _animeRimLabel!.text = Studio.Anime.RimLabel;
     _animeScopeLabel!.text = Studio.Anime.ScopeLabel;
     _decalSizeLabel!.text = Studio.Decals.SizeText;
+    _decalLayerLabel!.text = Studio.Decals.LayerText;
     _decalUndoLabel.color = undos > 0 ? TextColor : Muted;
     _decalMoveLabel!.text = Studio.DecalPlace.Armed == "move" ? "Click the model…" : "Move to click";
     _decalMoveLabel.color = Studio.DecalPlace.Armed == "move" ? Gold : TextColor;
@@ -1485,6 +1523,54 @@ internal static class StudioPanel
       _sayUntil = 0;
       _status.text = Studio.Parade.Busy ? Studio.Parade.Activity : "";
     }
+  }
+
+  /// <summary>Dev: what each part of Refresh costs (ms over 5 runs each), slowest first.</summary>
+  internal static string PerfPanel()
+  {
+    var parts = new (string, Action)[]
+    {
+      ("FileDiffersOf", () => Studio.DecalStore.FileDiffersOf(SchemeExtras.Current)),
+      ("RefreshEffects", RefreshEffects), ("RefreshMods", RefreshMods),
+      ("Parts.ListText", () => _ = Studio.Parts.ListText), ("Parts.BodyText", () => _ = Studio.Parts.BodyText), ("Parts.KindText", () => _ = Studio.Parts.KindText),
+      ("Decals.PickedName", () => _ = Studio.Decals.PickedName), ("Decals.PickedIsFree", () => _ = Studio.Decals.PickedIsFree),
+      ("Decals.SymbolName", () => _ = Studio.Decals.SymbolName), ("Decals.SymbolSprite", () => _ = Studio.Decals.SymbolSprite),
+      ("Decals.Hint", () => _ = Studio.Decals.Hint), ("Decals.ArmyTypeName", () => _ = Studio.Decals.ArmyTypeName),
+      ("Decals.SymbolArmyText", () => _ = Studio.Decals.SymbolArmyText), ("Decals.PasteModeText", () => _ = Studio.Decals.PasteModeText),
+      ("Decals.CopyText", () => _ = Studio.Decals.CopyText), ("Decals.UndoCount", () => _ = Studio.Decals.UndoCount),
+      ("Decals.TilingText", () => _ = Studio.Decals.TilingText), ("DecalFinish.Text", () => _ = Studio.DecalFinish.Text),
+      ("Decals.SizeText", () => _ = Studio.Decals.SizeText), ("Decals.LayerText", () => _ = Studio.Decals.LayerText),
+      ("Decals.Hidden", () => _ = Studio.Decals.Blocked == "" && Studio.Decals.Hidden(Studio.Decals.Picked)),
+      ("Anime", () => { _ = Studio.Anime.Label; _ = Studio.Anime.ComicLabel; _ = Studio.Anime.RimLabel; _ = Studio.Anime.ScopeLabel; }),
+      ("PhotoStudio", () => { _ = Studio.PhotoStudio.BackgroundText; _ = Studio.PhotoStudio.PickedText; _ = Studio.PhotoStudio.ColourText; _ = Studio.PhotoStudio.PainterLightsText; }),
+      ("PatternSize", () => { PatternSize.Tick(); _ = PatternSize.Text; _ = PatternSize.Position; }),
+      ("Pose/Parade", () => { _ = Studio.Pose.Name; _ = Studio.Pose.Progress; _ = Studio.Parade.Formation; _ = Studio.Riders.Label; _ = Studio.Pod.Label; }),
+      ("Tilt/Titan/RemForge", () => { _ = Studio.Tilt.Label; _ = Studio.Tilt.LiftText; _ = Studio.TitanSize.Available; _ = Studio.TitanSize.Label; _ = RemForgePanel.Showing; _ = RemForgePanel.Label; }),
+      ("SiteUpdate", () => { _ = Studio.SiteUpdate.Show; }),
+      ("BattleLight", () => _ = Studio.BattleLight.List),
+      ("Tuners", () => { foreach (var (_, _, position, text) in Tuners) { _ = position(); _ = text(); } }),
+      ("Scenes/Effects/Diorama", () => { _ = Studio.Scenes.Current; _ = Studio.Effects.GroupName; _ = Studio.Effects.Current; _ = Studio.Diorama.Current; }),
+      ("Refresh (all)", Refresh),
+    };
+    var rows = new List<(double ms, string name)>();
+    foreach (var (name, a) in parts)
+    {
+      var sw = System.Diagnostics.Stopwatch.StartNew();
+      try
+      {
+        for (var i = 0; i < 5; i++)
+        {
+          a();
+        }
+      }
+      catch (Exception e)
+      {
+        rows.Add((-1, name + " threw " + e.GetType().Name));
+        continue;
+      }
+      rows.Add((sw.Elapsed.TotalMilliseconds / 5, name));
+    }
+    return string.Join("\n", rows.OrderByDescending(r => r.ms).Select(r => $"{r.ms,8:0.000} ms  {r.name}"));
   }
 
   /// <summary>Dev: the effects grid shown and built now; how many names it holds.</summary>

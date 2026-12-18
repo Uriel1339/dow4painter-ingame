@@ -410,6 +410,8 @@ internal static class DevBridge
         return $"mask clean: islands under {MaskClean.MinIsland} texels merge, on Titans under {MaskClean.TitanMinIsland} (masks cleaned again when the unit is shown again)";
       case "decalnames":
         return DecalNames.State();
+      case "perfpanel":
+        return StudioPanel.PerfPanel();
       case "hover":
       {
         // hover none: the scene's hovered part set to (-1, -1) and the outline redrawn; hover clear: every outline
@@ -769,9 +771,13 @@ internal static class DevBridge
       case "decalconfig": return Studio.Decals.DescribeConfig();
       case "decalpack": return Studio.DecalStore.PackTest(arg);
       case "decalmirror": return Studio.Decals.MirrorCopy();
+      // Flip the picked decal in place: x (left-right) or y (upside down), as the panel's buttons.
+      case "flipdecal": return Studio.Decals.Flip(arg != "y");
       // Copy / paste / unlink and the symbol filter by army (Dan [RC], Dec 15), as the panel's buttons.
       case "decalcopy": return Studio.Decals.Copy();
       case "decalpaste": return Studio.Decals.Paste();
+      case "decallinkcopied": return Studio.Decals.Link();
+      case "decallayer": return Studio.Decals.LayerBy(int.Parse(arg));
       case "decalpasteall": return Studio.Decals.PasteOnAllLikeIt();
       case "decalpastemode": return Studio.Decals.TogglePasteMode();
       case "decalunlink": return Studio.Decals.Unlink();
@@ -1036,7 +1042,8 @@ internal static class DevBridge
         // click takes it) meets the model
         var xy = arg.Split(' ');
         var at = new Vector2(float.Parse(xy[0]), Screen.height - float.Parse(xy[1]));
-        return Studio.DecalPlace.At(at, xy.Length > 2 && xy[2] == "move") + "\n" + Studio.Decals.Describe();
+        // decalfree x y linked|copy: a copy of the picked decal (as the panel's Add a linked copy / Add a copy)
+        return Studio.DecalPlace.At(at, xy.Length > 2 && xy[2] == "move", xy.Length > 2 ? xy[2] : "add") + "\n" + Studio.Decals.Describe();
       }
       case "redeem":
         // redeem <code>: the code in the game's Redeem box and Redeem pressed (as the panel's Copy with AutoRedeem)

@@ -54,6 +54,20 @@ internal static class Perf
   internal static readonly int ScreenCheck = Id("Per frame (In-Game): screen check and Painter panels (twice a second)");
   internal static readonly int PainterTabScan = Id("Per frame (In-Game): Painter tab scan (twice a second, Painter screens only)");
   internal static readonly int CampaignScan = Id("Per frame (In-Game): campaign switches scan (twice a second, campaign screens only)");
+  // The screen check's Painter steps, each on its own line (Dan [RC]'s report, Dec 18: the check took 69 ms twice a second
+  // in the Painter; these say which step).
+  internal static readonly int CheckNewCode = Id("Per frame (In-Game): screen check, new scheme code watch");
+  internal static readonly int CheckPalette = Id("Per frame (In-Game): screen check, palette section");
+  internal static readonly int CheckColorLibrary = Id("Per frame (In-Game): screen check, colour library");
+  internal static readonly int CheckStudio = Id("Per frame (In-Game): screen check, Studio panel");
+  internal static readonly int CheckSchemeTiles = Id("Per frame (In-Game): screen check, scheme copy tiles");
+  internal static readonly int CheckPatternTiles = Id("Per frame (In-Game): screen check, pattern tiles");
+  internal static readonly int CheckNativePanel = Id("Per frame (In-Game): screen check, DoW4Painter.com panel");
+  internal static readonly int CheckSession = Id("Per frame (In-Game): screen check, session and edit watch");
+  internal static readonly int PanelCover = Id("Per frame (In-Game): Studio panel, scheme list and pop-up check");
+  internal static readonly int PanelPlace = Id("Per frame (In-Game): Studio panel, placing");
+  internal static readonly int PanelModel = Id("Per frame (In-Game): Studio panel, model (pose, decal record, anime, photo studio, parts)");
+  internal static readonly int PanelRefresh = Id("Per frame (In-Game): Studio panel, button texts");
   internal static readonly int PainterOpen = Id("Per frame (In-Game): Painter open (panels, keys, Studio)");
   internal static readonly int LateWork = Id("Per frame (In-Game): late update (Painter open only)");
   internal static readonly int ColoursSlot = Id("Hook (In-Game): army colours, battle slot scheme (GetSchemeFromBattleSlotConfig)");

@@ -55,7 +55,7 @@ internal static partial class Studio
         StudioPanel.Say(why);
         return;
       }
-      if ((what == "move" || what == "skip" || what == "only") && !Decals.HasPicked)
+      if ((what == "move" || what == "skip" || what == "only" || what == "copy" || what == "linked") && !Decals.HasPicked)
       {
         StudioPanel.Say("Pick a decal first");
         return;
@@ -64,6 +64,8 @@ internal static partial class Studio
       StudioPanel.ShowBlocker(Armed != "");
       StudioPanel.Say(Armed == "" ? "Cancelled" : Armed == "skip" ? "Click the part the decal should leave out, like the eyes (right-click cancels)"
         : Armed == "only" ? "Click the part the decal should stay on, like a knee pad (right-click cancels)"
+        : Armed == "linked" ? "Click the model where the linked copy goes (right-click cancels)"
+        : Armed == "copy" ? "Click the model where the copy goes (right-click cancels)"
         : "Click the model where the decal goes (right-click cancels)");
     }
 
@@ -88,7 +90,7 @@ internal static partial class Studio
         var what = Armed;
         Armed = "";
         StudioPanel.ShowBlocker(false);
-        StudioPanel.Say(what == "skip" ? Skip(at) : what == "only" ? Only(at) : At(at, what == "move"));
+        StudioPanel.Say(what == "skip" ? Skip(at) : what == "only" ? Only(at) : At(at, what == "move", what));
       }
       _down = left;
     }
@@ -189,7 +191,7 @@ internal static partial class Studio
       return Decals.OnlyPart(part);
     }
 
-    internal static string At(Vector2 screen, bool move)
+    internal static string At(Vector2 screen, bool move, string what = "add")
     {
       var cam = Cam;
       if (cam == null || Model == null)
@@ -197,6 +199,8 @@ internal static partial class Studio
         return "Open the Painter first.";
       }
       var picked = move ? Decals.PickedPlace : null;
+      // A copy of the picked decal ("copy": colours of its own; "linked": its type, shared).
+      var like = what == "copy" || what == "linked" ? Decals.PickedPlace : null;
       // The surface's facing is averaged over the decal's own size (a new one: about the game's 40 cm).
       var reach = picked != null ? Mathf.Clamp(0.5f * Mathf.Max(Mathf.Abs(picked.Scale.x), Mathf.Abs(picked.Scale.y)), 0.05f, 0.6f) : 0.15f;
       var before = LastPart;
@@ -227,7 +231,9 @@ internal static partial class Studio
       {
         rot = picked.Rotation;
       }
-      return move ? Decals.MovePicked(pos, rot) : Decals.AddFree(Style, pos, rot);
+      return move ? Decals.MovePicked(pos, rot)
+        : like != null ? Decals.AddFree(like.DecalStyleIdentifier, pos, rot, like, what == "linked")
+        : Decals.AddFree(Style, pos, rot);
     }
 
     /// <summary>The point and normal, in the decal space (the mesh as modelled), of the model under the ray.</summary>

@@ -472,11 +472,11 @@ internal static partial class Studio
       return key;
     }
 
-    /// <summary>The type a place shows a symbol with: its own type (unlinked first) with that symbol, else a new own type
-    /// for it.</summary>
+    /// <summary>The type a place shows a symbol with: its own type with that symbol (a linked type for every decal linked
+    /// to it: Dan [RC], Dec 18, linked decals "count as the same"; Unlink separates one first), else a new own type.</summary>
     static string? OwnTypeFor(ArmyPainterSchemeDecalValues values, ArmyPainterSerializedDecalTarget t, string archetype, string pickableId)
     {
-      if (Unshared(values, t, archetype, out _) is { } mine && values._definedDecals is { } defined && defined.TryGetValue(mine, out var style) && style != null)
+      if (MineOrNull(t) is { } mine && values._definedDecals is { } defined && defined.TryGetValue(mine, out var style) && style != null)
       {
         style.Identifier = mine;
         style.PickableDecalId = pickableId;
@@ -484,6 +484,9 @@ internal static partial class Studio
       }
       return OwnStyle(values, UniqueKey(values, t.TargetIdentifier, t), pickableId);
     }
+
+    /// <summary>The place's own type (shared or not), null for a game type.</summary>
+    static string? MineOrNull(ArmyPainterSerializedDecalTarget t) => t.DecalStyleIdentifier?.StartsWith(SymbolPrefix) == true ? t.DecalStyleIdentifier : null;
 
     /// <summary>How many other places of the scheme share the picked decal's own type (0: none, or the army's type);
     /// counted at most twice a second (the panel asks every frame).</summary>
@@ -585,7 +588,8 @@ internal static partial class Studio
     // Copy and paste (Dan [RC], Dec 15: seven cross pattée decals, each with colours of its own to set one by one;
     // Andreas: "allow to copy-paste, because chances are you still will need individual colors"): the copied decal's
     // symbol and colours, pasted on the picked decal or on every decal of the scheme that shows the same symbol.
-    sealed record Copied(string Pickable, string Name, int Mask, ArmyPainterDecalColors Colors, bool Override, bool Own);
+    // Style and Scheme: the copied decal's type and scheme, for Link.
+    sealed record Copied(string Pickable, string Name, int Mask, ArmyPainterDecalColors Colors, bool Override, bool Own, string Style, string? Scheme);
     static Copied? _copied;
 
     /// <summary>Paste puts the copied symbol on too (else the colours only).</summary>
@@ -693,8 +697,9 @@ internal static partial class Studio
       var own = t.DecalStyleIdentifier.StartsWith(SymbolPrefix)
         ? DecalStore.OwnColoursOf(Working?.Identifier, t.DecalStyleIdentifier, style.PickableDecalId)
         : style.DecalType != ArmyPainterDecalType.Changeable;
-      _copied = new Copied(pickable, PickableName(pickable), style.ColorOverrideMask, style.OverrideColors, style.AdvancedOverride, own);
-      return $"Copied {_copied.Name}{(own ? " with its colours" : " (army decal colours)")}: pick another decal and Paste";
+      _copied = new Copied(pickable, PickableName(pickable), style.ColorOverrideMask, style.OverrideColors, style.AdvancedOverride, own,
+        t.DecalStyleIdentifier, Working?.Identifier);
+      return $"Copied {_copied.Name}{(own ? " with its colours" : " (army decal colours)")}: pick another decal and Paste or Link";
     }
 
     internal static string TogglePasteMode()
@@ -712,7 +717,8 @@ internal static partial class Studio
       {
         return null;
       }
-      var key = Unshared(values, t, archetype, out _);
+      // A linked decal's type takes the paste for every decal linked to it (Dec 18).
+      var key = MineOrNull(t) is { } own && values._definedDecals?.ContainsKey(own) == true ? own : null;
       if (key == null)
       {
         key = OwnStyle(values, UniqueKey(values, t.TargetIdentifier, t), pickable);
@@ -768,6 +774,52 @@ internal static partial class Studio
       Rebake();
       DecalStore.RefreshSlots();
       return PasteSymbol ? $"Pasted {_copied.Name} with its colours" : $"Pasted the colours of {_copied.Name}";
+    }
+
+    /// <summary>
+    /// Link (Dan [RC], Dec 18: "how do you link decals ... so they count as the same when painting, and so i can add them
+    /// on other models and they count as the same"): the picked decal takes the copied decal's type, on any unit of the
+    /// scheme. Linked decals show one symbol with one set of colours: a change to one reaches all of them until Unlink.
+    /// </summary>
+    internal static string Link()
+    {
+      if (_copied == null)
+      {
+        return "Copy the decal to link to first";
+      }
+      if (Blocked != "" || At(Picked) is not { } t || Working is not { } w || w.DecalValues is not { } values)
+      {
+        return Blocked != "" ? Blocked : "Pick a decal first";
+      }
+      var to = _copied.Style;
+      if (_copied.Scheme != w.Identifier || values._definedDecals is not { } defined || !defined.TryGetValue(to, out var style) || style == null)
+      {
+        return "The copied decal is in another scheme: copy a decal of this scheme";
+      }
+      // Own types and the army decal's type; a slot's game type (battle role) sets its symbol per squad.
+      if (!to.StartsWith(SymbolPrefix) && style.DecalType != ArmyPainterDecalType.Changeable)
+      {
+        return "The copied decal has its slot's own game type: give it its own colours, Copy it again, then Link";
+      }
+      var from = t.DecalStyleIdentifier;
+      if (from == to)
+      {
+        return $"Already linked to the copied decal ({Users(values, to, t)} other decal(s))";
+      }
+      Changing(Picked);
+      var archetype = Scene?._archetype?.Identifier ?? "";
+      t.DecalStyleIdentifier = to;
+      t.CustomStencilPattern = "";
+      DecalStore.Restyled(w, archetype, t.TargetIdentifier, from, to);
+      // The picked decal's own type, if nothing uses it now (Undo puts it back).
+      if (from.StartsWith(SymbolPrefix) && !UsedElsewhere(from))
+      {
+        defined.Remove(from);
+      }
+      Plugin.Logger.LogInfo($"Decals: {archetype} {t.TargetIdentifier} linked from {from} to {to}");
+      Rebake();
+      DecalStore.RefreshSlots();
+      return $"Linked to {Users(values, to, t)} other decal(s) showing {_copied.Name}: a symbol or colour change reaches all of them (Unlink separates one)";
     }
 
     /// <summary>Paste on every decal of the scheme (all units) that shows the same symbol as the picked one.</summary>
@@ -1660,6 +1712,31 @@ internal static partial class Studio
       return SizeText;
     }
 
+    /// <summary>The picked decal mirrored where it is, across (x: left and right swap) or up and down (y) (Andreas, Dec 18:
+    /// "flips right where it is ... a single button instead of having to click a ton of the rotation"). The game projects
+    /// the symbol through the place's box, so a negative width or height draws it mirrored; the box stays put.</summary>
+    internal static string Flip(bool across)
+    {
+      if (Blocked != "" || Hidden(Picked) || Changing(Picked) is not { } t)
+      {
+        return Blocked != "" ? Blocked : Hidden(Picked) ? "Show the decal first" : "Pick a decal first";
+      }
+      var s = t.Scale;
+      t.Scale = across ? new Vector3(-s.x, s.y, s.z) : new Vector3(s.x, -s.y, s.z);
+      Rebake();
+      return FlipText;
+    }
+
+    internal static string FlipText => PickedPlace is { } p && !Hidden(Picked)
+      ? (p.Scale.x < 0, p.Scale.y < 0) switch
+      {
+        (true, true) => "Flipped left-right and upside down",
+        (true, false) => "Flipped left-right",
+        (false, true) => "Flipped upside down",
+        _ => "Not flipped",
+      }
+      : "";
+
     internal static string SizeText => PickedPlace is { } p && !Hidden(Picked)
       ? $"{Mathf.Abs(p.Scale.x) * 100:0} cm wide, {Mathf.Abs(p.Scale.y) * 100:0} cm tall"
       : "Size";
@@ -1943,7 +2020,24 @@ internal static partial class Studio
       return result;
     }
 
-    static IEnumerable<(string Army, ArmyPainterDecalTarget Target)> ConfigTargets(string archetype)
+    // The game's decal places per unit type, kept: the look through every loaded object took 50 ms, and the Studio panel
+    // asked twice a second for the picked decal's name (Dan [RC]'s report, Dec 18: 69 ms twice a second in the Painter).
+    // An empty answer (the data not loaded yet) is asked again after 10 s.
+    static readonly Dictionary<string, (List<(string Army, ArmyPainterDecalTarget Target)> List, float At)> ConfigCache = new();
+
+    static List<(string Army, ArmyPainterDecalTarget Target)> ConfigTargets(string archetype)
+    {
+      if (ConfigCache.TryGetValue(archetype, out var hit) && (hit.List.Count > 0 || Time.unscaledTime - hit.At < 10f)
+        && hit.List.All(x => !x.Target.WasCollected))
+      {
+        return hit.List;
+      }
+      var list = ConfigTargetsNow(archetype).ToList();
+      ConfigCache[archetype] = (list, Time.unscaledTime);
+      return list;
+    }
+
+    static IEnumerable<(string Army, ArmyPainterDecalTarget Target)> ConfigTargetsNow(string archetype)
     {
       foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppType.Of<ArmyPainterRootSchemeData>()))
       {
@@ -2137,7 +2231,7 @@ internal static partial class Studio
       return best ?? rotation;
     }
 
-    internal static string AddFree(string style, Vector3 position, Quaternion rotation)
+    internal static string AddFree(string style, Vector3 position, Quaternion rotation, ArmyPainterSerializedDecalTarget? like = null, bool linked = false)
     {
       var (_, list) = Current();
       var archetype = Scene?._archetype?.Identifier ?? "";
@@ -2160,18 +2254,65 @@ internal static partial class Studio
         return "This unit has no decal to copy";
       }
       Snapshot();
-      // A new decal of an own type starts with its own copy of it (one type per decal: Unlink).
-      made.DecalStyleIdentifier = CopyOwnType(w.DecalValues, style, made.TargetIdentifier) ?? style;
+      // A new decal of an own type starts with its own copy of it (one type per decal: Unlink); a linked copy shares it.
+      made.DecalStyleIdentifier = linked ? style : CopyOwnType(w.DecalValues, style, made.TargetIdentifier) ?? style;
       made.Position = position;
       made.Rotation = rotation;
+      // A copy of the picked decal (Andreas, Dec 18: "how to just copy-paste the existing one"): its size, flip, tiling,
+      // bend, symbol and finish.
+      if (like != null)
+      {
+        made.Scale = like.Scale;
+        made.Tiling = like.Tiling;
+        made.BendX = like.BendX;
+        made.BendY = like.BendY;
+        made.CustomStencilPattern = like.CustomStencilPattern;
+        made.UseInvertedColors = like.UseInvertedColors;
+        DecalFinish.CopyTo(archetype, like.TargetIdentifier, like.DecalStyleIdentifier, archetype, made.TargetIdentifier, made.DecalStyleIdentifier);
+      }
       DecalPlace.FitDepth(made, true);
       list.Add(made);
       Picked = list.Count - 1;
       DecalStore.Touch(w, archetype);
       Rebake();
       DecalStore.RefreshSlots();
-      return $"Placed {Words(style)}; move, resize or turn it below";
+      return like == null ? $"Placed {Words(style)}; move, resize or turn it below"
+        : linked ? $"Linked copy placed: it shares the symbol and colours with {Users(w.DecalValues, made.DecalStyleIdentifier, made)} other decal(s)"
+        : "Copy placed, with colours of its own";
     }
+
+    /// <summary>
+    /// The picked decal one layer up (1) or down (-1) among this unit's decals (Andreas, Dec 18: "an option to layer decals
+    /// / control which one is where so ... the heart comes out on top of the check-mark"). The game draws a unit's decals
+    /// one after another in the order of its list, so the last one lies on top where they overlap.
+    /// </summary>
+    internal static string LayerBy(int by)
+    {
+      if (Blocked != "" || Current().Targets is not { } list || At(Picked) is not { } t)
+      {
+        return Blocked != "" ? Blocked : "Pick a decal first";
+      }
+      var to = Picked + by;
+      if (to < 0 || to >= list.Count)
+      {
+        return by > 0 ? "It's on top already" : "It's at the bottom already";
+      }
+      Snapshot();
+      list.RemoveAt(Picked);
+      list.Insert(to, t);
+      Picked = to;
+      if (Working is { } w && Scene?._archetype?.Identifier is { Length: > 0 } archetype)
+      {
+        DecalStore.Touch(w, archetype);
+      }
+      Rebake();
+      DecalStore.RefreshSlots();
+      return LayerText;
+    }
+
+    internal static string LayerText => PickedPlace != null && Count > 0
+      ? $"Layer {Picked + 1}/{Count}{(Count > 1 && Picked == Count - 1 ? " top" : "")}"
+      : "Layer";
 
     /// <summary>
     /// A copy of the picked decal on the unit's other side (Andreas, Dec 13: "I don't see a decal mirroring option"): the
@@ -2390,7 +2531,7 @@ internal static partial class Studio
           for (var i = 0; other != null && i < other.Count && template == null; i++)
           {
             var o = other[i];
-            if (o == null || o.Scale.x <= 0.01f)
+            if (o == null || Mathf.Abs(o.Scale.x) <= 0.01f)
             {
               continue;
             }
@@ -2424,7 +2565,10 @@ internal static partial class Studio
         id = taken ? null : candidate;
       }
       var same = template.DecalStyleIdentifier == style;
-      var size = template.Scale.x > 0.01f ? template.Scale : new Vector3(0.4f, 0.4f, 0.6f);
+      // A flipped template (negative width or height) gives its size only: a new decal starts unflipped.
+      var size = Mathf.Abs(template.Scale.x) > 0.01f
+        ? new Vector3(Mathf.Abs(template.Scale.x), Mathf.Abs(template.Scale.y), Mathf.Abs(template.Scale.z))
+        : new Vector3(0.4f, 0.4f, 0.6f);
       if (!same)
       {
         // Another type's place gives the size only, square: a stripe (Knight Castellan: 10.4 x 1.5, tiled twice) made

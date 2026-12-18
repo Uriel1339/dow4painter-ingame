@@ -127,34 +127,74 @@ internal static class DecalNames
       return t;
     }
     _hovered = null;
-    if (++_frame % 3 != 0 || _module == null || _module.WasCollected)
+    if (++_frame % 3 != 0)
     {
       return null;
     }
-    var slots = _module.PickableDecals?.Slots;
-    if (slots == null)
+    if (_module != null && !_module.WasCollected && _module.PickableDecals?.Slots is { } slots)
     {
-      return null;
-    }
-    // The tiles again after the grid changed (another slot, the tiles the Studio adds).
-    if (slots.Pointer != _tilesFor || slots.Count != _tilesCount)
-    {
-      Tiles.Clear();
-      for (var i = 0; i < slots.Count; i++)
+      // The tiles again after the grid changed (another slot, the tiles the Studio adds).
+      if (slots.Pointer != _tilesFor || slots.Count != _tilesCount)
       {
-        if (slots[i]?.TryCast<DecalTextureInteractable>() is { } tile)
+        Tiles.Clear();
+        for (var i = 0; i < slots.Count; i++)
         {
-          Tiles.Add(tile);
+          if (slots[i]?.TryCast<DecalTextureInteractable>() is { } tile)
+          {
+            Tiles.Add(tile);
+          }
+        }
+        _tilesFor = slots.Pointer;
+        _tilesCount = slots.Count;
+      }
+      if (Hovered(Tiles) is { } hit)
+      {
+        return _hovered = hit;
+      }
+    }
+    return _hovered = Hovered(BasicTiles());
+  }
+
+  // The Basic Painter's decal grid (Dan [RC], Dec 18: "at some moment the decal names disappeared"): a picker of its own,
+  // not the Advanced Painter's module, so its pictures had no names.
+  static readonly List<DecalTextureInteractable> Basic = new();
+  static IntPtr _basicFor;
+  static int _basicCount = -1;
+
+  static List<DecalTextureInteractable> BasicTiles()
+  {
+    var module = Studio.Painter?.DecalModule;
+    var decals = module != null && module.IsActive ? module.DecalPicker?.Decals : null;
+    if (decals == null)
+    {
+      Basic.Clear();
+      _basicFor = IntPtr.Zero;
+      _basicCount = -1;
+      return Basic;
+    }
+    if (decals.Pointer != _basicFor || decals.Count != _basicCount)
+    {
+      Basic.Clear();
+      for (var i = 0; i < decals.Count; i++)
+      {
+        if (decals[i]?.TryCast<DecalTextureInteractable>() is { } tile)
+        {
+          Basic.Add(tile);
         }
       }
-      _tilesFor = slots.Pointer;
-      _tilesCount = slots.Count;
+      _basicFor = decals.Pointer;
+      _basicCount = decals.Count;
     }
-    foreach (var tile in Tiles)
+    return Basic;
+  }
+
+  static DecalTextureInteractable? Hovered(List<DecalTextureInteractable> tiles)
+  {
+    foreach (var tile in tiles)
     {
       if (!tile.WasCollected && tile.IsHovered)
       {
-        return _hovered = tile;
+        return tile;
       }
     }
     return null;
@@ -182,7 +222,7 @@ internal static class DecalNames
   internal static string State()
   {
     var t = _hovered;
-    return $"decal names {(On ? "on" : "off")}, {Count} names; hovered: "
+    return $"decal names {(On ? "on" : "off")}, {Count} names; advanced grid {Tiles.Count}, basic grid {BasicTiles().Count} tiles; hovered: "
       + (t == null || t.WasCollected ? "none" : $"{t.DecalDefinition?.TexturePattern} ({t.IsHovered}) -> {HoveredName()}");
   }
 }
