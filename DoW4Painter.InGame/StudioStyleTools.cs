@@ -127,6 +127,11 @@ internal static partial class Studio
     /// <summary>Each frame in the Painter: the label at the cursor, or none.</summary>
     internal static void Tick(Vector2 cursor)
     {
+      // A decal picture under the cursor (Painter's decal grid): its name (DecalNames, [Painter] DecalNames).
+      if (DecalNames.Tick(cursor))
+      {
+        return;
+      }
       var painter = Painter;
       var show = On && Plugin.Cfg.StyleLabel.Value && painter != null && Selecting
         && !StudioPanel.Over(cursor) && !HideUi.On;

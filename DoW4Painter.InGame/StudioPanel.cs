@@ -67,6 +67,7 @@ internal static class StudioPanel
   static GameObject? _decalBlocker;
   static TextMeshProUGUI? _formationLabel;
   static TextMeshProUGUI? _uiLabel;
+  static TextMeshProUGUI? _decalNamesLabel;
   static TextMeshProUGUI? _status;
   static Slider? _timeline;
   static TextMeshProUGUI? _timeLabel;
@@ -91,6 +92,8 @@ internal static class StudioPanel
   static readonly List<(SchemeExtras.Toggle Toggle, TextMeshProUGUI Label)> ModRows = new();
   // The grid's cells (symbol index, -1 the army's own) and the symbol list they were made for.
   static readonly List<(int Symbol, Image Back)> SymbolCells = new();
+  // The symbol grid's names for the hover label (with [Painter] DecalNames on).
+  static readonly List<(RectTransform Rect, string Name)> SymbolTips = new();
   static object? _gridFor;
   static RectTransform? _ring;
   static Image? _ringImage;
@@ -908,6 +911,11 @@ internal static class StudioPanel
     Btn(photo, "UI off (F6)", Studio.HideUi.Toggle, 110, Look.Normal);
     var folder = Row(body, 22);
     Btn(folder, "Open the pictures folder", Studio.Photo.OpenFolder, 0, Look.Link);
+    // Show decal names (Andreas, Dec 18): the name of the decal picture under the mouse; also in MCM ([Painter] DecalNames).
+    var names = Row(body, 26);
+    var namesBtn = Btn(names, DecalNames.Label, DecalNames.Toggle, 0, Look.Normal);
+    _decalNamesLabel = namesBtn.label;
+    Tip(namesBtn.img, "Show decal names: the mouse on a decal picture in the Painter\nshows its name, as dow4painter.com's decal guide lists it.");
 
     var busy = Row(body, 26);
     _busy = busy.gameObject;
@@ -934,6 +942,7 @@ internal static class StudioPanel
         Object.Destroy(_symbolGrid.GetChild(i).gameObject);
       }
       SymbolCells.Clear();
+      SymbolTips.Clear();
       _gridFor = list;
       SymbolCell(-1, null, "Army's own");
       for (var i = 0; i < list.Count; i++)
@@ -978,6 +987,7 @@ internal static class StudioPanel
       Stretch(label.rectTransform, 2);
     }
     SymbolCells.Add((symbol, back));
+    SymbolTips.Add((r, name));
   }
 
   // A mid grey behind the symbols, as the Painter's own decal grid has, so dark and light symbols both show.
@@ -1386,6 +1396,7 @@ internal static class StudioPanel
       : "Picked: " + Studio.Parade.Selected + (Studio.Parade.PickedFromOtherArmy ? " (another army)" : "");
     _modelLabel!.text = Studio.Parade.ModelHidden ? "Show model" : "Hide model";
     _uiLabel!.text = "Picture (F7)";
+    _decalNamesLabel!.text = DecalNames.Label;
     _sceneLabel!.text = "Scene: " + Studio.Scenes.Current;
     _playLabel!.text = Studio.Parade.PickedPlaying ? "Freeze" : "Play";
     _heightLabel!.text = Studio.Parade.HeightUnlocked ? "Height: free" : "Height: locked";
@@ -1592,7 +1603,7 @@ internal static class StudioPanel
     {
       return false;
     }
-    foreach (var (rect, text) in Tips)
+    foreach (var (rect, text) in DecalNames.On ? Tips.Concat(SymbolTips) : Tips)
     {
       if (rect != null && !rect.WasCollected && rect.gameObject.activeInHierarchy && RectTransformUtility.RectangleContainsScreenPoint(rect, cursor, null))
       {

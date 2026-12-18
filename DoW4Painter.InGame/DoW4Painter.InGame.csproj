@@ -80,6 +80,7 @@
   <ItemGroup>
     <!-- Citadel paint colours (ColorLibrary) and the Community Palette's built-in copy (the site serves the same file). -->
     <EmbeddedResource Include="citadel.json" LogicalName="citadel.json" />
+    <EmbeddedResource Include="Resources\decal-names.json" LogicalName="decal-names.json" />
     <EmbeddedResource Include="Resources\patterns\*.png" LogicalName="patterns/%(Filename).png" />
     <EmbeddedResource Include="Resources\dioramas\*.json" LogicalName="dioramas/%(Filename).json" />
     <EmbeddedResource Include="Resources\lights\*.json" LogicalName="lights/%(Filename).json" />

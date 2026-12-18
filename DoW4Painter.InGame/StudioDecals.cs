@@ -669,7 +669,8 @@ internal static partial class Studio
       return _byPattern!.TryGetValue(pattern, out var d) ? d : null;
     }
 
-    static string PickableName(string id) => Pickable(id) is { } d ? SymbolWords(d.TexturePattern ?? id, true) : SymbolWords(id, true);
+    static string PickableName(string id) => Pickable(id) is { } d
+      ? DecalNames.Name(d.TexturePattern ?? id) ?? SymbolWords(d.TexturePattern ?? id, true) : DecalNames.Name(id) ?? SymbolWords(id, true);
 
     /// <summary>Copy: the picked decal's symbol and colours.</summary>
     internal static string Copy()
@@ -1195,7 +1196,9 @@ internal static partial class Studio
       if (_labels == null || _labelsFor != list)
       {
         var plain = list.Select(d => SymbolWords(d.TexturePattern ?? d.Identifier, false)).ToList();
-        _labels = list.Select((d, i) => plain.Count(p => p == plain[i]) > 1 ? SymbolWords(d.TexturePattern ?? d.Identifier, true) : plain[i]).ToList();
+        // The decal guide's names first (DecalNames), else the file name's words.
+        _labels = list.Select((d, i) => DecalNames.Name(d.TexturePattern ?? d.Identifier)
+          ?? (plain.Count(p => p == plain[i]) > 1 ? SymbolWords(d.TexturePattern ?? d.Identifier, true) : plain[i])).ToList();
         _labelsFor = list;
       }
       return index >= 0 && index < _labels.Count ? _labels[index] : "";

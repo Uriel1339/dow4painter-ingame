@@ -60,6 +60,15 @@ public class Plugin : BasePlugin
     }
     try
     {
+      harmony.PatchAll(typeof(DecalNames));
+    }
+    catch (Exception e)
+    {
+      // Optional: without it the Painter's decal pictures show no names on hover.
+      Logger.LogWarning("Decal name hooks unavailable: " + e.Message);
+    }
+    try
+    {
       harmony.PatchAll(typeof(PopUps));
     }
     catch (Exception e)
@@ -223,6 +232,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<string> ModModelNames;
   internal readonly ConfigEntry<bool> TitanFullSize;
   internal readonly ConfigEntry<bool> ExtraUnits;
+  internal readonly ConfigEntry<bool> DecalNames;
   internal readonly ConfigEntry<bool> ShareDecals;
   internal readonly ConfigEntry<string> Backdrop;
   internal readonly ConfigEntry<int> FreeCamVk;
@@ -287,6 +297,7 @@ internal sealed class Settings
     Backdrop = c.Bind("Studio", "Backdrop", "Highland", D("The Painter's scene, loaded when the game starts: Highland (the game's), Iceland or Wasteland.", new AcceptableValueList<string>("Highland", "Iceland", "Wasteland"), Restart));
     ShareDecals = c.Bind("Studio", "ShareDecals", true, "Your decal changes and freehand paint go to dow4painter.com with each scheme code you create, and codes you redeem bring theirs (only the decal data, the paint masks and a random key of this install are sent).");
     ExtraUnits = c.Bind("Painter", "ExtraUnits", true, "Units the game has but doesn't list in the Painter: The Lion with the Space Marines, the Canoptek Scarabs with the Necrons, and the Astra Militarum (Imperial Guard) as a fifth army with a Cadian army base.");
+    DecalNames = c.Bind("Painter", "DecalNames", true, "Show decal names: with the mouse on a decal picture in the Painter (its decal grid and the Studio's symbol grid), a label next to the cursor names it, as dow4painter.com's decal guide does (Salamanders Skull, White Scars, Gear Numeral 14). The Decal names button at the bottom of the Studio panel switches it too.");
     CleanModMasks = c.Bind("Studio", "CleanModMasks", true, "Part masks of mod models (not the game's own, e.g. God Machines' Titans): one-texel specks and holes take the part around them when the Painter loads the model, so the selection outline and the paint follow the parts.");
     ModModelNames = c.Bind("Studio", "ModModelNames", "warlord_", "Model names (start of the name, comma-separated) that are mod models even though they're named like the game's (..._LOD0): their part masks are cleaned too. God Machines names its Titans' parts after their unit type (warlord_..._LOD0); every Titan it lists counts without being named here.");
     TitanFullSize = c.Bind("Studio", "TitanFullSize", false, "God Machines' Titans (Warlord, Reaver, Warhound) at full size in the Painter (true) or smaller, as God Machines shows them (false: Warlord a quarter, Reaver 38 %, Warhound 70 %). Also the Studio's Mods section.");

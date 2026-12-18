@@ -91,6 +91,10 @@ internal static class DevBridge
       }
       case "click":
         return Click(new Vector2(float.Parse(arg), Screen.height - float.Parse(arg2)));
+      case "uihover":
+        // uihover <x> <y>: the game's pointer-enter on the UI at a screen point (from the top left), without the real
+        // mouse; uihover off: pointer-exit on it again.
+        return UiHover(arg == "off" ? null : new Vector2(float.Parse(arg), Screen.height - float.Parse(arg2)));
       case "ui":
         return ListUi(arg);
       case "clickname":
@@ -404,6 +408,8 @@ internal static class DevBridge
         }
         MaskClean.Forget();
         return $"mask clean: islands under {MaskClean.MinIsland} texels merge, on Titans under {MaskClean.TitanMinIsland} (masks cleaned again when the unit is shown again)";
+      case "decalnames":
+        return DecalNames.State();
       case "hover":
       {
         // hover none: the scene's hovered part set to (-1, -1) and the outline redrawn; hover clear: every outline
@@ -2038,6 +2044,39 @@ internal static class DevBridge
     ExecuteEvents.ExecuteHierarchy(go, data, ExecuteEvents.pointerUpHandler);
     var clicked = ExecuteEvents.ExecuteHierarchy(go, data, ExecuteEvents.pointerClickHandler);
     return $"hit {PathOf(go.transform)} (of {hits.Count}); clicked {(clicked != null ? PathOf(clicked.transform) : "nothing")}";
+  }
+
+  static GameObject? _uiHovered;
+
+  static string UiHover(Vector2? at)
+  {
+    var es = EventSystem.current;
+    if (es == null)
+    {
+      return "no EventSystem";
+    }
+    var data = new PointerEventData(es) { position = at ?? Vector2.zero };
+    if (_uiHovered != null && !_uiHovered.WasCollected)
+    {
+      ExecuteEvents.ExecuteHierarchy(_uiHovered, data, ExecuteEvents.pointerExitHandler);
+    }
+    _uiHovered = null;
+    if (at == null)
+    {
+      return "hover off";
+    }
+    var hits = new Il2CppSystem.Collections.Generic.List<RaycastResult>();
+    es.RaycastAll(data, hits);
+    if (hits.Count == 0)
+    {
+      return "nothing there";
+    }
+    var go = hits[0].gameObject;
+    data.pointerCurrentRaycast = hits[0];
+    data.pointerEnter = go;
+    var handler = ExecuteEvents.ExecuteHierarchy(go, data, ExecuteEvents.pointerEnterHandler);
+    _uiHovered = handler ?? go;
+    return $"hover {PathOf(go.transform)} -> {(handler != null ? PathOf(handler.transform) : "no handler")}";
   }
 
   static string ListUi(string filter)
