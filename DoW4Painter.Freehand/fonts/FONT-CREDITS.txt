@@ -4,7 +4,8 @@ DoW4 Painter Freehand - fonts of the Text tool
 The Text tool draws text from glyph atlases (Resources/fonts/<id>.png and <id>.json) that were
 rendered at 96 px from the fonts listed below. Glyph shapes are as drawn by each font's author;
 only the rendering to a bitmap atlas was done for the mod. Each atlas is a converted version of
-its font and is distributed under that font's licence (SIL OFL 1.1, or public domain for Mando'a).
+its font and is distributed under that font's licence (SIL OFL 1.1, public domain for Mando'a,
+non-commercial use for Ork Glyphs, Caliban Angelus and First Legion).
 
 Reserved Font Names: UnifrakturMaguntia, Klingon pIqaD HaSta / pIqaD HaSta and Alcarin are
 Reserved Font Names under the OFL. The atlases made from them are therefore shown in the tool
@@ -167,6 +168,31 @@ Dovahzul (Dragon)  (id: dovahzul, group: Elder Scrolls)
   Licence file(s) from the font package: licences/dovahzul-OFL.txt, licences/dovahzul-Readme.txt
   Copyright notice:
     Copyright (c) 2013-2016, Neale Davidson (jaynz@pixelsagas.com)
+
+Ork Glyphs  (id: ork-glyphs, group: 40K)
+  Font:       Ork Glyphs 1.0 (wh40k03.ttf, January 1995)
+  Author:     Dragon's Den Typefoundry
+  Licence:    non-commercial use; the font file's notice reads "(c) 1995 Dragon's Den Typefoundry, All Rights
+              Reserved. It is illegal to decompile, alter, modify, or resell this typeface."
+  Source:     Ork Glyphs, Fonts2u download (wh40k03.ttf)
+  Typing:     Type letters: each shows as an Ork glyph (capitals and small letters are different glyphs); digits show as tally marks. No | or ~.
+  Files:      Resources/fonts/ork-glyphs.png, Resources/fonts/ork-glyphs.json
+
+Caliban Angelus  (id: caliban-angelus, group: 40K)
+  Font:       Caliban Angelus 1.000 (2024)
+  Author:     unknown (the font file names none)
+  Licence:    non-commercial use
+  Source:     Caliban Angelus.ttf, shared on the DoW4 Discord
+  Typing:     Type normal text: it shows in an ornate gothic face. No * or `.
+  Files:      Resources/fonts/caliban-angelus.png, Resources/fonts/caliban-angelus.json
+
+First Legion  (id: first-legion, group: 40K)
+  Font:       First Legion 1.000 (2024)
+  Author:     unknown (the font file names none)
+  Licence:    non-commercial use
+  Source:     First Legion.ttf, shared on the DoW4 Discord
+  Typing:     Type normal text: it shows in a heavy gothic uncial face. No * or `.
+  Files:      Resources/fonts/first-legion.png, Resources/fonts/first-legion.json
 
 ----------------------------------------------------------------------
 SIL Open Font License 1.1
