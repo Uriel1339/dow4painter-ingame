@@ -19,7 +19,7 @@ namespace DoW4Painter.InGame;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.12.1";
+  public const string Version = "0.12.2";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -238,6 +238,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<int> FreeCamVk;
   internal readonly ConfigEntry<int> HideUiVk;
   internal readonly ConfigEntry<int> UiOffVk;
+  internal readonly ConfigEntry<bool> HideModUi;
   internal readonly ConfigEntry<bool> CitadelColors;
   internal readonly ConfigEntry<bool> CommunityPalette;
   internal readonly ConfigEntry<bool> PatternSurface;
@@ -315,6 +316,7 @@ internal sealed class Settings
     FreeCamVk = c.Bind("Studio", "FreeCameraKey", 0x77, "Virtual-key code that turns the free camera on and off (0x77 = F8).");
     HideUiVk = c.Bind("Studio", "PictureKey", 0x76, "Virtual-key code that saves a picture without the UI to Pictures\\DoW4 Painter (0x76 = F7).");
     UiOffVk = c.Bind("Studio", "UiOffKey", 0x75, "Virtual-key code that turns all UI off and on for taking pictures (0x75 = F6).");
+    HideModUi = c.Bind("Studio", "HideModUi", false, "Hides the mods' panels in the Painter: the Studio, DoW4 Painter Freehand's brush bar, the Armoury and Rem-Forge's helmet panel. The eye button right of the Painter's screenshot and animation buttons switches it; it stays as you left it after a restart.");
     // Armies in your colours (ArmyColours).
     BattleAnime = c.Bind("Battle", "AnimeLook", "Off", D("Experimental: the Studio's anime look (bands of light and outlines) in single-player battles. Models: on the units only (some units can miss it, some ground around them gets it). WholePicture: the whole battlefield. Never in multiplayer. Your screen only.", new AcceptableValueList<string>("Off", "Models", "WholePicture")));
     BattleAnimeComic = c.Bind("Battle", "AnimeComicDots", false, D("With AnimeLook: comic dots in the shadows."));

@@ -228,7 +228,7 @@ internal static class StudioPanel
     return $"scrolled to {_scroll.verticalNormalizedPosition:0.00}";
   }
 
-  internal static bool Over(Vector2 at) => _panel != null && _root != null && _root.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_panel, at, null);
+  internal static bool Over(Vector2 at) => !ModUi.Hidden && _panel != null && _root != null && _root.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_panel, at, null);
 
   /// <summary>A line under the buttons for a few seconds.</summary>
   internal static void Say(string text)

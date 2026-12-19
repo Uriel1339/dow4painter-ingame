@@ -199,6 +199,7 @@ internal class Driver : MonoBehaviour
           _studioOpen = false;
           Guard(Studio.PainterClosed);
           Guard(StudioPanel.Hide);
+          Guard(ModUi.HideButton);
           Guard(RemForgePanel.Home);
         }
         if (BrowserPanel.Visible)
@@ -216,6 +217,7 @@ internal class Driver : MonoBehaviour
       Timed(Perf.CheckPalette, PaletteSection.Tick);
       Timed(Perf.CheckColorLibrary, ColorLibrary.Tick);
       Timed(Perf.CheckStudio, StudioPanel.Tick);
+      Guard(ModUi.Tick);
       Timed(Perf.CheckSchemeTiles, SchemeCopy.TilesTick);
       Timed(Perf.CheckPatternTiles, PatternTiles.Tick);
       _studioOpen = true;
@@ -415,6 +417,9 @@ internal class Driver : MonoBehaviour
       Guard(StudioPanel.Mark);
       Guard(Studio.Parade.Tick);
       Guard(Studio.FreeCam.LateUpdate);
+      Guard(ModUi.Hold);
+      var cursorNow = Native.CursorInGame();
+      Guard(() => ModUi.Place(cursorNow));
       if (Studio.HideUi.On)
       {
         Guard(Studio.HideUi.Hold);

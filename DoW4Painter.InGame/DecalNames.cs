@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using Assets.Code.UI.com.kingart.dow.ui.DataBindingItems.ArmyPainter;
+using Assets.Code.UI.Ingame.Config;
 using HarmonyLib;
 using Assets.Code.UI.com.kingart.dow.ui.ViewModels;
 using UnityEngine;
@@ -40,6 +41,17 @@ internal static class DecalNames
     return names.TryGetValue(key, out var name) ? name : null;
   }
 
+  /// <summary>The name for the game's decal id when it differs from its picture's (two definitions, one picture).</summary>
+  internal static string? NameOfId(string? id) =>
+    !string.IsNullOrEmpty(id) && Names().TryGetValue("id:" + id, out var name) ? name : null;
+
+  /// <summary>A definition's name: by its id first, then its picture, else words from the file name.</summary>
+  internal static string? HoveredNameOf(ArmyPainterPickableDecalDefinition? d)
+  {
+    var pattern = d?.TexturePattern;
+    return string.IsNullOrEmpty(pattern) ? null : NameOfId(d!.Identifier) ?? Name(pattern) ?? Studio.Decals.SymbolWords(pattern, true);
+  }
+
   internal static int Count => Names().Count;
 
   static Dictionary<string, string> Names()
@@ -60,6 +72,17 @@ internal static class DecalNames
           if (d.GetProperty("picture").GetString() is { Length: > 0 } pic && d.GetProperty("name").GetString() is { Length: > 0 } name)
           {
             names[pic] = name;
+          }
+        }
+        // Names by the game's decal id, for definitions that share a picture (keys "id:<identifier>").
+        if (doc.RootElement.TryGetProperty("ids", out var ids))
+        {
+          foreach (var p in ids.EnumerateObject())
+          {
+            if (p.Value.GetString() is { Length: > 0 } name)
+            {
+              names["id:" + p.Name] = name;
+            }
           }
         }
       }
@@ -203,8 +226,7 @@ internal static class DecalNames
   /// <summary>The hovered picture's name for the label: the list's, else words from its file name.</summary>
   internal static string? HoveredName()
   {
-    var pattern = Under()?.DecalDefinition?.TexturePattern;
-    return string.IsNullOrEmpty(pattern) ? null : Name(pattern) ?? Studio.Decals.SymbolWords(pattern, true);
+    return HoveredNameOf(Under()?.DecalDefinition);
   }
 
   /// <summary>Each frame in the Painter: the name next to the cursor while it's on a decal picture. False when there
@@ -217,6 +239,30 @@ internal static class DecalNames
     }
     StudioPanel.ShowTip(null, name, cursor);
     return true;
+  }
+
+  /// <summary>Bridge: the Painter's decal definitions whose id or picture holds the text, and the Basic grid's tiles that do
+  /// (two definitions can share one picture, e.g. the Imperial Fists and Crimson Fists chapter icons).</summary>
+  internal static string Find(string text)
+  {
+    var sb = new System.Text.StringBuilder();
+    foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppInterop.Runtime.Il2CppType.Of<ArmyPainterPickableDecalDefinition>()))
+    {
+      var d = o.Cast<ArmyPainterPickableDecalDefinition>();
+      if ((d.Identifier ?? "").Contains(text, StringComparison.OrdinalIgnoreCase) || (d.TexturePattern ?? "").Contains(text, StringComparison.OrdinalIgnoreCase))
+      {
+        sb.Append($"def {d.Identifier} | {d.TexturePattern} | {d.name} -> {HoveredNameOf(d)}\n");
+      }
+    }
+    foreach (var t in BasicTiles())
+    {
+      var d = t.WasCollected ? null : t.DecalDefinition;
+      if (d != null && ((d.Identifier ?? "").Contains(text, StringComparison.OrdinalIgnoreCase) || (d.TexturePattern ?? "").Contains(text, StringComparison.OrdinalIgnoreCase)))
+      {
+        sb.Append($"basic tile {d.Identifier} | {d.TexturePattern} -> {HoveredNameOf(d)}\n");
+      }
+    }
+    return sb.Length == 0 ? "none" : sb.ToString();
   }
 
   internal static string State()

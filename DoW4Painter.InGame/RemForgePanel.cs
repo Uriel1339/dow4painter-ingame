@@ -106,7 +106,7 @@ internal static class RemForgePanel
     {
       return;
     }
-    var hide = Hidden;
+    var hide = Hidden || ModUi.Hidden;
     if (_canvas.enabled == hide)
     {
       _canvas.enabled = !hide;

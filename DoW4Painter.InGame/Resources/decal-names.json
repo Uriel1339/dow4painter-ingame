@@ -1,6 +1,7 @@
 {
  "about": "Every decal picture in Dawn of War IV (read in the game Dec 17, 2026, after Patch 2): its readable name and where the decal guide lists it. Made by tools/make_decal_names.py; edit names here, the tool keeps them.",
- "notes": {"White Minotaurs": "Brazen Minotaurs use it too."},
+ "notes": {"White Minotaurs": "Brazen Minotaurs use it too.", "Gorgons": "Sons of Medusa use it too.", "Imperial Fists": "Crimson Fists use the Imperial Fists icon too."},
+ "ids": {"ImperialFistsChapterIcon": "Imperial Fists", "CrimsonFistsChapterIcon": "Crimson Fists"},
  "decals": [
   {"picture": "spm_common_font_company01_r", "name": "Company 1", "army": "Space Marines", "section": "Generic", "group": "Company markings", "patch": ""},
   {"picture": "spm_common_font_company02_r", "name": "Company 2", "army": "Space Marines", "section": "Generic", "group": "Company markings", "patch": ""},
@@ -98,6 +99,7 @@
   {"picture": "spm_spacewolves_honourmarking08_r", "name": "Space Wolves Honour Marking 8", "army": "Space Marines", "section": "Space Wolves", "group": "Space Wolves", "patch": ""},
   {"picture": "spm_spacewolves_honourmarking09_rg", "name": "Space Wolves Honour Marking 9", "army": "Space Marines", "section": "Space Wolves", "group": "Space Wolves", "patch": ""},
   {"picture": "spm_wolfspear_symbol_wolf_rgb", "name": "Wolfspear", "army": "Space Marines", "section": "Space Wolves", "group": "Wolfspear", "patch": "Patch 2"},
+  {"picture": "spm_imperialfists_emblem_standard01_rgb", "name": "Imperial Fists", "army": "Space Marines", "section": "Imperial Fists", "group": "Imperial Fists", "patch": ""},
   {"picture": "spm_imperialfists_symbol_cross01_r", "name": "Imperial Fists Cross", "army": "Space Marines", "section": "Imperial Fists", "group": "Imperial Fists", "patch": ""},
   {"picture": "spm_imperialfists_emblem_main01_rg", "name": "Imperial Fists Emblem", "army": "Space Marines", "section": "Imperial Fists", "group": "Imperial Fists", "patch": ""},
   {"picture": "spm_imperialfists_symbol_fist01_rg", "name": "Imperial Fists Fist 1", "army": "Space Marines", "section": "Imperial Fists", "group": "Imperial Fists", "patch": ""},
@@ -110,7 +112,6 @@
   {"picture": "spm_imperialfists_symbol_wings01_r", "name": "Imperial Fists Wings", "army": "Space Marines", "section": "Imperial Fists", "group": "Imperial Fists", "patch": ""},
   {"picture": "spm_blacktemplars_emblem_standard01_r", "name": "Black Templars", "army": "Space Marines", "section": "Imperial Fists", "group": "Black Templars", "patch": ""},
   {"picture": "spm_brazenannihilators_symbol_skullblast_rgb", "name": "Brazen Annihilators", "army": "Space Marines", "section": "Imperial Fists", "group": "Brazen Annihilators", "patch": "Patch 2"},
-  {"picture": "spm_imperialfists_emblem_standard01_rgb", "name": "Crimson Fists", "army": "Space Marines", "section": "Imperial Fists", "group": "Crimson Fists", "patch": ""},
   {"picture": "spm_deathstrike_symbol_bolt_r", "name": "Death Strike", "army": "Space Marines", "section": "Imperial Fists", "group": "Death Strike", "patch": "Patch 2"},
   {"picture": "spm_firelords_emblem_fist_rg", "name": "Fire Lords", "army": "Space Marines", "section": "Imperial Fists", "group": "Fire Lords", "patch": "Patch 2"},
   {"picture": "spm_hammersofdorn_emblem_fist_rgb", "name": "Hammers of Dorn", "army": "Space Marines", "section": "Imperial Fists", "group": "Hammers of Dorn", "patch": "Patch 2"},

@@ -214,6 +214,7 @@ internal static class DevBridge
       case "repaint": Studio.Parade.Repaint(); return "started";
       case "hidemodel": Studio.Parade.ShowModel(Studio.Parade.ModelHidden); return "hidden " + Studio.Parade.ModelHidden;
       case "uioff": Studio.HideUi.Toggle(); return "off " + Studio.HideUi.On;
+      case "modui": ModUi.Toggle(); return "mod UI hidden " + ModUi.Hidden;
       case "drag":
       {
         // drag x1 y1 x2 y2 (screen pixels from the bottom left): an arrange-mode drag.
@@ -410,6 +411,8 @@ internal static class DevBridge
         return $"mask clean: islands under {MaskClean.MinIsland} texels merge, on Titans under {MaskClean.TitanMinIsland} (masks cleaned again when the unit is shown again)";
       case "decalnames":
         return DecalNames.State();
+      case "decalids":
+        return DecalNames.Find(arg);
       case "perfpanel":
         return StudioPanel.PerfPanel();
       case "hover":
