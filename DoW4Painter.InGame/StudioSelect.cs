@@ -23,8 +23,9 @@ internal static partial class Studio
     // Parts per model data, read once per game.
     static readonly Dictionary<string, List<Vector2Int>> Cache = new();
 
-    // The colour of the game's own selection outline, seen on the last click (a gold fallback until then).
-    static Color _selectColor = new(1f, 0.78f, 0.3f, 1f);
+    // The colour of the game's own selection outline, seen on the last click (a see-through gold fallback until then:
+    // opaque, it looked like paint on Armoury pieces, Andreas Dec 20).
+    static Color _selectColor = new(1f, 0.78f, 0.3f, 0.35f);
 
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSceneManager), nameof(ArmyPainterSceneManager.SelectBodyPart))]
     static void Clicked(Color color) => _selectColor = color;

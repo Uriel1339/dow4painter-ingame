@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>DoW4Painter.InGame</AssemblyName>
-    <Version>0.12.2</Version>
+    <Version>0.13.0</Version>
     <Product>DoW4 Painter In-Game</Product>
     <Company>dow4painter.com</Company>
     <RootNamespace>DoW4Painter.InGame</RootNamespace>
@@ -15,6 +15,18 @@
     <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\DawnOfWar4\DawnOfWar4</GameDir>
     <PluginDir>$(GameDir)\BepInEx\plugins\DoW4Painter</PluginDir>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\BeamColours\*.cs" Link="BeamColours\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- Commission desk (WIP): local dev builds only, with -p:Desk=true. Releases leave it out. -->
+  <PropertyGroup Condition="'$(Desk)' == 'true'">
+    <DefineConstants>$(DefineConstants);DESK</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Desk)' != 'true'">
+    <Compile Remove="Desk.cs;DeskPanel.cs;DeskScore.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
@@ -52,8 +64,16 @@
     <Reference Include="UnityEngine.PhysicsModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.PhysicsModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.ParticleSystemModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.ParticleSystemModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Dow4.WorldMap"><HintPath>$(GameDir)\BepInEx\interop\Dow4.WorldMap.dll</HintPath><Private>false</Private></Reference>
+    <!-- Beam Colours (shared source in ../BeamColours, also built as the standalone DoW4 Beam Colours). -->
+    <Reference Include="KingArt.Pooling.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Pooling.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Dow4.Effects"><HintPath>$(GameDir)\BepInEx\interop\Dow4.Effects.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Dow4.Events"><HintPath>$(GameDir)\BepInEx\interop\Dow4.Events.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.MessageStream.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.MessageStream.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.VFXModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.VFXModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.Dow.Vfx.Code.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Dow.Vfx.Code.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Rendering.MeshSampler.Runtime"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Rendering.MeshSampler.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Shaders.Global.Runtime"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Shaders.Global.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.TerrainModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.TerrainModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Unity.RenderPipelines.Core.Runtime"><HintPath>$(GameDir)\BepInEx\interop\Unity.RenderPipelines.Core.Runtime.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Unity.RenderPipelines.HighDefinition.Runtime"><HintPath>$(GameDir)\BepInEx\interop\Unity.RenderPipelines.HighDefinition.Runtime.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Unity.Entities"><HintPath>$(GameDir)\BepInEx\interop\Unity.Entities.dll</HintPath><Private>false</Private></Reference>
@@ -81,6 +101,9 @@
     <!-- Citadel paint colours (ColorLibrary) and the Community Palette's built-in copy (the site serves the same file). -->
     <EmbeddedResource Include="citadel.json" LogicalName="citadel.json" />
     <EmbeddedResource Include="Resources\decal-names.json" LogicalName="decal-names.json" />
+    <EmbeddedResource Include="Resources\invictor-cage.json" LogicalName="invictor-cage.json" />
+    <EmbeddedResource Include="Resources\sentinel-cage.json" LogicalName="sentinel-cage.json" />
+    <EmbeddedResource Include="Resources\desk-briefs.json" LogicalName="desk-briefs.json" Condition="'$(Desk)' == 'true'" />
     <EmbeddedResource Include="Resources\patterns\*.png" LogicalName="patterns/%(Filename).png" />
     <EmbeddedResource Include="Resources\dioramas\*.json" LogicalName="dioramas/%(Filename).json" />
     <EmbeddedResource Include="Resources\lights\*.json" LogicalName="lights/%(Filename).json" />

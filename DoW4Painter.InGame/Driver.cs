@@ -68,6 +68,8 @@ internal class Driver : MonoBehaviour
     try
     {
       Tick();
+      // Beam Colours built in (does nothing when the standalone runs them or they're off).
+      DoW4.BeamColours.Engine.Tick();
     }
     finally
     {
@@ -77,13 +79,14 @@ internal class Driver : MonoBehaviour
 
   void Timed(int id, Action a)
   {
-    var t = Perf.Begin();
+    var t = Perf.Begin(id);
     Guard(a);
     Perf.End(id, t);
   }
 
   void Tick()
   {
+    BattleWatch.Beat();
     if (Plugin.Cfg.Bare.Value)
     {
       // [Dev] Bare: the bridge and the report's screen names only.
@@ -102,6 +105,7 @@ internal class Driver : MonoBehaviour
     Timed(Perf.RimLightTick, RimLight.Tick);
     Timed(Perf.BattleAnimeTick, BattleAnime.Tick);
     Timed(Perf.StudioAnimeBattle, Studio.Anime.BattleFrame);
+    Timed(Perf.RollCageTick, RollCage.Tick);
     var queued = Perf.Begin();
     while (MainQueue.TryDequeue(out var work))
     {
@@ -199,6 +203,10 @@ internal class Driver : MonoBehaviour
           _studioOpen = false;
           Guard(Studio.PainterClosed);
           Guard(StudioPanel.Hide);
+#if DESK
+          Guard(DeskPanel.Hide);
+#endif
+          Guard(BuildingSection.Hide);
           Guard(ModUi.HideButton);
           Guard(RemForgePanel.Home);
         }
@@ -214,9 +222,15 @@ internal class Driver : MonoBehaviour
         return;
       }
       Timed(Perf.CheckNewCode, WatchNewCode);
+      // Building colours: the rows for the army on show and the Painter's building painted (with or without the Studio
+      // panel; its Building colours section and the Styles tab's sections read the rows).
+      Guard(BuildingColours.PainterTick);
       Timed(Perf.CheckPalette, PaletteSection.Tick);
       Timed(Perf.CheckColorLibrary, ColorLibrary.Tick);
       Timed(Perf.CheckStudio, StudioPanel.Tick);
+#if DESK
+      Guard(DeskPanel.Tick);
+#endif
       Guard(ModUi.Tick);
       Timed(Perf.CheckSchemeTiles, SchemeCopy.TilesTick);
       Timed(Perf.CheckPatternTiles, PatternTiles.Tick);
@@ -399,10 +413,12 @@ internal class Driver : MonoBehaviour
       Guard(Studio.FollowStage);
       Guard(Studio.Pose.Tick);
       Guard(Studio.TPose.Hold);
+      Guard(Units.HoldCentre);
       if (Plugin.Cfg.FeatureRiders.Value)
       {
         Guard(Studio.Riders.Hold);
       }
+      Guard(Studio.Weapons.Hold);
       if (Plugin.Cfg.FeatureDropPodDoors.Value)
       {
         Guard(Studio.Pod.Hold);

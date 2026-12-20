@@ -22,7 +22,10 @@ namespace DoW4Painter.InGame;
 internal static class AutoParts
 {
   // Model data that get parts this way (the Guard's units, The Lion).
-  static bool Wanted(string name) => name.StartsWith("imp_") || name.StartsWith("spm_primarch");
+  // The campaign character (Nulpherus-1; Dec 19) only in the Painter: his game masks are empty, and his dialogue
+  // portraits and campaign battles keep the game's look.
+  internal static bool Wanted(string name) => name.StartsWith("adm_tchpriestuniq") ? Driver.PainterOpen
+    : name.StartsWith("imp_") || name.StartsWith("spm_primarch");
 
   static readonly Dictionary<string, Texture2D> Made = new();
   // Each made mask's lookup: per material type, the body parts that have it (bit b of entry m: part b/m exists). The
@@ -652,8 +655,16 @@ internal static class AutoParts
       {
         return;
       }
+      // Dec 20 (a 4-player skirmish spent 46 s of its loading screen in this hook, Build logged under 2 s): the steps
+      // timed, logged when slow.
+      var watch = System.Diagnostics.Stopwatch.StartNew();
       var uvs = UvSources(MeshOf(__instance), md.name);
+      var uvMs = watch.ElapsedMilliseconds;
       var made = Build(md, md.name, mask, colour, uvs);
+      if (watch.ElapsedMilliseconds > 500)
+      {
+        Plugin.Logger.LogInfo($"Auto parts: {md.name} took {watch.ElapsedMilliseconds} ms, {uvMs} ms of it reading UVs ({(uvs.Count > 0 ? uvs[0].Name : "none")}){(SchemeExtras.BattleHook.InBattle ? ", in a battle" : "")}");
+      }
       if (uvs.Count == 0 || WantBones.Contains(md.name))
       {
         // A copy of the game's mask for the remake once the unit is on show: the game releases its own once ours replaces

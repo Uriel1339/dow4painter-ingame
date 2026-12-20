@@ -159,6 +159,16 @@ internal static class DevBridge
       }
       case "studio":
         return StudioCmd(arg, arg2);
+      case "battlecam":
+        return DevBattle.Cam((arg + " " + arg2).Trim());
+      case "battlefind":
+        return DevBattle.Find(arg);
+      case "battlelod":
+        return DevBattle.Lod(arg);
+#if DESK
+      case "desk":
+        return DeskPanel.Dev(arg, arg2);
+#endif
       case "probe":
         return DevProbe.Run(arg, arg2);
       case "quit":
@@ -343,7 +353,22 @@ internal static class DevBridge
         return "pattern now " + PatternTiles.Picker?._setMaterial?.PatternData?.Pattern;
       case "tpose":
         Studio.TPose.Toggle();
-        return "t-pose " + Studio.TPose.On;
+        return "t-pose " + Studio.TPose.On + ": " + Studio.TPose.Last;
+      case "cage":
+        // cage: state per scheme, copies and battle units; cage toggle|warsuit: the Warsuit's for the scheme on show;
+        // cage sentinel: the Sentinel's.
+        if (arg == "toggle" || arg == "warsuit")
+        {
+          RollCage.Toggle(RollCage.Kind.Warsuit);
+        }
+        else if (arg == "sentinel")
+        {
+          RollCage.Toggle(RollCage.Kind.Sentinel);
+        }
+        return RollCage.Describe();
+      case "weapons":
+        Studio.Weapons.Cycle();
+        return Studio.Weapons.Describe();
       case "selectall": return Studio.Parts.SelectAll(arg == "raw");
       case "rotate":
       {
@@ -358,11 +383,17 @@ internal static class DevBridge
       }
       case "partmasks": return Studio.Parts.DescribeMasks();
       case "unitsinfo": return Units.Describe();
+      // campaignunits: Nulpherus-1 (archetype, army bases, Painter entries, preview clip)
+      case "campaignunits": return Units.CampaignDescribe();
       case "guardsetup": return Units.GuardSetup();
       case "partnames": return Units.PartNames(arg);
       case "export": return Studio.Export.Run(arg);
       case "texts": return Units.FindTexts(arg);
       case "vehicleinfo": return Units.VehicleInfo(arg);
+      case "modelinfo": return Units.ModelInfo(arg);
+      // modelshow id 0|1: the unit data's own ShowInArmyPainter (dev: does the battle bake need it?)
+      case "modelshow": return Units.ModelShow(arg);
+      case "schemekeys": return Units.SchemeKeys(arg);
       case "unitsexp":
       {
         // unitsexp archetype:dataId,... : inject units into the list of the faction on show, then refresh it

@@ -152,6 +152,33 @@ internal static class Mesh3D
   static int[] _candidates = new int[4096];
   static V3[] _pose = Array.Empty<V3>();
 
+  /// <summary>The model's renderers, plus the Armoury's skinned pieces (helmets, heads, hoods, arms: "Armoury_&lt;pack
+  /// id&gt;" SkinnedMeshRenderers it puts beside the model, on the model's parent, riding the unit's bones). Dec 19,
+  /// Andreas: "freehand paint and such on those pieces doesn't really work": the hit test never saw them, so strokes
+  /// went through them onto the armour behind.</summary>
+  internal static List<Renderer> Surfaces(Transform model)
+  {
+    var list = new List<Renderer>();
+    foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<Renderer>(), false))
+    {
+      list.Add(c.Cast<Renderer>());
+    }
+    var parent = model.parent;
+    for (var i = 0; parent != null && i < parent.childCount; i++)
+    {
+      var t = parent.GetChild(i);
+      if (t == model || !t.gameObject.activeInHierarchy || !t.name.StartsWith(Pieces.Prefix, StringComparison.Ordinal))
+      {
+        continue;
+      }
+      if (t.GetComponent(Il2CppType.Of<SkinnedMeshRenderer>())?.TryCast<SkinnedMeshRenderer>() is { } smr)
+      {
+        list.Add(smr);
+      }
+    }
+    return list;
+  }
+
   /// <summary>Where the model's bones are (up to 64 of each skinned mesh), to tell whether it moved since the last copy.</summary>
   static V3[] PoseOf(Transform model)
   {
@@ -180,9 +207,8 @@ internal static class Mesh3D
       }
     }
     // The Armoury's pieces: put on, taken off, moved, turned or sized while the unit stands still.
-    foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<MeshRenderer>(), false))
+    foreach (var r in Surfaces(model))
     {
-      var r = c.Cast<MeshRenderer>();
       if (Pieces.PackOf(r) == null)
       {
         continue;
@@ -296,9 +322,8 @@ internal static class Mesh3D
     var bakers = Game.Bakers();
     var uvChannel = Plugin.Cfg.UvChannel.Value;
     var skipped = new List<string>();
-    foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<Renderer>(), false))
+    foreach (var r in Surfaces(model))
     {
-      var r = c.Cast<Renderer>();
       // Shadow casters only (Rem-Forge's fallback hides the original body this way) are not on screen. Except a skin
       // the Armoury draws as a copy without the triangles a piece covers (Armoury 0.4.0 "hides", e.g. its chest wings):
       // the copy (ArmouryHid_<name>, outside the model) is the same skin, so the skin stays the surface to paint.
@@ -308,6 +333,7 @@ internal static class Mesh3D
         continue;
       }
       Mesh? mesh = null;
+      Mesh? triFrom = null;
       var source = 0;
       // World = rotation and position (BakeMesh with useScale already holds the scale), or the full matrix.
       Func<UnityEngine.Vector3, V3> toWorld;
@@ -324,8 +350,16 @@ internal static class Mesh3D
           mesh = new Mesh();
           Temp[id] = mesh;
         }
+        // A skin the Armoury draws as a copy without the triangles its pieces hide (helmets, heads: "ArmouryHid_<name>",
+        // a MeshRenderer, same vertices in the same order): that copy's triangles, so the hidden head under a helmet
+        // doesn't catch the stroke (Dec 19, Andreas: Freehand reached the Phobos Captain helmet on the Librarian only
+        // with "Freehand: this piece only" on). Positions and UVs stay the skin's own.
+        if (r.shadowCastingMode == ShadowCastingMode.ShadowsOnly && DrawnCopy(r) is { } shown && shown.vertexCount == smr.sharedMesh.vertexCount)
+        {
+          triFrom = shown;
+        }
         smr.BakeMesh(mesh, true);
-        source = smr.sharedMesh.GetInstanceID();
+        source = triFrom != null ? HashCode.Combine(smr.sharedMesh.GetInstanceID(), triFrom.GetInstanceID(), IndexCount(triFrom)) : smr.sharedMesh.GetInstanceID();
         var p = r.transform.position;
         var q = r.transform.rotation;
         var pos = new V3(p.x, p.y, p.z);
@@ -357,7 +391,7 @@ internal static class Mesh3D
       {
         continue;
       }
-      var part = Read(mesh, toWorld, uvChannel, r.GetInstanceID(), source);
+      var part = Read(mesh, toWorld, uvChannel, r.GetInstanceID(), source, triFrom);
       if (part == null)
       {
         skipped.Add(r.name + " (no UVs)");
@@ -504,7 +538,7 @@ internal static class Mesh3D
     return string.Join(Environment.NewLine, lines);
   }
 
-  static Part? Read(Mesh mesh, Func<UnityEngine.Vector3, V3> toWorld, int uvChannel, int rendererId, int source)
+  static Part? Read(Mesh mesh, Func<UnityEngine.Vector3, V3> toWorld, int uvChannel, int rendererId, int source, Mesh? triFrom = null)
   {
     var verts = mesh.vertices;
     var n = verts.Length;
@@ -540,15 +574,16 @@ internal static class Mesh3D
     part.Uv = uvs;
     part.Uv0 = uvChannel == 0 ? uvs : ReadUv(mesh, 0, n) ?? uvs;
     var tris = new List<int>();
-    for (var s = 0; s < mesh.subMeshCount; s++)
+    var tm = triFrom ?? mesh;
+    for (var s = 0; s < tm.subMeshCount; s++)
     {
       try
       {
-        if (mesh.GetSubMesh(s).topology != MeshTopology.Triangles)
+        if (tm.GetSubMesh(s).topology != MeshTopology.Triangles)
         {
           continue;
         }
-        var t = mesh.GetTriangles(s);
+        var t = tm.GetTriangles(s);
         var ts = t.AsSpan();
         for (var i = 0; i < ts.Length; i++)
         {
@@ -630,6 +665,24 @@ internal static class Mesh3D
   {
     var copy = GameObject.Find("ArmouryHid_" + r.gameObject.name);
     return copy != null && copy.activeInHierarchy;
+  }
+
+  /// <summary>The mesh of the Armoury's drawn copy of a shadow-only skin (its triangles are the ones on show), or null.</summary>
+  static Mesh? DrawnCopy(Renderer r)
+  {
+    var copy = GameObject.Find("ArmouryHid_" + r.gameObject.name);
+    var mf = copy != null && copy.activeInHierarchy ? copy.GetComponent(Il2CppType.Of<MeshFilter>())?.TryCast<MeshFilter>() : null;
+    return mf != null && mf.sharedMesh != null && mf.sharedMesh.isReadable ? mf.sharedMesh : null;
+  }
+
+  static int IndexCount(Mesh m)
+  {
+    var n = 0;
+    for (var s = 0; s < m.subMeshCount; s++)
+    {
+      n += (int)m.GetIndexCount(s);
+    }
+    return n;
   }
 
   /// <summary>The nearest surface under a camera ray (both faces count).</summary>

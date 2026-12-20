@@ -161,25 +161,100 @@ internal static partial class Studio
       }
     }
 
+    /// <summary>One step of opening the bundle; true once it is open. say: a failure shows in the Studio panel.</summary>
+    static bool Bundle(bool say)
+    {
+      if (_bundle != null)
+      {
+        return true;
+      }
+      _bundleLoad ??= AssetBundle.LoadFromFileAsync(BundlePath, 0);
+      if (!_bundleLoad.isDone)
+      {
+        return false;
+      }
+      _bundle = _bundleLoad.assetBundle;
+      if (_bundle == null)
+      {
+        const string why = "the bundle didn't load (built for another Unity version?)";
+        if (say)
+        {
+          Fail(why);
+        }
+        else
+        {
+          _failed = why;
+          Plugin.Logger.LogWarning("Shader bundle: " + why);
+        }
+        return false;
+      }
+      Plugin.Logger.LogInfo("Shader bundle loaded");
+      return true;
+    }
+
+    static readonly Dictionary<string, AssetBundleRequest> ExtraLoads = new();
+    static readonly Dictionary<string, Material> Extras = new();
+
+    /// <summary>Another material of the bundle (EdgeSmooth for the Painter's bakes), loaded step by step like
+    /// AnimeLook: null until it is there, and once it can't be, why in failed.</summary>
+    internal static Material? Extra(string name, out string failed)
+    {
+      failed = "";
+      if (Extras.TryGetValue(name, out var m) && m != null && !m.WasCollected)
+      {
+        return m;
+      }
+      if (_failed != "")
+      {
+        failed = _failed;
+        return null;
+      }
+      if (!File.Exists(BundlePath))
+      {
+        failed = "the shader file is missing (dow4painter-shaders next to the mod's DLL)";
+        return null;
+      }
+      try
+      {
+        if (!Bundle(false))
+        {
+          failed = _failed;
+          return null;
+        }
+        if (!ExtraLoads.TryGetValue(name, out var load))
+        {
+          ExtraLoads[name] = load = _bundle!.LoadAssetAsync(name, Il2CppType.Of<Material>());
+        }
+        if (!load.isDone)
+        {
+          return null;
+        }
+        m = load.asset?.TryCast<Material>();
+        if (m == null)
+        {
+          // An older bundle: the rest of it (AnimeLook) still works.
+          failed = $"no {name} material in dow4painter-shaders (an older copy of the file?)";
+          return null;
+        }
+        m.hideFlags = HideFlags.DontUnloadUnusedAsset;
+        Extras[name] = m;
+        return m;
+      }
+      catch (Exception e)
+      {
+        failed = e.Message;
+        return null;
+      }
+    }
+
     /// <summary>One step of loading; true once the material is there.</summary>
     static bool Load()
     {
-      if (_bundle == null)
+      if (!Bundle(true))
       {
-        _bundleLoad ??= AssetBundle.LoadFromFileAsync(BundlePath, 0);
-        if (!_bundleLoad.isDone)
-        {
-          return false;
-        }
-        _bundle = _bundleLoad.assetBundle;
-        if (_bundle == null)
-        {
-          Fail("the bundle didn't load (built for another Unity version?)");
-          return false;
-        }
-        Plugin.Logger.LogInfo("Anime look: bundle loaded");
+        return false;
       }
-      _assetLoad ??= _bundle.LoadAssetAsync("AnimeLook", Il2CppType.Of<Material>());
+      _assetLoad ??= _bundle!.LoadAssetAsync("AnimeLook", Il2CppType.Of<Material>());
       if (!_assetLoad.isDone)
       {
         return false;

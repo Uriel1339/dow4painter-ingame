@@ -35,6 +35,13 @@ internal static class StudioPanel
   static TextMeshProUGUI? _liftLabel;
   static ScrollRect? _scroll;
   static RectTransform? _remForgeRow;
+#if DESK
+  static bool DeskOn => Plugin.Cfg.Desk.Value;
+  static RectTransform? _deskRow;
+  static TextMeshProUGUI? _deskLabel;
+#else
+  const bool DeskOn = false;
+#endif
   static RectTransform? _titanRow;
   static TextMeshProUGUI? _titanLabel;
   static TextMeshProUGUI? _remForgeLabel;
@@ -48,6 +55,9 @@ internal static class StudioPanel
   static TextMeshProUGUI? _pauseLabel;
   static TextMeshProUGUI? _poseSpeed;
   static TextMeshProUGUI? _ridersLabel;
+  static TextMeshProUGUI? _tposeLabel;
+  static TextMeshProUGUI? _weaponsLabel;
+  static TextMeshProUGUI? _cageLabel, _sentinelCageLabel;
   static TextMeshProUGUI? _podLabel;
   static GameObject? _podRow;
   static TextMeshProUGUI? _removeLabel;
@@ -90,6 +100,22 @@ internal static class StudioPanel
   static RectTransform? _modsBox;
   static GameObject[]? _modsParts;
   static readonly List<(SchemeExtras.Toggle Toggle, TextMeshProUGUI Label)> ModRows = new();
+  static readonly List<(SchemeExtras.ColourRow Row, TextMeshProUGUI Caption, TextMeshProUGUI Stock, List<(string Hex, Outline Frame)> Swatches, ColourPicker Picker)> ModColours = new();
+  // The Building colours section (BuildingColours): head, content and the rule under them; its rows, the note for
+  // schemes that aren't the player's, and the rows' "Scheme" lines.
+  const string BuildingsTitle = "Building colours";
+  static GameObject[]? _buildingsParts;
+  static RectTransform? _buildingsBox;
+  static GameObject? _buildingsNote;
+  static int _buildingsVersion = -1;
+  static bool _schemeLines;
+  // Folded by its header this session (it opens whenever it appears otherwise), and the header's +/– sign.
+  static bool _buildingsFolded;
+  static TextMeshProUGUI? _buildingsSign;
+  static readonly List<(BuildingColours.PanelRow Row, TextMeshProUGUI Caption, TextMeshProUGUI Stock, List<(int Pick, Image Img, Outline Frame)> Swatches, GameObject SchemeLine, ColourPicker Picker)> BuildingRows = new();
+  // What a building row's swatches pick: the four fixed colours, then the scheme's own three (filled in by
+  // RefreshBuildings). Every row's ColourPicker holds this same array, so a scheme colour counts as a swatch there too.
+  static readonly string[] BuildingPicks = BuildingColours.Swatches.Concat(new[] { "", "", "" }).ToArray();
   // The grid's cells (symbol index, -1 the army's own) and the symbol list they were made for.
   static readonly List<(int Symbol, Image Back)> SymbolCells = new();
   // The symbol grid's names for the hover label (with [Painter] DecalNames on).
@@ -121,6 +147,8 @@ internal static class StudioPanel
   /// <summary>Twice a second while the Painter is open.</summary>
   internal static void Tick()
   {
+    // A panel drag that lost its end (its panel hidden mid-drag) ends once the button is up.
+    PanelPlaces.Watch();
     if (!Plugin.Cfg.StudioEnabled.Value)
     {
       Hide();
@@ -228,7 +256,9 @@ internal static class StudioPanel
     return $"scrolled to {_scroll.verticalNormalizedPosition:0.00}";
   }
 
-  internal static bool Over(Vector2 at) => !ModUi.Hidden && _panel != null && _root != null && _root.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_panel, at, null);
+  // While a panel is dragged the pointer counts as on the panel (no parade pick, decal or box select where it can't follow).
+  internal static bool Over(Vector2 at) => PanelPlaces.Dragging
+    || !ModUi.Hidden && _panel != null && _root != null && _root.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_panel, at, null);
 
   /// <summary>A line under the buttons for a few seconds.</summary>
   internal static void Say(string text)
@@ -246,6 +276,9 @@ internal static class StudioPanel
     Font ??= NativeFont();
     Sections.Clear();
     ModRows.Clear();
+    ModColours.Clear();
+    BuildingRows.Clear();
+    _buildingsVersion = -1;
     ShowRows.Clear();
     _root = new GameObject("DoW4Painter_Studio");
     Object.DontDestroyOnLoad(_root);
@@ -345,6 +378,8 @@ internal static class StudioPanel
       _open = !_open;
       _body?.SetActive(_open);
     }, 28, Look.Link);
+    // The title bar drags the panel (PanelPlaces); the header, the minimum scroll area and the padding stay on screen.
+    PanelPlaces.Grip(head, _panel, PanelPlaces.Studio, Place, KeepOnScreen);
 
     // Early additions (The Lion, the Astra Militarum): a note under the title while one is on show (Andreas, Dec 13:
     // "add a notice when lion model or guard faction is selected that the features are experimental and early").
@@ -443,11 +478,19 @@ internal static class StudioPanel
     Flex(_poseSpeed.gameObject, true);
     Btn(speedRow, "+", () => Studio.Pose.ChangeSpeed(1.5f), 30, Look.Normal);
     Btn(speedRow, "Default", Studio.Pose.Default, 80, Look.Normal);
-    // FentaRino's requests (Dec 9): every part selected at once, and riders apart from their rides (lifted or hidden; a
-    // T-pose didn't help: the models' bind poses keep riders seated and infantry crouched).
+    // FentaRino's requests (Dec 9): every part selected at once, and riders apart from their rides (lifted or hidden).
     var partsRow = Row(poseSection, 26);
     Btn(partsRow, "Select all (Shift+A)", () => Say(Studio.Parts.SelectAll()), 0, Look.Normal);
     _ridersLabel = Btn(partsRow, "Riders: seated", Studio.Riders.Cycle, 0, Look.Normal).label;
+    // T-pose built from the skeleton and weapons out of the hands (Andreas, Dec 19).
+    var tposeRow = Row(poseSection, 26);
+    _tposeLabel = Btn(tposeRow, "T-pose: off", Studio.TPose.Toggle, 0, Look.Normal).label;
+    _weaponsLabel = Btn(tposeRow, "Weapons: shown", Studio.Weapons.Cycle, 0, Look.Normal).label;
+    // Roll cages off per scheme, the Tactical Warsuit's and the Scout Sentinel's: for the scheme on show, in the
+    // Painter and on that army's vehicles in battles (Andreas, Dec 19).
+    var cageRow = Row(poseSection, 26);
+    _cageLabel = Btn(cageRow, "Warsuit cage: on", () => RollCage.Toggle(RollCage.Kind.Warsuit), 0, Look.Normal).label;
+    _sentinelCageLabel = Btn(cageRow, "Sentinel cage: on", () => RollCage.Toggle(RollCage.Kind.Sentinel), 0, Look.Normal).label;
     // Every part one by one (Magos SpongeBob, Dec 10), and a box dragged over the model (Discord, Dec 10).
     var listRow = Row(poseSection, 26);
     Btn(listRow, "<", () => Say(Studio.Parts.Step(-1, false)), 30, Look.Normal);
@@ -917,6 +960,12 @@ internal static class StudioPanel
     _titanRow = Row(modsSection, 26);
     _titanLabel = Btn(_titanRow, Studio.TitanSize.Label, Studio.TitanSize.Toggle, 0, Look.Normal).label;
     _titanRow.gameObject.SetActive(false);
+#if DESK
+    // Commission desk (WIP, local dev builds only: -p:Desk=true): DeskPanel.
+    _deskRow = Row(modsSection, 26);
+    _deskLabel = Btn(_deskRow, DeskPanel.Label, DeskPanel.Toggle, 0, Look.Normal).label;
+    _deskRow.gameObject.SetActive(false);
+#endif
     _modsParts = new[] { Sections[^1].Line!, Sections[^1].Head, modsSection.gameObject };
     foreach (var g in _modsParts)
     {
@@ -927,7 +976,7 @@ internal static class StudioPanel
     // super crowded").
     Line(body);
     var showBox = Section(body, "Show sections", false);
-    var shown = Sections.Where(x => x.Key is not ("Mods" or "Show sections")).Select(x => x.Key).ToList();
+    var shown = Sections.Where(x => x.Key is not ("Mods" or "Show sections" or BuildingsTitle)).Select(x => x.Key).ToList();
     for (var i = 0; i < shown.Count; i += 2)
     {
       var row = Row(showBox, 24);
@@ -942,6 +991,10 @@ internal static class StudioPanel
     Height(showHint.gameObject, 34);
     ApplySections();
 
+    // Building colours (Dec 20): at the top of the sections while a building is on show (Andreas: the rows were out of
+    // place in Mods, under the beam colours).
+    BuildBuildings(body);
+
     Line(body);
     var photo = Row(body, 30);
     _uiLabel = Btn(photo, "Picture (F7)", Studio.Photo.Save, 0, Look.Primary).label;
@@ -953,6 +1006,14 @@ internal static class StudioPanel
     var namesBtn = Btn(names, DecalNames.Label, DecalNames.Toggle, 0, Look.Normal);
     _decalNamesLabel = namesBtn.label;
     Tip(namesBtn.img, "Show decal names: the mouse on a decal picture in the Painter\nshows its name, as dow4painter.com's decal guide lists it.");
+    // Movable panels (Dec 20, a player with a 49" screen): every panel back where it started.
+    var places = Row(body, 26);
+    var placesBtn = Btn(places, "Reset panel places", () =>
+    {
+      PanelPlaces.ResetAll();
+      Say("Every panel is back in its place");
+    }, 0, Look.Normal);
+    Tip(placesBtn.img, "Drag the Studio, the DoW4Painter.com panel and the campaign colours box by their title bars,\nFreehand's bar and colour picker by their tabs; they stay where you leave them.\nThis puts them all back where they started.");
 
     var busy = Row(body, 26);
     _busy = busy.gameObject;
@@ -1163,7 +1224,7 @@ internal static class StudioPanel
   {
     foreach (var (key, head, content, line) in Sections)
     {
-      if (key is "Mods" or "Show sections")
+      if (key is "Mods" or "Show sections" or BuildingsTitle)
       {
         continue;
       }
@@ -1214,7 +1275,7 @@ internal static class StudioPanel
   }
 
   /// <summary>The Painter's scheme list covers the middle of the screen while it's open (closed, it stays active off view).</summary>
-  static bool ListOpen()
+  internal static bool ListOpen()
   {
     var es = UnityEngine.EventSystems.EventSystem.current;
     if (es == null)
@@ -1224,8 +1285,15 @@ internal static class StudioPanel
     var data = new UnityEngine.EventSystems.PointerEventData(es) { position = new Vector2(Screen.width * 0.55f, Screen.height * 0.5f) };
     var hits = new Il2CppSystem.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
     es.RaycastAll(data, hits);
-    for (var i = 0; i < hits.Count && i < 4; i++)
+    // The game's first four hits: a mod panel dragged to the middle of the screen sorts above them and doesn't count.
+    for (int i = 0, seen = 0; i < hits.Count && seen < 4; i++)
     {
+      var root = hits[i].gameObject?.transform.root;
+      if (root != null && (root.name.StartsWith("DoW4Painter_") || root.name.StartsWith("DoW4Freehand_") || root.name.StartsWith("DoW4Armoury_")))
+      {
+        continue;
+      }
+      seen++;
       for (var t = hits[i].gameObject?.transform; t != null; t = t.parent)
       {
         if (t.name.StartsWith("PresetSelector") || t.name.StartsWith("MenuModule_ScrollGrid_PainterPresets"))
@@ -1260,14 +1328,17 @@ internal static class StudioPanel
   }
 
   /// <summary>Every frame: the scroll area as tall as the sections, at most down to the bottom of the screen (the canvas is
-  /// 1080 units high; the panel's top sits at StudioTop, under it the header and the panel's padding).</summary>
+  /// 1080 units high; the panel's top sits at StudioTop, or where the player dragged it, under it the header and the
+  /// panel's padding).</summary>
   internal static void FitScroll()
   {
     if (_scrollRow == null || _scrollRow.WasCollected || _content == null || !_open)
     {
       return;
     }
-    var max = 1080f * (1f - Plugin.Cfg.StudioTop.Value) - 26 - 6 - 16 - 24 - (_notice != null && _notice.activeSelf ? NoticeHeight + 6 : 0)
+    // Place keeps the top at the anchors (pivot at the top, no offset), the default place's or the dragged one's.
+    var top = _panel != null && !_panel.WasCollected ? 1f - _panel.anchorMax.y : Plugin.Cfg.StudioTop.Value;
+    var max = 1080f * (1f - top) - 26 - 6 - 16 - 24 - (_notice != null && _notice.activeSelf ? NoticeHeight + 6 : 0)
       - (_update != null && _update.activeSelf ? UpdateHeight + 6 : 0);
     var h = Mathf.Clamp(_content.rect.height, 40, Mathf.Max(120, max));
     var l = _scrollRow.GetComponent<LayoutElement>();
@@ -1278,10 +1349,14 @@ internal static class StudioPanel
     }
   }
 
-  /// <summary>Just left of the Painter's right-hand column (Studio settings).</summary>
+  /// <summary>The panel's top part that stays on screen wherever it is dragged (canvas units): the header, the padding
+  /// and the scroll area's least height (FitScroll fits the rest above the screen's bottom).</summary>
+  const float KeepOnScreen = 200;
+
+  /// <summary>Just left of the Painter's right-hand column (Studio settings), or where the player dragged it.</summary>
   static void Place()
   {
-    if (_panel == null)
+    if (_panel == null || _panel.WasCollected)
     {
       return;
     }
@@ -1293,6 +1368,7 @@ internal static class StudioPanel
     _panel.pivot = new Vector2(0.5f, 1f);
     _panel.anchoredPosition = Vector2.zero;
     _panel.sizeDelta = new Vector2(0, _panel.sizeDelta.y);
+    PanelPlaces.Apply(_panel, PanelPlaces.Studio, KeepOnScreen);
   }
 
   /// <summary>The Mods section: shown once a mod asked for a toggle, a row per toggle, each saying on or off for the
@@ -1304,7 +1380,8 @@ internal static class StudioPanel
       return;
     }
     var toggles = SchemeExtras.Toggles;
-    var any = toggles.Count > 0 || RemForgePanel.Showing || Studio.TitanSize.Available;
+    var colours = SchemeExtras.ColourRows;
+    var any = toggles.Count > 0 || colours.Count > 0 || RemForgePanel.Showing || Studio.TitanSize.Available || DeskOn;
     if (_modsParts[1].activeSelf != any)
     {
       foreach (var g in _modsParts.Take(2))
@@ -1314,17 +1391,50 @@ internal static class StudioPanel
       _modsParts[2].SetActive(any && Names(Plugin.Cfg.StudioOpenSections.Value).Contains("Mods"));
       FitScroll();
     }
-    if (ModRows.Count != toggles.Count || ModRows.Where((r, i) => r.Toggle != toggles[i]).Any())
+    if (ModRows.Count != toggles.Count || ModRows.Where((r, i) => r.Toggle != toggles[i]).Any()
+      || ModColours.Count != colours.Count || ModColours.Where((r, i) => r.Row != colours[i]).Any())
     {
       for (var i = _modsBox.childCount - 1; i >= 0; i--)
       {
         UnityEngine.Object.Destroy(_modsBox.GetChild(i).gameObject);
       }
       ModRows.Clear();
+      ModColours.Clear();
       foreach (var t in toggles)
       {
         var mod = t.Mod;
         ModRows.Add((t, Btn(Row(_modsBox, 26), t.Label, () => SchemeExtras.Flip(mod), 0, Look.Normal).label));
+      }
+      // Colour rows (Dec 19, DoW4 Beam Colours): a caption with the scheme's colour, then Stock and the swatches, six to
+      // a line.
+      foreach (var c in colours)
+      {
+        var mod = c.Mod;
+        var caption = Caption(_modsBox, c.Label);
+        var line = Row(_modsBox, 26);
+        var stock = Btn(line, "Stock", () => SchemeExtras.Pick(mod, null), 70, Look.Normal).label;
+        var swatches = new List<(string, Outline)>();
+        var inLine = 1;
+        foreach (var hex in c.Colours)
+        {
+          if (inLine == 6)
+          {
+            line = Row(_modsBox, 26);
+            inLine = 0;
+          }
+          var h = hex;
+          var (img, _) = Btn(line, "", () => SchemeExtras.Pick(mod, h), 30, Look.Normal);
+          img.color = ColorUtility.TryParseHtmlString(h, out var col) ? col : TextColor;
+          swatches.Add((h, img.gameObject.GetComponent<Outline>()));
+          inLine++;
+        }
+        // Any colour (Dec 20): the rest of the last line opens a hue, saturation and brightness picker under the row.
+        if (inLine == 6)
+        {
+          line = Row(_modsBox, 26);
+        }
+        var picker = new ColourPicker(_modsBox, line, mod, c.Label, c.Colours);
+        ModColours.Add((c, caption, stock, swatches, picker));
       }
     }
     var scheme = SchemeExtras.Current;
@@ -1333,6 +1443,185 @@ internal static class StudioPanel
       var on = scheme != null && SchemeExtras.IsOn(t.Mod, scheme);
       label.text = t.Label + (scheme == null ? ": your saved schemes only" : on ? ": on" : ": off");
       label.color = on ? Gold : TextColor;
+    }
+    foreach (var (row, caption, stock, swatches, picker) in ModColours)
+    {
+      var now = scheme != null ? SchemeExtras.Get(row.Mod, scheme) : null;
+      caption.text = row.Label + (scheme == null ? ": your saved schemes only" : now != null ? ": " + now.ToUpperInvariant() : ": stock");
+      stock.color = scheme != null && now == null ? Gold : TextColor;
+      picker.Refresh(now);
+      foreach (var (hex, frame) in swatches)
+      {
+        if (frame == null || frame.WasCollected)
+        {
+          continue;
+        }
+        var picked = now != null && string.Equals(now, hex, StringComparison.OrdinalIgnoreCase);
+        frame.effectColor = picked ? Gold : LineColor;
+        frame.effectDistance = picked ? new Vector2(3, -3) : new Vector2(1, -1);
+      }
+    }
+  }
+
+  /// <summary>
+  /// The Building colours section: built last, then moved to the top of the sections with a rule under it. Its band is
+  /// dark so Camera's stays light below it. Hidden until a building is on show; rows are made in RefreshBuildings.
+  /// </summary>
+  static void BuildBuildings(RectTransform body)
+  {
+    var section = Section(body, BuildingsTitle, false);
+    var (_, head, content, _) = Sections[^1];
+    // Open whenever it appears, unless folded this session (Section's own click folds it and saves that; this one
+    // remembers it for RefreshBuildings).
+    _buildingsFolded = false;
+    _buildingsSign = head.GetComponentsInChildren<TextMeshProUGUI>(true).FirstOrDefault(t => t.text is "+" or "–");
+    head.GetComponent<Button>().onClick.AddListener((UnityEngine.Events.UnityAction)(() => _buildingsFolded = !content.activeSelf));
+    Line(body);
+    var rule = body.GetChild(body.childCount - 1).gameObject;
+    head.transform.SetSiblingIndex(0);
+    content.transform.SetSiblingIndex(1);
+    rule.transform.SetSiblingIndex(2);
+    head.GetComponent<Image>().color = BandDark;
+    content.GetComponent<Image>().color = BandDark;
+    var hint = Label(section, "Details: fronts, doors and add-ons. Body: the rest. Saved with the scheme, for single-player battles too.", 12, Muted);
+    hint.enableWordWrapping = true;
+    Height(hint.gameObject, 30);
+    var note = Label(section, "Pick or save one of your own schemes to colour its buildings.", 12, Gold);
+    Height(note.gameObject, 18);
+    _buildingsNote = note.gameObject;
+    _buildingsNote.SetActive(false);
+    _buildingsBox = Column(section, "Building rows");
+    _buildingsParts = new[] { head, content, rule };
+    foreach (var g in _buildingsParts)
+    {
+      g.SetActive(false);
+    }
+  }
+
+  /// <summary>A building row: its label and colour, Stock, the four swatches and Any colour, then a line with the
+  /// scheme's own colours.</summary>
+  static void BuildBuildingRows()
+  {
+    for (var i = _buildingsBox!.childCount - 1; i >= 0; i--)
+    {
+      Object.Destroy(_buildingsBox.GetChild(i).gameObject);
+    }
+    BuildingRows.Clear();
+    var fixedCount = BuildingColours.Swatches.Length;
+    foreach (var r in BuildingColours.PanelRows)
+    {
+      var mod = r.Mod;
+      var caption = Caption(_buildingsBox, r.Label);
+      var line = Row(_buildingsBox, 26);
+      var stock = Btn(line, "Stock", () => SchemeExtras.Pick(mod, null), 70, Look.Normal).label;
+      var schemeLine = Row(_buildingsBox, 26);
+      var schemeLabel = Label(schemeLine, "Scheme", 12, Muted, TextAlignmentOptions.MidlineRight);
+      schemeLabel.margin = new Vector4(0, 0, 4, 0);
+      Width(schemeLabel.gameObject, 70);
+      var swatches = new List<(int, Image, Outline)>();
+      for (var i = 0; i < BuildingPicks.Length; i++)
+      {
+        var pick = i;
+        var (img, _) = Btn(i < fixedCount ? line : schemeLine, "", () =>
+        {
+          if (BuildingPicks[pick] != "")
+          {
+            SchemeExtras.Pick(mod, BuildingPicks[pick]);
+          }
+        }, 30, Look.Normal);
+        img.color = ColorUtility.TryParseHtmlString(BuildingPicks[i], out var col) ? col : ButtonColor;
+        if (i >= fixedCount)
+        {
+          Tip(img, $"This scheme's {new[] { "primary", "secondary", "tertiary" }[i - fixedCount]} colour");
+        }
+        swatches.Add((i, img, img.gameObject.GetComponent<Outline>()));
+      }
+      // Any colour goes at the end of the first line; its sliders open under the Scheme line.
+      var picker = new ColourPicker(_buildingsBox, line, mod, r.Long, BuildingPicks);
+      schemeLine.gameObject.SetActive(_schemeLines);
+      BuildingRows.Add((r, caption, stock, swatches, schemeLine.gameObject, picker));
+    }
+    FitScroll();
+  }
+
+  /// <summary>Twice a second: the section shown while a building is on show and the Styles tab's own Building colours
+  /// sections are not (BuildingSection: the Basic tab, or the sections couldn't be added), kept as it is while a parade
+  /// runs through the units; its rows for the scheme on show. Open when it appears (round 2, Dec 20: a folded header at
+  /// the top was easy to miss); its header still folds it. The Painter's building is painted by
+  /// BuildingColours.PainterTick from the Driver.</summary>
+  static void RefreshBuildings()
+  {
+    if (_buildingsParts == null || _buildingsBox == null || _buildingsBox.WasCollected)
+    {
+      return;
+    }
+    var rows = BuildingColours.PanelRows;
+    var show = rows.Count > 0 && (Studio.Parade.Busy ? _buildingsParts[0].activeSelf : BuildingColours.OnShow && !BuildingSection.Showing);
+    if (_buildingsParts[0].activeSelf != show)
+    {
+      _buildingsParts[0].SetActive(show);
+      _buildingsParts[2].SetActive(show);
+      _buildingsParts[1].SetActive(show && !_buildingsFolded);
+      if (_buildingsSign != null && !_buildingsSign.WasCollected)
+      {
+        _buildingsSign.text = _buildingsFolded ? "+" : "–";
+      }
+      FitScroll();
+    }
+    if (!show)
+    {
+      return;
+    }
+    var scheme = SchemeExtras.Current;
+    if (_buildingsNote != null && _buildingsNote.activeSelf != (scheme == null))
+    {
+      _buildingsNote.SetActive(scheme == null);
+      FitScroll();
+    }
+    // The scheme's own colours, in place: the swatches read them when clicked.
+    var colours = BuildingColours.GameColours();
+    var fixedCount = BuildingColours.Swatches.Length;
+    for (var i = 0; i < 3; i++)
+    {
+      BuildingPicks[fixedCount + i] = colours.Length == 3 ? colours[i] : "";
+    }
+    var lines = colours.Length == 3;
+    if (_buildingsVersion != BuildingColours.RowsVersion)
+    {
+      _buildingsVersion = BuildingColours.RowsVersion;
+      _schemeLines = lines;
+      BuildBuildingRows();
+    }
+    else if (_schemeLines != lines)
+    {
+      _schemeLines = lines;
+      foreach (var row in BuildingRows)
+      {
+        row.SchemeLine.SetActive(lines);
+      }
+      FitScroll();
+    }
+    foreach (var (row, caption, stock, swatches, _, picker) in BuildingRows)
+    {
+      var now = scheme != null ? SchemeExtras.Get(row.Mod, scheme) : null;
+      caption.text = row.Label + (scheme == null ? "" : now != null ? ": " + now.ToUpperInvariant() : ": stock");
+      stock.color = scheme != null && now == null ? Gold : TextColor;
+      picker.Refresh(now);
+      foreach (var (pick, img, frame) in swatches)
+      {
+        if (frame == null || frame.WasCollected)
+        {
+          continue;
+        }
+        var hex = BuildingPicks[pick];
+        if (pick >= fixedCount && ColorUtility.TryParseHtmlString(hex, out var c))
+        {
+          img.color = c;
+        }
+        var picked = now != null && hex != "" && string.Equals(now, hex, StringComparison.OrdinalIgnoreCase);
+        frame.effectColor = picked ? Gold : LineColor;
+        frame.effectDistance = picked ? new Vector2(3, -3) : new Vector2(1, -1);
+      }
     }
   }
 
@@ -1398,6 +1687,19 @@ internal static class StudioPanel
       _titanLabel.text = Studio.TitanSize.Label;
       _titanLabel.color = Studio.TitanSize.Full ? Gold : TextColor;
     }
+#if DESK
+    if (_deskRow != null && _deskLabel != null)
+    {
+      var show = Plugin.Cfg.Desk.Value;
+      if (_deskRow.gameObject.activeSelf != show)
+      {
+        _deskRow.gameObject.SetActive(show);
+        FitScroll();
+      }
+      _deskLabel.text = DeskPanel.Label;
+      _deskLabel.color = DeskPanel.Shown ? Gold : TextColor;
+    }
+#endif
     if (_liftLabel != null)
     {
       _liftLabel.text = Studio.Tilt.LiftText;
@@ -1405,10 +1707,18 @@ internal static class StudioPanel
     }
     _freeLabel.color = Studio.FreeCam.On ? Gold : TextColor;
     RefreshMods();
+    RefreshBuildings();
     _speedLabel!.text = $"Speed {Studio.FreeCam.Speed:0.#} m/s";
     _poseLabel!.text = Studio.Parade.HasPicked ? "Copy: " + Studio.Parade.PickedPose.Split(" · ").Last() : Studio.Pose.Name;
     _pauseLabel!.text = Studio.Pose.Paused ? "Play" : "Pause";
     _ridersLabel!.text = Studio.Riders.Label;
+    _tposeLabel!.text = Studio.TPose.Label;
+    _tposeLabel.color = Studio.TPose.On ? Gold : TextColor;
+    _weaponsLabel!.text = Studio.Weapons.Label;
+    _cageLabel!.text = RollCage.Label(RollCage.Kind.Warsuit);
+    _cageLabel.color = RollCage.Hidden(RollCage.Kind.Warsuit) ? Gold : TextColor;
+    _sentinelCageLabel!.text = RollCage.Label(RollCage.Kind.Sentinel);
+    _sentinelCageLabel.color = RollCage.Hidden(RollCage.Kind.Sentinel) ? Gold : TextColor;
     _partLabel!.text = Studio.Parts.ListText;
     _clickAddsLabel!.text = Studio.Parts.ClickAdds ? "Click adds: on" : "Click adds: off";
     _clickAddsLabel.color = Studio.Parts.ClickAdds ? Gold : TextColor;
@@ -1531,7 +1841,7 @@ internal static class StudioPanel
     var parts = new (string, Action)[]
     {
       ("FileDiffersOf", () => Studio.DecalStore.FileDiffersOf(SchemeExtras.Current)),
-      ("RefreshEffects", RefreshEffects), ("RefreshMods", RefreshMods),
+      ("RefreshEffects", RefreshEffects), ("RefreshMods", RefreshMods), ("RefreshBuildings", RefreshBuildings),
       ("Parts.ListText", () => _ = Studio.Parts.ListText), ("Parts.BodyText", () => _ = Studio.Parts.BodyText), ("Parts.KindText", () => _ = Studio.Parts.KindText),
       ("Decals.PickedName", () => _ = Studio.Decals.PickedName), ("Decals.PickedIsFree", () => _ = Studio.Decals.PickedIsFree),
       ("Decals.SymbolName", () => _ = Studio.Decals.SymbolName), ("Decals.SymbolSprite", () => _ = Studio.Decals.SymbolSprite),
@@ -1544,7 +1854,7 @@ internal static class StudioPanel
       ("Anime", () => { _ = Studio.Anime.Label; _ = Studio.Anime.ComicLabel; _ = Studio.Anime.RimLabel; _ = Studio.Anime.ScopeLabel; }),
       ("PhotoStudio", () => { _ = Studio.PhotoStudio.BackgroundText; _ = Studio.PhotoStudio.PickedText; _ = Studio.PhotoStudio.ColourText; _ = Studio.PhotoStudio.PainterLightsText; }),
       ("PatternSize", () => { PatternSize.Tick(); _ = PatternSize.Text; _ = PatternSize.Position; }),
-      ("Pose/Parade", () => { _ = Studio.Pose.Name; _ = Studio.Pose.Progress; _ = Studio.Parade.Formation; _ = Studio.Riders.Label; _ = Studio.Pod.Label; }),
+      ("Pose/Parade", () => { _ = Studio.Pose.Name; _ = Studio.Pose.Progress; _ = Studio.Parade.Formation; _ = Studio.Riders.Label; _ = Studio.TPose.Label; _ = Studio.Weapons.Label; _ = RollCage.Label(RollCage.Kind.Warsuit); _ = RollCage.Label(RollCage.Kind.Sentinel); _ = Studio.Pod.Label; }),
       ("Tilt/Titan/RemForge", () => { _ = Studio.Tilt.Label; _ = Studio.Tilt.LiftText; _ = Studio.TitanSize.Available; _ = Studio.TitanSize.Label; _ = RemForgePanel.Showing; _ = RemForgePanel.Label; }),
       ("SiteUpdate", () => { _ = Studio.SiteUpdate.Show; }),
       ("BattleLight", () => _ = Studio.BattleLight.List),

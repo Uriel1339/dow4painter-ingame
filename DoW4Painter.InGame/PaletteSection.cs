@@ -92,6 +92,9 @@ internal static class PaletteSection
   static readonly Extra[] Extras = { UnitSection, CommunitySection, CitadelSection };
   static GameObject? _section;
   static GameObject? _template;
+
+  /// <summary>My Palette's section, the model BuildingSection copies its sections from (null until built).</summary>
+  internal static GameObject? MyPalette => _section != null && !_section.WasCollected ? _section : null;
   static Transform? _grid;
   static bool _open = true;
   static bool _dirty = true;
@@ -124,6 +127,9 @@ internal static class PaletteSection
     {
       return;
     }
+    // Building colours under the game's Current Structure Styles (round 2, Dec 20): built from My Palette's section, so
+    // before Custom Styles is looked for (a building on show may have it hidden).
+    BuildingSection.Tick(_section);
     var custom = GameObject.Find("MenuModule_AdvancedSlots");
     if (custom == null)
     {
@@ -1042,7 +1048,7 @@ internal static class PaletteSection
     }
   }
 
-  static void OnClick(GameObject go, Action action)
+  internal static void OnClick(GameObject go, Action action)
   {
     var existing = go.GetComponent(Il2CppType.Of<Button>());
     var button = (existing ?? go.AddComponent(Il2CppType.Of<Button>())).Cast<Button>();
@@ -1061,7 +1067,7 @@ internal static class PaletteSection
     return null;
   }
 
-  static Transform? Deep(Transform root, string name)
+  internal static Transform? Deep(Transform root, string name)
   {
     foreach (var c in root.GetComponentsInChildren(Il2CppType.Of<Transform>(), true))
     {

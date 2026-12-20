@@ -16,6 +16,9 @@ namespace DoW4Painter.InGame;
 /// (2: 8192 x 4096). Only LOD0, only between the Painter scene's Show and Hide, and not while the parade loads units:
 /// battles bake through the same class (LOD3, while loading) and keep the game's size. A baker allocates once, so the
 /// setting reaches units loaded after it changes.
+/// Pixel bleed (research 2026-12-20_pixel-bleed, Andreas approved Dec 20) at the game's size, same gates: SharpBake
+/// keeps the colour map uncompressed (BakeMipmaps: with mipmaps), SmoothPaintEdges smooths the one-texel stairs on
+/// colour borders with the mod's EdgeSmooth shader. MaskClean cleans the game's part masks (CleanGameMasks).
 /// </summary>
 [HarmonyPatch]
 internal static class Bake
@@ -104,11 +107,25 @@ internal static class Bake
     Begin(__instance);
   }
 
-  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.RenderCallback))]
-  static void Rendered()
+  // First of the postfixes: the smoothing goes in before Freehand's overlay draws its paint on top.
+  [HarmonyPostfix, HarmonyPriority(Priority.First), HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.RenderCallback))]
+  static void Rendered(ArmyPainterModelBaker __instance, CommandBuffer cmd)
   {
     using var perf = Perf.Measure(Perf.Bakes);
     _baking = 1f;
+    try
+    {
+      Smooth(__instance, cmd);
+      Check(__instance);
+    }
+    catch (Exception e)
+    {
+      if (_smoothError != e.Message)
+      {
+        _smoothError = e.Message;
+        Plugin.Logger.LogWarning("Edge smoothing: " + e);
+      }
+    }
   }
 
   // Upsampled copies of the model's maps (source texture -> copy), made once per texture.
@@ -193,21 +210,66 @@ internal static class Bake
   }
 
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSceneManager), nameof(ArmyPainterSceneManager.ShowArmyPainterScene))]
-  static void Shown() => _inPainter = true;
+  static void Shown()
+  {
+    _inPainter = true;
+    Preload();
+  }
+
+  /// <summary>Starts loading the edge smoothing shader (the Painter's first bake ran before it was there, Dec 20).</summary>
+  internal static void Preload()
+  {
+    if (Plugin.Cfg.SmoothPaintEdges.Value)
+    {
+      SmoothMaterial();
+    }
+  }
 
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSceneManager), nameof(ArmyPainterSceneManager.HideArmyPainterScene))]
   static void Hidden()
   {
     _inPainter = false;
+    Painter.Clear();
+    PainterModels.Clear();
+    Checked.Clear();
     Studio.Parade.PainterClosed();
+    // The game's own part masks back for everything outside the Painter.
+    MaskClean.PainterClosed();
   }
+
+  /// <summary>Between the Painter scene's Show and Hide.</summary>
+  internal static bool InPainter => _inPainter;
+
+  // Bakers of the unit on show (allocated in the Painter, LOD0, not a parade copy): the only ones Sharp and the edge
+  // smoothing touch. Every baker passes Allocate before it bakes, so a reused pointer leaves the set there.
+  static readonly HashSet<IntPtr> Painter = new();
+
+  // Their model data: the baker that renders (RenderCallback) is not always the object that was allocated (seen Dec 20:
+  // the Intercessor's LOD0 bake ran on another baker), but both read the same model data.
+  static readonly HashSet<IntPtr> PainterModels = new();
+
+  static bool IsPainter(ArmyPainterModelBaker b) =>
+    Painter.Contains(b.Pointer) || b._modelData is { } md && PainterModels.Contains(md.Pointer)
+    // The scene's own bakers (as Freehand finds the Painter's bake): the one on show may have been allocated before the
+    // Painter scene was shown (seen Dec 20), LOD0 and not a parade copy.
+    || !Studio.Parade.Busy && b._modelData?.name?.EndsWith("_LOD0") == true && Bakers().Any(x => x.Pointer == b.Pointer);
 
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.Allocate))]
   static void Allocate(ArmyPainterModelBaker __instance, Material materialTemplate)
   {
     using var perf = Perf.Measure(Perf.Bakes);
     var factor = Mathf.Min(Factor, 2f);
-    if (factor <= 1.01f || !_inPainter || Studio.Parade.Busy || __instance._modelData?.name?.EndsWith("_LOD0") != true)
+    // Painter only: battles bake through the same class (LOD3, while loading) and multiplayer stays stock.
+    var painter = _inPainter && !Studio.Parade.Busy && !SchemeExtras.BattleHook.Multiplayer && __instance._modelData?.name?.EndsWith("_LOD0") == true;
+    if (SmoothCalls.Count > 40)
+    {
+      SmoothCalls.Clear();
+    }
+    if (_inPainter)
+    {
+      SmoothCalls[$"alloc {__instance._modelData?.name ?? "no model data"} {__instance.Pointer}"] = $"painter {painter} (parade {Studio.Parade.Busy}, factor {factor})";
+    }
+    if (!painter || factor <= 1.01f)
     {
       // The model's own maps back for a bake at the game's size.
       Restore(__instance.SourceMaterial);
@@ -225,8 +287,27 @@ internal static class Bake
       {
         md3._culling = culling;
       }
+      Unsharpen(__instance);
+      if (!painter)
+      {
+        Painter.Remove(__instance.Pointer);
+        return;
+      }
+      // The unit on show at the game's size: Sharp (uncompressed, mipmaps) and the edge smoothing.
+      Painter.Add(__instance.Pointer);
+      if (__instance._modelData is { } shown)
+      {
+        PainterModels.Add(shown.Pointer);
+      }
+      Sharpen(__instance);
+      if (Plugin.Cfg.SmoothPaintEdges.Value)
+      {
+        // Starts loading the shader, so it is there for the first bakes.
+        SmoothMaterial();
+      }
       return;
     }
+    Painter.Add(__instance.Pointer);
     if (Up && __instance._modelData is { } model && !DataMaps.ContainsKey(model.Pointer) && model._meshDataTexture is { } mesh)
     {
       // The model's mesh data, region and effect masks, texel for texel at the larger size.
@@ -286,6 +367,238 @@ internal static class Bake
       Upsize(__instance.SourceMaterial, __instance);
       Upsize(__instance._modelData?._material, __instance);
       _baking = 1f;
+    }
+  }
+
+  // Descriptors Sharpen changed, per baker: index, the game's format and mipmap flags (back outside the Painter).
+  static readonly Dictionary<IntPtr, List<(int I, GraphicsFormat Format, bool Mips, bool AutoMips)>> Sharpened = new();
+
+  /// <summary>Sharp (Phase A of plans/2026-12-17_painter-sharp-closeups): the baked colour map (SharpBakeMaps All: every
+  /// block-compressed map) stays uncompressed at the game's size. The game's BC3 keeps two colours per 4 x 4 block, so
+  /// a block holding a red helmet, a green lens and a dark socket came out as olive squares (research
+  /// 2026-12-20_pixel-bleed). The descriptor's format decides each map (an uncompressed one is rendered straight into,
+  /// as at 8192 on Dec 10), so the other maps stay compressed. With BakeMipmaps the uncompressed maps get mipmaps,
+  /// made after each bake, so specks don't crawl when zoomed out (the game's LOD0 bakes have none).</summary>
+  static void Sharpen(ArmyPainterModelBaker baker)
+  {
+    var d = baker._descriptors;
+    if (!Plugin.Cfg.SharpBake.Value || d == null)
+    {
+      return;
+    }
+    var all = Plugin.Cfg.SharpBakeMaps.Value.Trim().Equals("All", StringComparison.OrdinalIgnoreCase);
+    var mips = Plugin.Cfg.BakeMipmaps.Value;
+    var changed = new List<(int, GraphicsFormat, bool, bool)>();
+    var names = new List<string>();
+    for (var i = 0; i < d.Length; i++)
+    {
+      var desc = d[i];
+      var f = desc.format;
+      var name = desc.name ?? "";
+      // The colour map by name; descriptors without names keep the pass order (colour first).
+      var colour = name.Contains("BaseColor", StringComparison.OrdinalIgnoreCase) || (name == "" && i == 0);
+      if (!GraphicsFormatUtility.IsCompressedFormat(f) || !(all || colour))
+      {
+        continue;
+      }
+      changed.Add((i, f, desc.useMipMap, desc.autoGenerateMips));
+      desc.format = GraphicsFormatUtility.IsSRGBFormat(f) ? GraphicsFormat.R8G8B8A8_SRGB : GraphicsFormat.R8G8B8A8_UNorm;
+      if (mips)
+      {
+        desc.useMipMap = true;
+        desc.autoGenerateMips = true;
+      }
+      // TextureDesc is a value type: d[i] is a copy that goes back into the array once changed.
+      d[i] = desc;
+      names.Add($"{(name == "" ? "#" + i : name)} {f} -> {desc.format}");
+    }
+    if (changed.Count == 0)
+    {
+      return;
+    }
+    Sharpened[baker.Pointer] = changed;
+    if (all && baker._modelData is { _compression: true } md)
+    {
+      // As the 8192 test did: the model data says uncompressed too (given back outside the Painter).
+      md._compression = false;
+      Uncompressed.Add(md.Pointer);
+    }
+    Log($"sharp {baker._modelData?.name}: {string.Join(", ", names)}{(mips ? ", mipmaps" : "")}");
+  }
+
+  static void Unsharpen(ArmyPainterModelBaker baker)
+  {
+    var d = baker._descriptors;
+    if (d == null || !Sharpened.Remove(baker.Pointer, out var was))
+    {
+      return;
+    }
+    foreach (var (i, f, m, a) in was)
+    {
+      if (i < d.Length)
+      {
+        var desc = d[i];
+        desc.format = f;
+        desc.useMipMap = m;
+        desc.autoGenerateMips = a;
+        d[i] = desc;
+      }
+    }
+  }
+
+  static Material? _smooth;
+  static string _smoothFailed = "";
+  static string _smoothError = "";
+  static bool _smoothPolling;
+  static int _maskId, _sourceId, _tempId;
+  static string _smoothSkip = "";
+  static string _smoothWhy = "not called yet";
+  // Per model: what the last smoothing call found (the dev bridge "studio bake").
+  static readonly Dictionary<string, string> SmoothCalls = new();
+  /// <summary>Bakes smoothed this session (dev bridge, report).</summary>
+  internal static int Smoothed;
+
+  /// <summary>The EdgeSmooth material from the mod's shader bundle: null while it loads (polled, then the Painter bakes
+  /// again) or when it can't (logged once; the bakes stay as the game makes them).</summary>
+  static Material? SmoothMaterial()
+  {
+    if (_smooth != null && !_smooth.WasCollected)
+    {
+      return _smooth;
+    }
+    if (_smoothFailed != "")
+    {
+      return null;
+    }
+    _smooth = Studio.Anime.Extra("EdgeSmooth", out var failed);
+    if (_smooth != null)
+    {
+      if (_smooth.shader == null || !_smooth.shader.isSupported)
+      {
+        _smooth = null;
+        failed = "the EdgeSmooth shader isn't supported here";
+      }
+      else
+      {
+        return _smooth;
+      }
+    }
+    if (failed != "")
+    {
+      _smoothFailed = failed;
+      Plugin.Logger.LogWarning("Edge smoothing off: " + failed);
+      return null;
+    }
+    if (!_smoothPolling)
+    {
+      _smoothPolling = true;
+      Driver.RunLater(0.25f, SmoothLoaded);
+    }
+    return null;
+  }
+
+  static void SmoothLoaded()
+  {
+    _smoothPolling = false;
+    if (SmoothMaterial() != null)
+    {
+      Plugin.Logger.LogInfo("Edge smoothing: shader loaded");
+      if (_inPainter)
+      {
+        // The unit on show baked before the shader was there.
+        Studio.Scene?.SetBakerDirty();
+      }
+    }
+  }
+
+  // DBuffers smoothed: 0 colour, 2 metal and gloss, 3 the fourth map. 1 (normals) stays as baked.
+  static readonly int[] SmoothTargets = { 0, 2, 3 };
+
+  /// <summary>SmoothPaintEdges (research option 3): after the stack has drawn (paint layers, decals) and before the game
+  /// packs the DBuffers into the maps and compresses them, each DBuffer is copied and drawn over with EdgeSmooth, which
+  /// mixes each border texel with its neighbours' colours by how much of it the smoothed border covers. Only bakers of
+  /// the unit on show; needs the part mask at the bake's size (not CloseUpDetail 2 with an ungrown mask).</summary>
+  static void Smooth(ArmyPainterModelBaker baker, CommandBuffer? cmd)
+  {
+    _smoothWhy = cmd == null ? "no command buffer" : !Plugin.Cfg.SmoothPaintEdges.Value ? "setting off" : !_inPainter ? "not in the Painter"
+      : SchemeExtras.BattleHook.Multiplayer ? "multiplayer" : !IsPainter(baker)
+        ? $"baker {baker.Pointer} ({baker._modelData?.name}) not one of the Painter's ({string.Join(", ", Painter)})" : "";
+    SmoothCalls[$"{baker._modelData?.name ?? "?"} {baker.Pointer}"] = _smoothWhy == "" ? "passed the checks" : _smoothWhy;
+    if (_smoothWhy != "")
+    {
+      return;
+    }
+    var mat = SmoothMaterial();
+    var mask = baker._modelData?._regionMaskTexture;
+    var d = baker._descriptors;
+    if (mat == null || mask == null || d == null || d.Length == 0)
+    {
+      SmoothCalls[$"{baker._modelData?.name ?? "?"} {baker.Pointer}"] = $"shader {(mat != null ? "ok" : "missing")}, mask {(mask != null ? "ok" : "missing")}, descriptors {d?.Length ?? -1}";
+      return;
+    }
+    int w = d[0].width, h = d[0].height;
+    var targets = ModelRenderTexture._renderTargets;
+    var formats = ModelRenderTexture.ShaderIDs._DBufferFormat;
+    if (mask.width != w || mask.height != h || targets == null || formats == null)
+    {
+      var why = $"{baker._modelData?.name}: mask {mask.width}x{mask.height}, bake {w}x{h}, targets {targets?.Length ?? -1}, formats {formats?.Length ?? -1}";
+      if (why != _smoothSkip)
+      {
+        _smoothSkip = why;
+        Log("no edge smoothing for " + why);
+      }
+      return;
+    }
+    if (_maskId == 0)
+    {
+      _maskId = Shader.PropertyToID("_DoW4EdgeMask");
+      _sourceId = Shader.PropertyToID("_DoW4EdgeSource");
+      _tempId = Shader.PropertyToID("_DoW4EdgeTemp");
+    }
+    cmd.SetGlobalTexture(_maskId, mask);
+    foreach (var i in SmoothTargets)
+    {
+      if (i >= targets.Length || i >= formats.Length)
+      {
+        continue;
+      }
+      // The shader reads the copy and writes the DBuffer (a target can't be read while drawn to).
+      cmd.GetTemporaryRT(_tempId, w, h, 0, FilterMode.Point, formats[i]);
+      cmd.CopyTexture(targets[i], _tempId);
+      cmd.SetGlobalTexture(_sourceId, _tempId);
+      cmd.SetRenderTarget(targets[i]);
+      cmd.DrawProcedural(Matrix4x4.identity, mat, 0, MeshTopology.Triangles, 3);
+      cmd.ReleaseTemporaryRT(_tempId);
+    }
+    // Every DBuffer bound again for what the bake draws next (as Freehand's overlay does).
+    cmd.SetRenderTarget(targets, new RenderTargetIdentifier(BuiltinRenderTextureType.None));
+    Smoothed++;
+  }
+
+  // Painter bakers whose maps went to the log once (what Sharp and BakeMipmaps really made).
+  static readonly HashSet<IntPtr> Checked = new();
+
+  static void Check(ArmyPainterModelBaker baker)
+  {
+    if (!IsPainter(baker) || !Checked.Add(baker.Pointer))
+    {
+      return;
+    }
+    foreach (var b in Bakers())
+    {
+      if (b.Pointer != baker.Pointer)
+      {
+        continue;
+      }
+      var tex = b.RenderTexture?._textures;
+      var parts = new List<string>();
+      for (var i = 0; tex != null && i < tex.Length; i++)
+      {
+        var t = tex[i];
+        var rt = t?.TryCast<RenderTexture>();
+        parts.Add(t == null ? "none" : $"{t.name} {t.graphicsFormat} mips {t.mipmapCount}{(rt != null ? $" (render texture, auto mips {rt.autoGenerateMips})" : "")}");
+      }
+      Plugin.Logger.LogInfo($"Painter bake {baker._modelData?.name}: {string.Join("; ", parts)}; smoothing {(Plugin.Cfg.SmoothPaintEdges.Value ? _smooth != null ? "on" : _smoothFailed != "" ? "off (" + _smoothFailed + ")" : "loading" : "off")}");
     }
   }
 
@@ -385,7 +698,12 @@ internal static class Bake
   /// <summary>For the dev bridge: the Painter's bakers, their settings and texture sizes.</summary>
   internal static string Describe()
   {
-    var lines = new List<string> { $"close-up detail {Factor} (in Painter {_inPainter}, parade busy {Studio.Parade.Busy})" };
+    var c = Plugin.Cfg;
+    var lines = new List<string>
+    {
+      $"close-up detail {Factor} (in Painter {_inPainter}, parade busy {Studio.Parade.Busy})",
+      $"sharp {c.SharpBake.Value} ({c.SharpBakeMaps.Value}, mipmaps {c.BakeMipmaps.Value}), {Sharpened.Count} bakers changed; edge smoothing {c.SmoothPaintEdges.Value} (shader {(_smooth != null ? "loaded" : _smoothFailed != "" ? _smoothFailed : "not loaded")}, {Smoothed} bakes, {Painter.Count} Painter bakers{(_smoothSkip != "" ? ", last skipped " + _smoothSkip : "")}{(SmoothCalls.Count > 0 ? "; calls: " + string.Join("; ", SmoothCalls.Select(kv => kv.Key + ": " + kv.Value)) : "")}); clean game masks {c.CleanGameMasks.Value}",
+    };
     lines.Add($"quality: texture mipmap limit {QualitySettings.globalTextureMipmapLimit}, lod bias {QualitySettings.lodBias}, max LOD {QualitySettings.maximumLODLevel}, mipmap streaming {QualitySettings.streamingMipmapsActive} ({QualitySettings.streamingMipmapsMemoryBudget} MB), aniso {QualitySettings.anisotropicFiltering}");
     foreach (var b in Bakers())
     {

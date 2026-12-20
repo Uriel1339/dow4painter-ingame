@@ -50,6 +50,7 @@ internal static class Perf
   internal static readonly int RimLightTick = Id("Per frame (In-Game): rim light setting (twice a second)");
   internal static readonly int BattleAnimeTick = Id("Per frame (In-Game): battle anime look (Battle AnimeLook)");
   internal static readonly int StudioAnimeBattle = Id("Per frame (In-Game): Studio anime look in battles");
+  internal static readonly int RollCageTick = Id("Per frame (In-Game): roll cages per scheme (Warsuit, Sentinel; the Painter's unit twice a second and tracked battle units every 2 s while a scheme has one off)");
   internal static readonly int Queued = Id("Per frame (In-Game): queued work (site answers, delayed steps)");
   internal static readonly int ScreenCheck = Id("Per frame (In-Game): screen check and Painter panels (twice a second)");
   internal static readonly int PainterTabScan = Id("Per frame (In-Game): Painter tab scan (twice a second, Painter screens only)");
@@ -75,6 +76,7 @@ internal static class Perf
   internal static readonly int ColoursModel = Id("Hook (In-Game): army colours, model scheme lookup (TryGetScheme)");
   internal static readonly int ColoursKey = Id("Hook (In-Game): army colours, model key (ModelInstance.RefreshID)");
   internal static readonly int ColoursEntity = Id("Hook (In-Game): army colours, crowd meshes (EntityRuntimeModelSystem.TryLoad)");
+  internal static readonly int RollCageHook = Id("Hook (In-Game): roll cages per scheme, LOD meshes (ModelLODController.Rebind)");
   internal static readonly int CitadelColours = Id("Hook (In-Game): Citadel colours (GetColors)");
   internal static readonly int Bakes = Id("Hook (In-Game): texture bakes, close-up detail (ArmyPainterModelBaker)");
   internal static readonly int AutoPartsBake = Id("Hook (In-Game): texture bakes, part masks of extra units (Allocate; ExtraUnits, OtherFactionUnits)");
@@ -127,6 +129,11 @@ internal static class Perf
 
   internal static bool On = true;
 
+  /// <summary>The outermost measure running on the main thread now (-1: none) and since when: the battle watch reads
+  /// them from its own thread to say where a stuck frame is.</summary>
+  internal static volatile int Inside = -1;
+  internal static long InsideSince;
+
   /// <summary>Start of a measure; pass the result to End.</summary>
   internal static long Begin()
   {
@@ -134,10 +141,53 @@ internal static class Perf
     return Stopwatch.GetTimestamp();
   }
 
+  /// <summary>Begin that also tells the battle watch which measure runs.</summary>
+  internal static long Begin(int id)
+  {
+    var t = Begin();
+    if (_depth == 1 && Environment.CurrentManagedThreadId == _main)
+    {
+      InsideSince = t;
+      Inside = id;
+    }
+    return t;
+  }
+
+  internal static string NameOf(int id) => (uint)id < Max ? Names[id] ?? "" : "";
+
+  /// <summary>For the battle watch (any thread): the measures that took the most time since the last call on this
+  /// screen. prev holds the totals seen last time.</summary>
+  internal static string Busiest(long[] prev, ref object? screen)
+  {
+    var s = _screen;
+    if (!ReferenceEquals(s, screen))
+    {
+      Array.Clear(prev);
+      screen = s;
+    }
+    var items = new List<(double Ms, int Id)>();
+    for (var i = 0; i < Max && i < _count; i++)
+    {
+      var t = Interlocked.Read(ref s.Ticks[i]);
+      var d = t - prev[i];
+      prev[i] = t;
+      if (d > 0)
+      {
+        items.Add((d * TickMs, i));
+      }
+    }
+    return items.Count == 0 ? "none" : string.Join("; ", items.OrderByDescending(x => x.Ms).Take(4)
+      .Select(x => $"{x.Ms:F0} ms {NameOf(x.Id)}"));
+  }
+
   internal static void End(int id, long t0)
   {
     var dt = Stopwatch.GetTimestamp() - t0;
     _depth--;
+    if (_depth == 0 && Environment.CurrentManagedThreadId == _main)
+    {
+      Inside = -1;
+    }
     if (!On || (uint)id >= Max)
     {
       return;
@@ -175,7 +225,7 @@ internal static class Perf
   }
 
   /// <summary>using var _ = Perf.Measure(Perf.X); at the top of a hook.</summary>
-  internal static Scope Measure(int id) => new(id, Begin());
+  internal static Scope Measure(int id) => new(id, Begin(id));
 
   internal readonly struct Scope : IDisposable
   {
@@ -224,6 +274,7 @@ internal static class Perf
     var left = _screen;
     _screen = Get(name);
     Session.Screen(name);
+    BattleWatch.Screen(name);
     // Leaving a battle (or any screen after a while on it): the report and a line in the log now.
     if (On && left.Seconds >= 20)
     {
@@ -449,7 +500,7 @@ internal static class Perf
     var c = Plugin.Cfg;
     b.AppendLine("== Mod settings that touch battles ==");
     b.AppendLine($"Armies: CampaignOwnScheme {c.CampaignOwnScheme.Value}, CampaignOtherArmies {c.CampaignOtherArmies.Value}, AiRandomSchemes {c.AiRandomSchemes.Value}, OtherFactionUnits {c.OtherFactionUnits.Value}");
-    b.AppendLine($"Battle: AnimeLook {c.BattleAnime.Value}, RimLight {c.RimLight.Value:0.00}; Studio features: Decals {c.FeatureDecals.Value}{(Session.SafeDecals ? " (off this session: safe mode after a crash in multiplayer)" : "")}; ShareDecals {c.ShareDecals.Value}; Studio CloseUpDetail {c.CloseUpDetail.Value:0.0}; Dev Bridge {c.DevBridge.Value}");
+    b.AppendLine($"Battle: AnimeLook {c.BattleAnime.Value}, RimLight {c.RimLight.Value:0.00}; Studio features: Decals {c.FeatureDecals.Value}{(Session.SafeDecals ? " (off this session: safe mode after a crash in multiplayer)" : "")}; ShareDecals {c.ShareDecals.Value}; Studio CloseUpDetail {c.CloseUpDetail.Value:0.0}, SharpBake {c.SharpBake.Value} ({c.SharpBakeMaps.Value}, mipmaps {c.BakeMipmaps.Value}), CleanGameMasks {c.CleanGameMasks.Value}, SmoothPaintEdges {c.SmoothPaintEdges.Value} ({Bake.Smoothed} bakes smoothed); Dev Bridge {c.DevBridge.Value}");
     if (AppDomain.CurrentDomain.GetData("DoW4Painter.Freehand.Settings") is Func<string> freehand)
     {
       b.AppendLine("Freehand: " + freehand());

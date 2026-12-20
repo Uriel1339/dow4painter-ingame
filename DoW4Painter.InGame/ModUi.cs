@@ -16,7 +16,7 @@ namespace DoW4Painter.InGame;
 internal static class ModUi
 {
   /// <summary>The mods' panels: root objects with their own canvas (Rem-Forge's goes through RemForgePanel).</summary>
-  static readonly string[] Roots = { "DoW4Painter_Studio", "DoW4Freehand_Hud", "DoW4Armoury_Panel", "DoW4Armoury_BoneView" };
+  static readonly string[] Roots = { "DoW4Painter_Studio", "DoW4Painter_Desk", "DoW4Freehand_Hud", "DoW4Armoury_Panel", "DoW4Armoury_BoneView" };
   const int Away = 7;
 
   static readonly Dictionary<IntPtr, (Canvas Canvas, int Display)> Moved = new();
@@ -189,7 +189,9 @@ internal static class ModUi
     Object.DontDestroyOnLoad(_root);
     var canvas = Add<Canvas>(_root);
     canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-    canvas.sortingOrder = 4995;
+    // Under every mod panel (Studio 4990, Freehand and campaign box 4980, drag cover 4975): a panel dragged over the eye
+    // hides it (Andreas, Dec 20: the eye drew on top of a moved Studio), still above the game's own menus.
+    canvas.sortingOrder = 4970;
     Add<GraphicRaycaster>(_root);
     // No scaler: one unit is one screen pixel, as the game buttons' rectangles are read.
     _button = Node("Eye", _root.transform);

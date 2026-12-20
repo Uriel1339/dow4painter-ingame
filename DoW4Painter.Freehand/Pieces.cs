@@ -71,11 +71,12 @@ internal static class Pieces
     return m != null && m.ReturnType == ret ? m : null;
   }
 
-  /// <summary>The pack id of a piece's mesh, or null for the unit's own meshes.</summary>
+  /// <summary>The pack id of a piece's mesh, or null for the unit's own meshes. Rigid pieces are MeshRenderers on the
+  /// unit's bones; skinned ones (helmets, heads, hoods, arms; Dec 19) SkinnedMeshRenderers beside the model (Surfaces).</summary>
   internal static string? PackOf(Renderer r)
   {
     var n = r.name;
-    return n.Length > Prefix.Length && n.StartsWith(Prefix, StringComparison.Ordinal) && r.TryCast<MeshRenderer>() != null ? n[Prefix.Length..] : null;
+    return n.Length > Prefix.Length && n.StartsWith(Prefix, StringComparison.Ordinal) && (r.TryCast<MeshRenderer>() != null || r.TryCast<SkinnedMeshRenderer>() != null) ? n[Prefix.Length..] : null;
   }
 
   /// <summary>A baker of the Armoury's (a piece's), by its model data's name.</summary>

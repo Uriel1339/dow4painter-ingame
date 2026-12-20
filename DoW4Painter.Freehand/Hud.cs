@@ -2,6 +2,7 @@ using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
@@ -13,7 +14,8 @@ namespace DoW4Painter.Freehand;
 /// eraser, undo | techniques | size, edge, opacity, flow, part limit, protect, plastic primer | status; Basic mode keeps
 /// the first row and one of size, opacity, part limit and mirror ([Hud] Mode). The picker: a
 /// saturation/value square and a hue strip (any colour), metal on/off, and the Painter's own colour list (its colours
-/// and the Citadel colours the painter mod adds), with names on hover. Unity thread only.
+/// and the Citadel colours the painter mod adds), with names on hover. The bar and the picker move by their Move tabs
+/// (HudPlaces: dragged, kept on screen, remembered; a right click on a tab puts its panel back). Unity thread only.
 /// </summary>
 internal static class Hud
 {
@@ -58,6 +60,13 @@ internal static class Hud
   const float TextH = 72;
   // The fold button above the bar's right corner (above the Text panel while that is open).
   static RectTransform? _fold;
+  // The Move tabs above the bar's left corner (above the Text panel while that is open) and above the picker and the
+  // paints list; the folded tab drags the bar too. While one is dragged a clear layer under the bar keeps the game's
+  // camera, selection and the brush out of it.
+  static RectTransform? _barGrip, _pickerGrip, _paintsGrip, _shield;
+  static string _moving = "";
+  static Vector2 _moveFrom, _movePress;
+  const float PickerH = 300, Tab = 34;
   // Basic (two rows: the everyday controls) or Advanced (every row), as built; a change builds the bar again.
   static bool _builtAdvanced;
   static Texture2D? _ringTex, _hueTex;
@@ -70,31 +79,52 @@ internal static class Hud
     var width = Screen.width * 1440f / Math.Max(1, Screen.height);
     var scale = Math.Min(1f, (width - 20) / W);
     var x = width >= 2300 ? 78f : 0f;
+    var y = 96f;
+    // The Text tool's panel sits on the bar; the picker and the paints list go above it (the pen colour is the
+    // picker's, so both are open at once).
+    var up = TextUp(scale);
+    // Dragged by its Move tab: kept on screen with the Text panel and the tabs above it.
+    var barAt = HudPlaces.Get(HudPlaces.Bar);
+    if (barAt is { } moved)
+    {
+      (x, y) = Spot(moved, width, W * scale, (_barHeight + Tab) * scale + up);
+    }
     _bar!.localScale = new Vector3(scale, scale, 1);
-    _bar.anchoredPosition = new Vector2(x, 96);
+    _bar.anchoredPosition = new Vector2(x, y);
     _tab!.localScale = _bar.localScale;
     _tab.anchoredPosition = _bar.anchoredPosition;
     _picker!.localScale = new Vector3(scale, scale, 1);
-    // The Text tool's panel sits on the bar; the picker and the paints list go above it (the pen colour is the
-    // picker's, so both are open at once).
-    var up = 0f;
     if (_textPanel != null)
     {
       _textPanel.localScale = _picker.localScale;
-      _textPanel.anchoredPosition = new Vector2(x, 96 + (_barHeight + 6) * scale);
-      up = _textPanel.gameObject.activeSelf ? (TextH + 6) * scale : 0f;
+      _textPanel.anchoredPosition = new Vector2(x, y + (_barHeight + 6) * scale);
     }
+    // The fold button and the Move tab, in the bar's own units, so above the Text panel when that is open.
+    var tabs = Tab + up / Math.Max(0.01f, scale);
     if (_fold != null)
     {
-      // In the bar's own units, so above the Text panel when that is open.
-      _fold.anchoredPosition = new Vector2(W - 40, 34 + up / Math.Max(0.01f, scale));
+      _fold.anchoredPosition = new Vector2(W - 40, tabs);
+    }
+    if (_barGrip != null)
+    {
+      _barGrip.anchoredPosition = new Vector2(0, tabs);
     }
     // Wide screens: the picker opens on the left, over the Painter's own menus, so it doesn't cover the unit (seen
-    // covering the legs at 2560 x 1440); narrow ones keep it above the bar.
-    var left = width >= 2 * W + 60;
-    _picker.anchoredPosition = left
-      ? new Vector2(-width / 2 + 20 + W / 2, 96 + (_barHeight + 6) * scale + up)
-      : new Vector2(x, 96 + (_barHeight + 6) * scale + up);
+    // covering the legs at 2560 x 1440); narrow ones and a moved bar keep it above the bar (under it without room).
+    var above = y + (_barHeight + 6) * scale + up;
+    if (HudPlaces.Get(HudPlaces.Picker) is { } pickAt)
+    {
+      var (px, py) = Spot(pickAt, width, W * scale, (PickerH + Tab) * scale);
+      _picker.anchoredPosition = new Vector2(px, py);
+    }
+    else if (width >= 2 * W + 60 && barAt == null)
+    {
+      _picker.anchoredPosition = new Vector2(-width / 2 + 20 + W / 2, above);
+    }
+    else
+    {
+      _picker.anchoredPosition = new Vector2(x, above + (PickerH + Tab) * scale <= 1440 ? above : Math.Max(0, y - (PickerH + 6) * scale));
+    }
     if (_paints != null)
     {
       _paints.localScale = _picker.localScale;
@@ -102,7 +132,135 @@ internal static class Hud
     }
   }
 
+  /// <summary>How much higher the Text tool's panel, while it's open, puts what sits above the bar (canvas units).</summary>
+  static float TextUp(float scale) => _textPanel != null && _textPanel.gameObject.activeSelf ? (TextH + 6) * scale : 0f;
+
+  /// <summary>A place (HudPlaces) as the anchored position (bottom middle) of a panel <paramref name="w"/> wide whose
+  /// top, tabs included, is <paramref name="h"/> above its bottom, kept on screen. Canvas units: the canvas is 1440
+  /// high, <paramref name="width"/> wide.</summary>
+  static (float X, float Y) Spot(Vector2 at, float width, float w, float h)
+  {
+    var left = Mathf.Clamp01(at.x) * Math.Max(0, width - w);
+    var bottom = Mathf.Clamp(at.y * 1440f, 0, Math.Max(0, 1440f - h));
+    return (left + w / 2 - width / 2, bottom);
+  }
+
+  /// <summary>A Move tab above a panel's left corner (Box y -34, as the fold button): drags the bar or the picker.</summary>
+  static RectTransform Grip(RectTransform panel, string key)
+  {
+    var r = Box("Move", panel, 0, -Tab, 104, 30);
+    Add<Image>(r.gameObject).color = Panel;
+    var dots = Add<Image>(Box("Dots", r, 10, 7, 10, 16).gameObject);
+    dots.sprite = HudPlaces.Dots();
+    dots.color = Muted;
+    dots.raycastTarget = false;
+    Text(Box("Label", r, 28, 0, 72, 30), "Move", 15, TextAlignmentOptions.MidlineLeft).color = Muted;
+    Draggable(r.gameObject, key);
+    return r;
+  }
+
+  /// <summary>uGUI's drag moves the bar or the picker (key); a right click puts it back in its default place.</summary>
+  static void Draggable(GameObject go, string key)
+  {
+    var t = Add<EventTrigger>(go);
+    HudPlaces.On(t, EventTriggerType.BeginDrag, e => BeginMove(key, e));
+    HudPlaces.On(t, EventTriggerType.Drag, MoveTo);
+    HudPlaces.On(t, EventTriggerType.EndDrag, _ => EndMove());
+    HudPlaces.On(t, EventTriggerType.PointerClick, e => PutBack(key, e));
+  }
+
+  static void BeginMove(string key, PointerEventData e)
+  {
+    var panel = key == HudPlaces.Bar ? _bar : _picker;
+    if (e.button != PointerEventData.InputButton.Left || !Alive(panel))
+    {
+      return;
+    }
+    // Nothing under the press is clicked when the button comes up (the folded tab would open the bar).
+    e.eligibleForClick = false;
+    _moving = key;
+    _moveFrom = panel.anchoredPosition;
+    _movePress = e.pressPosition;
+    Shield(true);
+  }
+
+  static void MoveTo(PointerEventData e)
+  {
+    if (_moving == "")
+    {
+      return;
+    }
+    var width = Screen.width * 1440f / Math.Max(1, Screen.height);
+    var scale = Math.Min(1f, (width - 20) / W);
+    var w = W * scale;
+    var to = _moveFrom + (e.position - _movePress) * (1440f / Math.Max(1, Screen.height));
+    var room = width - w;
+    var x = room > 1 ? Mathf.Clamp01((to.x + width / 2 - w / 2) / room) : 0.5f;
+    var h = _moving == HudPlaces.Bar ? (_barHeight + Tab) * scale + TextUp(scale) : (PickerH + Tab) * scale;
+    var y = Mathf.Clamp(to.y, 0, Math.Max(0, 1440f - h)) / 1440f;
+    // Place() puts it there this frame (LateUpdate).
+    HudPlaces.Set(_moving, new Vector2(x, y));
+  }
+
+  /// <summary>The drag ends (the button came up): the place goes to disk and the clear layer goes.</summary>
+  static void EndMove()
+  {
+    Shield(false);
+    if (_moving == "")
+    {
+      return;
+    }
+    var key = _moving;
+    _moving = "";
+    HudPlaces.Save(key);
+    if (HudPlaces.Get(key) is { } at)
+    {
+      Plugin.Logger.LogInfo($"Freehand: {key} moved to {at.x:0.###} across, bottom at {at.y:0.###}");
+    }
+  }
+
+  static void PutBack(string key, PointerEventData e)
+  {
+    if (e.button != PointerEventData.InputButton.Right || _moving != "" || HudPlaces.Get(key) == null)
+    {
+      return;
+    }
+    HudPlaces.Forget(key);
+    _styleSaid = key == HudPlaces.Bar ? "The brush bar is back in its place" : "The colour picker is back in its place";
+    _styleSaidUntil = 0;
+  }
+
+  /// <summary>While a panel is dragged: a clear layer over the whole screen under the bar (the canvas sorts over the
+  /// game's menus), so the game sees the pointer on a menu where the panel can't follow it. A click on it ends a drag
+  /// that lost its end.</summary>
+  static void Shield(bool on)
+  {
+    if (!Alive(_shield))
+    {
+      if (!on || !Alive(_root))
+      {
+        return;
+      }
+      _shield = Box("Drag shield", _root.transform, 0, 0, 0, 0);
+      _shield.anchorMin = Vector2.zero;
+      _shield.anchorMax = Vector2.one;
+      _shield.sizeDelta = Vector2.zero;
+      _shield.anchoredPosition = Vector2.zero;
+      _shield.SetAsFirstSibling();
+      // Not quite clear, so no culling of transparent meshes can drop it from raycasts.
+      Add<Image>(_shield.gameObject).color = new Color(0, 0, 0, 0.004f);
+      HudPlaces.On(Add<EventTrigger>(_shield.gameObject), EventTriggerType.PointerDown, _ => EndMove());
+    }
+    if (_shield!.gameObject.activeSelf != on)
+    {
+      _shield.gameObject.SetActive(on);
+    }
+  }
+
+  static bool Shown(RectTransform? r, Vector2 at) => r != null && r.gameObject.activeInHierarchy && RectTransformUtility.RectangleContainsScreenPoint(r, at, null);
+
   static readonly Color Panel = new(0.045f, 0.047f, 0.055f, 0.94f);
+  static readonly Color Muted = new(0.6f, 0.58f, 0.54f, 1f);
   static readonly Color ButtonColor = new(0.12f, 0.12f, 0.13f, 1f);
   static readonly Color Gold = new(0.87f, 0.71f, 0.36f, 1f);
   static readonly Color TextColor = new(0.92f, 0.9f, 0.85f, 1f);
@@ -115,12 +273,18 @@ internal static class Hud
     {
       return false;
     }
+    // A panel being dragged: no brush and no ring wherever the pointer goes.
+    if (_moving != "")
+    {
+      return true;
+    }
     if (Plugin.Cfg.Folded.Value)
     {
       return _tab != null && RectTransformUtility.RectangleContainsScreenPoint(_tab, at, null);
     }
     return RectTransformUtility.RectangleContainsScreenPoint(_bar, at, null)
       || (_fold != null && RectTransformUtility.RectangleContainsScreenPoint(_fold, at, null))
+      || Shown(_barGrip, at) || Shown(_pickerGrip, at) || Shown(_paintsGrip, at)
       || (_picker != null && _picker.gameObject.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_picker, at, null))
       || (_textPanel != null && _textPanel.gameObject.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_textPanel, at, null))
       || (_paints != null && _paints.gameObject.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_paints, at, null));
@@ -244,6 +408,11 @@ internal static class Hud
     _tab = Btn(_root.transform, "tab", 0, 0, 220, "Freehand brush +", () => Fold(false), 36).rectTransform;
     _tab.anchorMin = _tab.anchorMax = new Vector2(0.5f, 0);
     _tab.pivot = new Vector2(0.5f, 0);
+    // The Move tab above the bar's left corner; the folded tab drags the bar as well.
+    _barGrip = Grip(_bar, HudPlaces.Bar);
+    Draggable(_tab.gameObject, HudPlaces.Bar);
+    _moving = "";
+    _shield = null;
 
     // Row 1: brush, colour, recent colours, eyedropper, eraser, undo.
     float x = Gap, y = Gap;
@@ -627,6 +796,7 @@ internal static class Hud
     _palette = Box("Palette", _picker, 440, 10, 528, 264);
     Add<RawImage>(_palette.gameObject).texture = null;
     _pickName = Text(Box("Name", _picker, 440, 276, 528, 20), "The Painter's colours: click one. Left: any colour.", 14, TextAlignmentOptions.MidlineLeft);
+    _pickerGrip = Grip(_picker, HudPlaces.Picker);
     _picker.gameObject.SetActive(false);
   }
 
@@ -647,6 +817,8 @@ internal static class Hud
     _paintsText.overflowMode = TextOverflowModes.Truncate;
     Btn(_paints, "paintscopy", W - 140, 10, 128, "Copy and save", () => _paintsSaid = Brush.SavePaintsUsed(), 36);
     Btn(_paints, "paintsclose", W - 140, 54, 128, "Close", () => TogglePaints(), 36);
+    // It opens where the picker does, so its tab moves the picker's place.
+    _paintsGrip = Grip(_paints, HudPlaces.Picker);
     _paints.gameObject.SetActive(false);
   }
 
@@ -896,9 +1068,21 @@ internal static class Hud
       var data = new UnityEngine.EventSystems.PointerEventData(es) { position = new Vector2(Screen.width * 0.55f, Screen.height * 0.5f) };
       var hits = new Il2CppSystem.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
       es.RaycastAll(data, hits);
-      for (var i = 0; i < hits.Count && i < 4; i++)
+      // The game's first four hits; the mods' own panels (moved to the middle, or the drag layer) don't count.
+      for (int i = 0, seen = 0; i < hits.Count && seen < 4; i++)
       {
-        for (var t = hits[i].gameObject?.transform; t != null; t = t.parent)
+        var go = hits[i].gameObject;
+        if (go == null)
+        {
+          continue;
+        }
+        var root = go.transform.root.name;
+        if (root.StartsWith("DoW4Painter_") || root.StartsWith("DoW4Freehand_") || root.StartsWith("DoW4Armoury_"))
+        {
+          continue;
+        }
+        seen++;
+        for (var t = go.transform; t != null; t = t.parent)
         {
           if (t.name.StartsWith("PresetSelector") || t.name.StartsWith("MenuModule_ScrollGrid_PainterPresets"))
           {
@@ -934,6 +1118,16 @@ internal static class Hud
     }
     try
     {
+      // A drag whose end never came (the bar hidden mid-drag) ends once the left button is up; the Studio's Reset
+      // panel places puts the bar and the picker back (Place() reads the places every frame).
+      if (_moving != "" && !Native.KeyHeld(0x01))
+      {
+        EndMove();
+      }
+      if (Time.frameCount % 30 == 0)
+      {
+        HudPlaces.ResetSeen();
+      }
       // Hidden while the game shows a pop-up (Delete Scheme...) or the scheme browser over the Painter: the bar's
       // canvas sorts above the game's own UI (seen 2026-12-09), as the painter mod's Studio panel does the same check.
       if (!Game.PainterOpen || Covered())
@@ -1095,7 +1289,11 @@ internal static class Hud
         _styleSaidUntil = 0;
       }
       // Outside the scheme edit the brush, eraser, Fill, Clear unit, primer and Undo don't change paint (EditGuard).
-      _status!.text = Game.Editing
+      // Buildings (2026-12-20): the game paints them with three flat colours and keeps no paint bake, so the brush
+      // has nothing to paint into. Said instead of the keys.
+      _status!.text = Game.OnBuilding
+        ? $"{said}Freehand paints units only: buildings have no paint layer in the game (yet). Building colours are under Current Structure Styles."
+        : Game.Editing
         ? $"{said}{only}{(Brush.Eraser ? "Eraser (X)" : Brush.ColorName + (Brush.Metal ? " (metal)" : ""))} · {Brush.Preset}{mode} · X: eraser · Shift+click: line · Alt+click: pick · F: fill · Ctrl+Z / Ctrl+Y: undo / redo{(painted > 0 ? $" · {painted} painted" : "")}"
         : $"{said}Open Edit scheme to paint: until then the brush, eraser, Fill, Clear unit, primer and Undo leave the paint alone · Pick (Alt+click) and Hide paint work{(painted > 0 ? $" · {painted} painted" : "")}";
       if (PickerOpen)

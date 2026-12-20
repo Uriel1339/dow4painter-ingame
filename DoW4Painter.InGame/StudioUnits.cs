@@ -4,7 +4,10 @@ using HarmonyLib;
 using Il2CppInterop.Runtime;
 using KingArt.BattleLib.Config;
 using KingArt.Data;
+using BepInEx.Unity.IL2CPP.Utils;
 using UnityEngine;
+using UnityEngine.AddressableAssets;
+using UnityEngine.ResourceManagement.AsyncOperations;
 
 namespace DoW4Painter.InGame;
 
@@ -28,6 +31,97 @@ internal static class Units
     _injected = false;
   }
 
+  // Nulpherus-1 turned in place (Andreas, Dec 20: "his whole model slides all over the place"): his preview clip (a
+  // cutscene's talking head) holds him about 5.5 m in front of and 1.2 m beside the model's pivot, and the Painter turns
+  // the model about that pivot. After each animation step his skeleton's root bone moves back by that offset.
+  static IntPtr _centred;
+  static bool _centreFound;
+  static Vector3 _centreOffset, _baseLocal, _lastSet;
+  static Transform? _centreBone;
+
+  /// <summary>LateUpdate while the Painter is open: Nulpherus-1's body over the model's pivot.</summary>
+  internal static void HoldCentre()
+  {
+    var model = Studio.Model;
+    if (model == null || Studio.Scene?._archetype?.Identifier != Nulpherus)
+    {
+      _centred = IntPtr.Zero;
+      return;
+    }
+    if (model.Pointer != _centred)
+    {
+      _centred = model.Pointer;
+      _centreFound = false;
+      _centreBone = null;
+    }
+    if (!_centreFound)
+    {
+      // Measured once the clip has moved him (the bind pose stands on the pivot).
+      var smr = model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false).FirstOrDefault()?.Cast<SkinnedMeshRenderer>();
+      if (smr == null || smr.rootBone == null)
+      {
+        return;
+      }
+      var c = model.InverseTransformPoint(smr.bounds.center);
+      if (new Vector2(c.x, c.z).magnitude < 0.5f)
+      {
+        return;
+      }
+      _centreOffset = new Vector3(c.x, 0f, c.z);
+      _centreBone = smr.rootBone;
+      _centreFound = true;
+      _lastSet = new Vector3(float.NaN, 0f, 0f);
+      Plugin.Logger.LogInfo($"Units: Nulpherus-1 moved {_centreOffset.magnitude:0.00} m onto the turning point ({_centreBone.name})");
+    }
+    var bone = _centreBone;
+    if (bone == null || bone.WasCollected)
+    {
+      _centreFound = false;
+      return;
+    }
+    var lp = bone.localPosition;
+    // A fresh pose from the animation (or a bone it doesn't move, still where this put it last frame).
+    if (lp != _lastSet)
+    {
+      _baseLocal = lp;
+    }
+    var world = model.TransformVector(_centreOffset);
+    _lastSet = _baseLocal - (bone.parent != null ? bone.parent.InverseTransformVector(world) : world);
+    bone.localPosition = _lastSet;
+  }
+
+  /// <summary>Nulpherus-1 last in the unit list, below the Titans (Andreas, Dec 20: "kinda useless and just for fun"):
+  /// he goes in with the first unit added and the list keeps that order, so his entry moves to the end afterwards.</summary>
+  [HarmonyPostfix, HarmonyPriority(Priority.Last), HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.RefreshModelsForFaction))]
+  static void Refreshed(ArmyPainterViewModel __instance)
+  {
+    try
+    {
+      if (!CampaignOn || __instance.AvailableModels is not { } list || !NameKeys.TryGetValue(Nulpherus, out var key))
+      {
+        return;
+      }
+      var name = Text(key, Nulpherus);
+      for (var i = 0; i < list.Count - 1; i++)
+      {
+        if (list[i] == name)
+        {
+          list.Move(i, list.Count - 1);
+          // The game picks the first entry before this runs: keep the faction's own first unit selected.
+          if (i == 0 && __instance.SelectedModel == name)
+          {
+            __instance.SelectedModel = list[0];
+          }
+          break;
+        }
+      }
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogInfo("Units: Nulpherus-1 not moved to the end: " + e.Message);
+    }
+  }
+
   // Units the game sets up for the Painter (model data, a place in every army base of their faction) but hides: The Lion
   // (spm_primarch; campaign and Last Stand only).
   static readonly HashSet<string> Unhide = new() { "spm_primarch" };
@@ -41,25 +135,27 @@ internal static class Units
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.TryAddArchetype))]
   static void Adding(ArmyPainterViewModel __instance, ArmyPainterArchetypeConfig archetypeConfig, string dataIdentifier, Il2CppSystem.Collections.Generic.List<KingArt.BattleLib.PuppetVariant.PuppetVariant> puppetVariants, Faction currentFaction)
   {
-    if (!_injecting && !_injected && GuardOn && currentFaction == Faction.ImperialGuard)
+    if (!_injecting && !_injected && (GuardOn || ScarabsOn || CampaignOn))
     {
       Inject.Clear();
-      foreach (var (arche, data) in GuardList())
+      if (GuardOn && currentFaction == Faction.ImperialGuard)
       {
-        foreach (var d in data)
+        foreach (var (arche, data) in GuardList())
         {
-          Inject.Add((arche, d));
+          foreach (var d in data)
+          {
+            Inject.Add((arche, d));
+          }
         }
       }
-    }
-    else if (!_injecting && !_injected && ScarabsOn && currentFaction == Faction.Necron)
-    {
-      Inject.Clear();
-      Inject.Add(("nec_scarabs", "nec_scarabs_standard"));
-    }
-    else if (!_injecting && !_injected && (GuardOn || ScarabsOn))
-    {
-      Inject.Clear();
+      else if (ScarabsOn && currentFaction == Faction.Necron)
+      {
+        Inject.Add(("nec_scarabs", "nec_scarabs_standard"));
+      }
+      else if (CampaignOn && currentFaction == Faction.AdeptusMechanicus)
+      {
+        Inject.Add((Nulpherus, "adm_tchpriestuniq_base"));
+      }
     }
     if (!_injecting && !_injected)
     {
@@ -125,6 +221,11 @@ internal static class Units
   [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.TryAddArchetype))]
   static void AddedVehicle(ArmyPainterViewModel __instance, ArmyPainterArchetypeConfig archetypeConfig, string dataIdentifier)
   {
+    if (_injecting && archetypeConfig != null && CampaignPrefabs.ContainsKey(dataIdentifier ?? ""))
+    {
+      AddedCampaign(__instance, archetypeConfig, dataIdentifier!);
+      return;
+    }
     if (!_injecting || archetypeConfig == null || !AbstractScriptableData<VehicleData>.TryGetData(dataIdentifier, out var vehicle) || vehicle?.PuppetPrefab == null)
     {
       return;
@@ -174,6 +275,64 @@ internal static class Units
     return $"{id}: puppet {v.PuppetPrefab?.RuntimeKey} valid {v.PuppetPrefab?.RuntimeKeyIsValid()}, painter archetype {cfg?.Identifier ?? "none"} (show {cfg?.ShowInArmyPainter}, faction {cfg?.Faction}), base {v.BaseVehicleIdentifier}";
   }
 
+  /// <summary>Dev bridge "modelinfo id": an infantry unit's data (ModelData) and its Painter archetype config, which
+  /// battles use to find the unit's paint in a scheme. Unknown ids list the entries whose name or id contains it.</summary>
+  internal static string ModelInfo(string id)
+  {
+    if (!AbstractScriptableData<ModelData>.TryGetData(id, out var m) || m == null)
+    {
+      var names = new List<string>();
+      foreach (var e in AbstractScriptableData<ModelData>.AllEntries())
+      {
+        if (e != null && ((e.name ?? "").Contains(id, StringComparison.OrdinalIgnoreCase) || (e.Identifier ?? "").Contains(id, StringComparison.OrdinalIgnoreCase)))
+        {
+          names.Add($"{e.name} (id {e.Identifier}, archetype {e.ArmyPainterArchetypeConfig?.Identifier ?? "none"})");
+        }
+      }
+      return $"no unit data with the id {id}; similar: {string.Join(", ", names.Take(20))}";
+    }
+    var cfg = m.ArmyPainterArchetypeConfig;
+    return $"{id} ({m.name}): painter archetype {cfg?.Identifier ?? "none"} (show {cfg?.ShowInArmyPainter}, faction {cfg?.Faction}); unit data show {m.ShowInArmyPainter}, painter id {m.ArmyPainterIdentifier}, variants {m.PuppetPrefabVariants?.Count}, extra {m.ArmyPainterExtraVariants?.Count}";
+  }
+
+  /// <summary>Dev bridge "schemekeys id [filter]": the unit types a saved scheme has paint for.</summary>
+  internal static string SchemeKeys(string arg)
+  {
+    var w = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    var svc = Assets.Code.ArmyPainter.IArmyPainterSchemeService.Instance?.TryCast<Assets.Code.ArmyPainter.ArmyPainterSchemeService>();
+    var customs = svc?._customSchemes;
+    for (var i = 0; w.Length > 0 && customs != null && i < customs.Count; i++)
+    {
+      var d = customs[i];
+      if (d?.Identifier != w[0] || d.ArchetypeDataDictionary == null)
+      {
+        continue;
+      }
+      var keys = new List<string>();
+      foreach (var kv in d.ArchetypeDataDictionary)
+      {
+        if (w.Length < 2 || kv.Key.Contains(w[1]))
+        {
+          keys.Add(kv.Key);
+        }
+      }
+      return $"'{d.Title}' ({d.Faction}): {keys.Count} unit types: {string.Join(",", keys)}";
+    }
+    return "no saved scheme " + arg;
+  }
+
+  /// <summary>Dev bridge "modelshow id 0|1": sets the unit data's own ShowInArmyPainter.</summary>
+  internal static string ModelShow(string arg)
+  {
+    var w = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    if (w.Length < 2 || !AbstractScriptableData<ModelData>.TryGetData(w[0], out var m) || m == null)
+    {
+      return "modelshow <unit data id> 0|1";
+    }
+    m.ShowInArmyPainter = w[1] == "1";
+    return ModelInfo(w[0]);
+  }
+
   // The Imperial Guard's units in the Painter (archetype, entity ids as variants).
   internal static readonly (string Archetype, string[] Data)[] GuardUnits =
   {
@@ -207,6 +366,8 @@ internal static class Units
     ["imp_sentinel"] = "unit_imp_sentinel_multilas_default_name",
     ["imp_rogaldorntank"] = "unit_imp_rogaldorntank_oppressor_default_name",
     ["nec_scarabs"] = "unit_nec_scarabs_standard_default_name",
+    // "Nulpherus-1" (the unit's name).
+    ["adm_tchpriestuniq"] = "unit_adm_tchpriestuniq_default_name",
   };
 
   static bool _setUp;
@@ -225,8 +386,11 @@ internal static class Units
     _vm = vm;
     try
     {
+      // The campaign character's archetype first.
+      Plugin.Logger.LogInfo("Units: " + CampaignSetup().Replace("\n", "; "));
       Plugin.Logger.LogInfo("Units: " + GuardSetup().Replace("\n", "; "));
       Plugin.Logger.LogInfo("Units: " + ScarabSetup().Replace("\n", "; "));
+      Plugin.Logger.LogInfo("Units: " + CampaignRoots().Replace("\n", "; "));
     }
     catch (Exception e)
     {
@@ -280,19 +444,25 @@ internal static class Units
   // The scarabs (nec_scarabs): model data and the unit exist, but no Painter archetype; one is made from the Necron
   // Warrior's, and every Necron army base gets a config for it like the Warrior's.
   internal static bool ScarabsOn;
+  static ArmyPainterArchetypeConfig? _scarabs;
 
   internal static string ScarabSetup()
   {
-    var vm = Vm;
-    var svc = vm?.ArmyPainterSchemeService;
-    if (vm == null || svc == null)
+    // The Painter's scheme service, or the game's (battles loaded without opening the Painter first).
+    var svc = Vm?.ArmyPainterSchemeService ?? IArmyPainterSchemeService.Instance?.TryCast<ArmyPainterSchemeService>();
+    if (svc?._rootSchemesConfig?.RootSchemeObjects == null)
     {
-      return "Open the Painter first";
+      return "no scheme service yet";
     }
     var archetypes = Archetypes();
     if (!archetypes.TryGetValue("nec_scarabs", out var scarabs))
     {
-      if (!archetypes.TryGetValue("nec_warrior", out var warrior))
+      var warrior = archetypes.GetValueOrDefault("nec_warrior");
+      if (warrior == null && AbstractScriptableData<ModelData>.TryGetData("nec_warrior_gaussflayer", out var w) && w != null)
+      {
+        warrior = w.ArmyPainterArchetypeConfig;
+      }
+      if (warrior == null)
       {
         return "no Necron Warrior archetype";
       }
@@ -337,7 +507,280 @@ internal static class Units
       added++;
     }
     ScarabsOn = true;
-    return $"scarabs: archetype ready, configs added to {added} Necron army bases";
+    _scarabs = scarabs;
+    return $"scarabs: archetype ready, configs added to {added} Necron army bases; {ScarabBattle(false)}";
+  }
+
+  /// <summary>
+  /// Battles find a unit's paint through its unit data's archetype config (Bizzle02, Dec 20: scarabs in battle stay
+  /// beige with green eyes after painting them): the scarabs' unit data gets ours, so a scheme with scarab paint shows
+  /// it in battle (one without keeps the game's look). Each battle load (BattleHook) sets it up, without the Painter
+  /// opened first; multiplayer battles keep the game's (no archetype: stock scarabs).
+  /// </summary>
+  internal static string ScarabBattle(bool multiplayer)
+  {
+    if (!AbstractScriptableData<ModelData>.TryGetData("nec_scarabs_standard", out var unit) || unit == null)
+    {
+      return "battle unit data nec_scarabs_standard not found";
+    }
+    var now = unit.ArmyPainterArchetypeConfig;
+    if (multiplayer || !Plugin.Cfg.ExtraUnits.Value)
+    {
+      if (now != null && _scarabs != null && now.Pointer == _scarabs.Pointer)
+      {
+        unit.ArmyPainterArchetypeConfig = null;
+        return "battle unit data back to the game's (no archetype)";
+      }
+      return "battle unit data left as the game's";
+    }
+    if (_scarabs == null && !ScarabSetup().StartsWith("scarabs:"))
+    {
+      return "scarab archetype not ready";
+    }
+    if (now == null)
+    {
+      unit.ArmyPainterArchetypeConfig = _scarabs;
+      return "battle unit data had no archetype, now nec_scarabs";
+    }
+    return $"battle unit data keeps its archetype {now.Identifier}";
+  }
+
+  // The campaign's character (Andreas, Dec 19): Magos Dominus Nulpherus-1 (adm_tchpriestuniq) with the Adeptus
+  // Mechanicus. He has Painter model data (adm_tchpriestuniq_LOD0/LOD3) but no Painter archetype, and part masks that are
+  // all zero (AutoParts makes his parts from the UV islands, the colours and the bones). He has unit data
+  // (adm_tchpriestuniq_base, WorkInProgress3DModel): his archetype is the Technoarcheologist's, his preview his own
+  // talking-head clip (the dialogue portraits' animation). Governor Augusta Vorn (imp_governor) came out Dec 19 evening
+  // (Andreas: "vorn really has no legs and her face is weird too. so that one is unusable"): her model is a dialogue
+  // portrait bust. She had no unit data; her prefab was imp_governor_base.prefab, GUID 44372a040d86b764ca09185ecf31f64b,
+  // on the Commander's archetype (83 of her 84 bone paths are his).
+  internal const string Nulpherus = "adm_tchpriestuniq";
+  internal static bool CampaignOn;
+  // Unit data ids with the prefab to load (GUID; null: the unit data's own).
+  static readonly Dictionary<string, string?> CampaignPrefabs = new()
+  {
+    ["adm_tchpriestuniq_base"] = null,
+  };
+  // Nulpherus's ui_talkinghead.anim (adm_tchpriestuniq/adm_tchpriestuniq_base/ui).
+  const string NulpherusClipGuid = "4294cd24ad251ca489501079d7fc0998";
+  static AnimationClip? _nulpherusClip;
+  static string _clipState = "not asked for";
+  static readonly List<string> CampaignNotes = new();
+
+  /// <summary>The campaign character's archetype, cloned from the Technoarcheologist's.</summary>
+  internal static string CampaignSetup()
+  {
+    var lines = new List<string>();
+    var archetypes = Archetypes();
+    foreach (var (id, from, also) in new[] { (Nulpherus, "adm_tchnoarch", "adm_skimarshal") })
+    {
+      if (archetypes.ContainsKey(id))
+      {
+        lines.Add($"{id}: archetype there");
+        continue;
+      }
+      if (!archetypes.TryGetValue(from, out var source) && !archetypes.TryGetValue(also, out source))
+      {
+        lines.Add($"{id}: no {from} archetype to start from");
+        continue;
+      }
+      var cfg = UnityEngine.Object.Instantiate(source);
+      cfg.name = id;
+      cfg.Identifier = id;
+      cfg.ShowInArmyPainter = true;
+      cfg.hideFlags = HideFlags.DontUnloadUnusedAsset;
+      cfg.LocalizationKeyOverride = NameKeys[id];
+      if (id == Nulpherus)
+      {
+        // The Technoarcheologist's own animations for his models aren't his.
+        cfg.AnimationOverrides = new Il2CppSystem.Collections.Generic.List<AnimationOverride>();
+      }
+      AllBodyParts(cfg);
+      // Dec 19 in game: Nulpherus-1 (5.3 m with his staff) touched the top of the screen at the Technoarcheologist's 14 m.
+      if (id == Nulpherus)
+      {
+        cfg.CameraDistance = Math.Max(cfg.CameraDistance, 18f);
+      }
+      lines.Add($"{id}: archetype from {source.Identifier} ({Text(NameKeys[id], id)}), camera distance {cfg.CameraDistance}, focal height {cfg.FocalPointHeight}");
+    }
+    CampaignOn = true;
+    LoadNulpherusClip();
+    CampaignNotes.Clear();
+    CampaignNotes.AddRange(lines);
+    return string.Join("\n", lines);
+  }
+
+  /// <summary>Nulpherus's config in every Adeptus Mechanicus army base (like the Technoarcheologist's).</summary>
+  internal static string CampaignRoots()
+  {
+    var svc = Vm?.ArmyPainterSchemeService;
+    if (svc == null)
+    {
+      return "Open the Painter first";
+    }
+    var archetypes = Archetypes();
+    var lines = new List<string>();
+    foreach (var (id, like1, like2) in new[] { (Nulpherus, "adm_tchnoarch", "adm_skimarshal") })
+    {
+      if (!archetypes.TryGetValue(id, out var cfg))
+      {
+        continue;
+      }
+      var roots = svc._rootSchemesConfig.RootSchemeObjects;
+      var added = 0;
+      for (var i = 0; i < roots.Count; i++)
+      {
+        var r = roots[i];
+        if (r?.Configs == null)
+        {
+          continue;
+        }
+        Assets.Code.UI.Ingame.Config.ArmyPainterGenericConfig? like = null, second = null;
+        var has = false;
+        for (var j = 0; j < r.Configs.Count; j++)
+        {
+          var a = r.Configs[j]?.Archetype?.Identifier;
+          has |= a == id;
+          like = a == like1 ? r.Configs[j] : like;
+          second = a == like2 ? r.Configs[j] : second;
+        }
+        like ??= second;
+        if (like == null || has)
+        {
+          continue;
+        }
+        r.Configs.Add(new Assets.Code.UI.Ingame.Config.ArmyPainterGenericConfig
+        {
+          Archetype = cfg,
+          BasicModeSetup = like.BasicModeSetup,
+          Data = like.Data,
+          CorpseColorAssignment = like.CorpseColorAssignment,
+        });
+        added++;
+      }
+      lines.Add($"{id}: configs added to {added} army bases");
+    }
+    CampaignNotes.AddRange(lines);
+    return string.Join("\n", lines);
+  }
+
+  /// <summary>An injected campaign character's entry: a prefab by GUID where CampaignPrefabs names one, and
+  /// Nulpherus's talking-head clip once loaded.</summary>
+  static void AddedCampaign(ArmyPainterViewModel vm, ArmyPainterArchetypeConfig cfg, string data)
+  {
+    try
+    {
+      var map = vm._modelSubModelIdentifierMapping;
+      if (map == null || !map.ContainsKey(cfg))
+      {
+        Added.Add($"inject: {data}: no entry");
+        return;
+      }
+      var list = map[cfg];
+      for (var i = 0; i < list.Count; i++)
+      {
+        var sub = list[i];
+        if (sub == null || sub.ModelIdentifier != data)
+        {
+          continue;
+        }
+        if (CampaignPrefabs[data] is { } guid && (sub.OverridePrefab == null || !sub.OverridePrefab.RuntimeKeyIsValid()))
+        {
+          sub.OverridePrefab = new AssetReferenceGameObject(guid);
+          Added.Add($"inject: {data} gets its prefab {guid}");
+        }
+        if (cfg.Identifier == Nulpherus && _nulpherusClip != null)
+        {
+          sub.OverrideClip = _nulpherusClip;
+        }
+      }
+    }
+    catch (Exception e)
+    {
+      Added.Add($"inject: {data} prefab: {e.Message}");
+    }
+  }
+
+  static void LoadNulpherusClip()
+  {
+    if (_nulpherusClip != null || _clipState == "loading" || Driver.Instance == null)
+    {
+      return;
+    }
+    _clipState = "loading";
+    Driver.Instance.StartCoroutine(LoadClip());
+  }
+
+  static System.Collections.IEnumerator LoadClip()
+  {
+    AsyncOperationHandle<AnimationClip> h;
+    try
+    {
+      h = new AssetReferenceT<AnimationClip>(NulpherusClipGuid).LoadAssetAsync();
+    }
+    catch (Exception e)
+    {
+      _clipState = "failed: " + e.Message;
+      Plugin.Logger.LogInfo("Units: Nulpherus-1's preview clip: " + _clipState);
+      yield break;
+    }
+    var waited = 0f;
+    while (!h.IsDone && waited < 15f)
+    {
+      waited += Time.unscaledDeltaTime;
+      yield return null;
+    }
+    if (!h.IsDone || h.Status != AsyncOperationStatus.Succeeded || h.Result == null)
+    {
+      _clipState = h.IsDone ? "failed: " + h.Status : "timed out";
+      Plugin.Logger.LogInfo("Units: Nulpherus-1's preview clip: " + _clipState);
+      yield break;
+    }
+    _nulpherusClip = h.Result;
+    _nulpherusClip.hideFlags = HideFlags.DontUnloadUnusedAsset;
+    _clipState = $"loaded ({_nulpherusClip.name}, {_nulpherusClip.length:0.0} s)";
+    if (Archetypes().TryGetValue(Nulpherus, out var cfg))
+    {
+      cfg.PreviewAnimation = _nulpherusClip;
+      cfg.DecalPreviewAnimation = _nulpherusClip;
+    }
+    Plugin.Logger.LogInfo("Units: Nulpherus-1's preview clip " + _clipState);
+  }
+
+  /// <summary>Dev bridge "studio campaignunits": the campaign characters' archetypes, army bases and entries.</summary>
+  internal static string CampaignDescribe()
+  {
+    var lines = new List<string> { $"campaign units {(CampaignOn ? "set up" : "not set up (ExtraUnits off or the Painter not opened yet)")}" };
+    lines.AddRange(CampaignNotes);
+    var archetypes = Archetypes();
+    foreach (var id in new[] { Nulpherus })
+    {
+      if (!archetypes.TryGetValue(id, out var cfg))
+      {
+        lines.Add($"{id}: no archetype");
+        continue;
+      }
+      var parts = cfg.BodyPartMapping;
+      lines.Add($"{id}: name '{Text(cfg.LocalizationKeyOverride ?? "", "?")}', faction {cfg.Faction}, show {cfg.ShowInArmyPainter}, preview {cfg.PreviewAnimation?.name ?? "none"}, decal preview {cfg.DecalPreviewAnimation?.name ?? "none"}, {parts?.Length ?? 0} body part names, camera distance {cfg.CameraDistance}, focal height {cfg.FocalPointHeight}");
+    }
+    lines.Add("Nulpherus-1's talking-head clip: " + _clipState);
+    if (Vm?._modelSubModelIdentifierMapping is { } map)
+    {
+      foreach (var kv in map)
+      {
+        var arch = kv.Key?.Identifier;
+        if (arch != Nulpherus || kv.Value == null)
+        {
+          continue;
+        }
+        for (var i = 0; i < kv.Value.Count; i++)
+        {
+          var sub = kv.Value[i];
+          lines.Add($"listed: {arch} {sub?.ModelIdentifier}, prefab {sub?.OverridePrefab?.RuntimeKey}, clip {sub?.OverrideClip?.name ?? "the archetype's"}");
+        }
+      }
+    }
+    lines.AddRange(Added.Where(a => a.Contains("tchpriestuniq")));
+    return string.Join("\n", lines);
   }
 
   /// <summary>Dev step (bridge "guardsetup"): Imperial Guard as a fifth Painter faction: the faction list, a Cadian army

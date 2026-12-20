@@ -104,7 +104,9 @@ internal static partial class Studio
     }
 
     /// <summary>The piece part under a screen point (Unity pixels from the bottom left) when a piece is the nearest
-    /// surface there.</summary>
+    /// surface there. Armoury builds from Dec 19 also answer the unit's own part (name "") where a piece hides part of a
+    /// skin: the Armoury draws that skin through a copy the game's own pick can't see (Andreas: no part glowed or could
+    /// be selected while a helmet was on).</summary>
     internal static (Vector2Int Part, string Name)? PartAt(Vector2 screen)
     {
       if (!Available)
@@ -221,7 +223,7 @@ internal static partial class Studio
         return true;
       }
       Parts.SelectOne(hit.Part, addToSelection || Parts.ClickAdds);
-      StudioPanel.Say("Armoury: " + (hit.Name != "" ? hit.Name : Parts.PartName(hit.Part)));
+      StudioPanel.Say(hit.Name != "" ? "Armoury: " + hit.Name : Parts.PartName(hit.Part));
       __result = Done();
       return false;
     }
@@ -277,7 +279,7 @@ internal static partial class Studio
         if ((at - _pressAt).sqrMagnitude <= 100f)
         {
           Parts.SelectOne(_pressPart, __instance._shiftHeld || Parts.ClickAdds);
-          StudioPanel.Say("Armoury: " + (_pressName != "" ? _pressName : Parts.PartName(_pressPart)));
+          StudioPanel.Say(_pressName != "" ? "Armoury: " + _pressName : Parts.PartName(_pressPart));
         }
         __result = true;
         return false;

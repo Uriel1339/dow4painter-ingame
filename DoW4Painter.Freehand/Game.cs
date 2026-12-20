@@ -84,6 +84,23 @@ internal static class Game
     }
   }
 
+  /// <summary>The Painter shows a building (simple paint: three flat colours, no paint bake for the brush to land in;
+  /// 2026-12-20).</summary>
+  internal static bool OnBuilding
+  {
+    get
+    {
+      try
+      {
+        return Scene?._archetype is { } a && !a.WasCollected && a.UseSimplePaintMode;
+      }
+      catch (Exception)
+      {
+        return false;
+      }
+    }
+  }
+
   /// <summary>The Painter is editing a scheme (advanced edit mode).</summary>
   internal static bool Editing
   {

@@ -278,6 +278,31 @@ internal static partial class Studio
       return false;
     }
 
+    /// <summary>For the T-pose: what this mode did to the skeleton last frame taken off again, so the T-pose starts from
+    /// the animation's pose (the next Hold puts it back on top).</summary>
+    internal static void Undo()
+    {
+      foreach (var t in Roots)
+      {
+        if (t != null && !t.WasCollected && Applied.TryGetValue(t.Pointer, out var a) && (t.position - a.Set).sqrMagnitude < 1e-8f)
+        {
+          t.position -= a.Offset;
+        }
+      }
+      foreach (var (t, _, scale) in Skeleton)
+      {
+        if (t == null || t.WasCollected)
+        {
+          continue;
+        }
+        if (Placed.TryGetValue(t.Pointer, out var p) && (t.localPosition - p.Set).sqrMagnitude < 1e-12f)
+        {
+          t.localPosition = p.Natural;
+        }
+        t.localScale = scale;
+      }
+    }
+
     /// <summary>Back to seated, for a new unit or when the Painter closes.</summary>
     internal static void Reset()
     {

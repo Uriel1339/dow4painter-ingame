@@ -16,10 +16,10 @@ namespace DoW4Painter.InGame;
 /// Works only while the Painter's scheme sharing module is open: nothing runs in battles or multiplayer.
 /// </summary>
 [BepInPlugin(Guid, "DoW4 Painter In-Game", Version)]
-public class Plugin : BasePlugin
+public partial class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.12.2";
+  public const string Version = "0.13.0";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -35,6 +35,7 @@ public class Plugin : BasePlugin
     Folder = Path.GetDirectoryName(typeof(Plugin).Assembly.Location) ?? Paths.PluginPath;
     ConfigFile = Config;
     Cfg = new Settings(Config);
+    RollCage.Retire(Config);
     // Crash notes first: the last session's steps are read before this one starts writing its own.
     Session.Start();
     ClassInjector.RegisterTypeInIl2Cpp<Driver>();
@@ -162,6 +163,28 @@ public class Plugin : BasePlugin
       // Optional: without it, battles keep the game's choice of schemes.
       Logger.LogWarning("Army colours hooks unavailable: " + e.Message);
     }
+    try
+    {
+      // Roll cages off per scheme (Warsuit, Sentinel): battle units get their copy through these; the Painter's unit
+      // gets it from RollCage.Tick without them.
+      harmony.PatchAll(typeof(RollCage));
+    }
+    catch (Exception e)
+    {
+      Logger.LogWarning("Roll cage hooks unavailable (the cage goes in the Painter only): " + e.Message);
+    }
+    if (Cfg.BuildingColours.Value)
+    {
+      try
+      {
+        // Building colours per scheme (body and details): after the game sets a building's colours.
+        harmony.PatchAll(typeof(BuildingColours));
+      }
+      catch (Exception e)
+      {
+        Logger.LogWarning("Building colour hooks unavailable (buildings keep the game's colours): " + e.Message);
+      }
+    }
     if (Cfg.DevBridge.Value)
     {
       try
@@ -185,8 +208,43 @@ public class Plugin : BasePlugin
         Logger.LogWarning("Search trace unavailable: " + e.Message);
       }
     }
+    StartBeamColours();
     AddComponent<Driver>();
+    // The edge smoothing shader loads in the background long before the Painter's first bake needs it.
+    Driver.RunLater(20f, Bake.Preload);
     Logger.LogInfo($"DoW4 Painter In-Game {Version} loaded. Site: {Cfg.Site.Value}");
+  }
+}
+
+/// <summary>Beam Colours built in (Andreas, Dec 19: "standalone AND baked into the painter mod ... in the painter by
+/// default so ppl don't need both"): the shared source in mod/BeamColours. With the standalone DoW4 Beam Colours
+/// installed, it runs there and not here.</summary>
+public partial class Plugin
+{
+  static void StartBeamColours()
+  {
+    if (DoW4.BeamColours.Host.StandaloneInstalled)
+    {
+      Logger.LogInfo("Beam Colours: the standalone DoW4 Beam Colours is installed and runs them; the built-in copy stays off");
+      return;
+    }
+    DoW4.BeamColours.Host.Logger = Logger;
+    DoW4.BeamColours.Host.Enabled = () => Cfg.BeamColours.Value;
+    DoW4.BeamColours.Host.Bridge = () => Cfg.BeamBridge.Value;
+    DoW4.BeamColours.Host.Version = Version;
+    DoW4.BeamColours.Host.Name = "DoW4 Painter";
+    DoW4.BeamColours.Host.NecronGlow = () => Cfg.NecronGlow.Value;
+    DoW4.BeamColours.Host.PerfId = Perf.Id;
+    DoW4.BeamColours.Host.PerfBegin = Perf.Begin;
+    DoW4.BeamColours.Host.PerfEnd = Perf.End;
+    try
+    {
+      DoW4.BeamColours.Engine.Start(Guid + ".beamcolours");
+    }
+    catch (Exception e)
+    {
+      Logger.LogWarning("Beam Colours unavailable: " + e.Message);
+    }
   }
 }
 
@@ -218,9 +276,17 @@ internal sealed class Settings
   internal readonly ConfigEntry<float> StudioWidth;
   internal readonly ConfigEntry<int> ParadeMemoryMb;
   internal readonly ConfigEntry<float> CloseUpDetail;
+  internal readonly ConfigEntry<bool> SharpBake;
+  internal readonly ConfigEntry<string> SharpBakeMaps;
+  internal readonly ConfigEntry<bool> BakeMipmaps;
+  internal readonly ConfigEntry<bool> CleanGameMasks;
+  internal readonly ConfigEntry<bool> SmoothPaintEdges;
   internal readonly ConfigEntry<bool> DecalRing;
   internal readonly ConfigEntry<bool> DeselectAfterPaint;
   internal readonly ConfigEntry<bool> StructuresOnBattlefield;
+#if DESK
+  internal readonly ConfigEntry<bool> Desk;
+#endif
   internal readonly ConfigEntry<bool> MoveRemForgePanel;
   internal readonly ConfigEntry<string> StudioOpenSections;
   internal readonly ConfigEntry<string> StudioHiddenSections;
@@ -251,6 +317,10 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> AiRandomSchemes;
   internal readonly ConfigEntry<bool> GuardVehicles;
   internal readonly ConfigEntry<float> RimLight;
+  internal readonly ConfigEntry<bool> BeamColours;
+  internal readonly ConfigEntry<bool> NecronGlow;
+  internal readonly ConfigEntry<bool> BuildingColours;
+  internal readonly ConfigEntry<bool> BeamBridge;
   internal readonly ConfigEntry<string> BattleAnime;
   internal readonly ConfigEntry<bool> BattleAnimeComic;
   internal readonly ConfigEntry<bool> BattleAnimeRim;
@@ -297,11 +367,14 @@ internal sealed class Settings
     StudioWidth = c.Bind("Studio", "Width", 0.22f, D("The Studio panel's width, as a fraction of the game window's width.", Fraction, Adv));
     Backdrop = c.Bind("Studio", "Backdrop", "Highland", D("The Painter's scene, loaded when the game starts: Highland (the game's), Iceland or Wasteland.", new AcceptableValueList<string>("Highland", "Iceland", "Wasteland"), Restart));
     ShareDecals = c.Bind("Studio", "ShareDecals", true, "Your decal changes and freehand paint go to dow4painter.com with each scheme code you create, and codes you redeem bring theirs (only the decal data, the paint masks and a random key of this install are sent).");
-    ExtraUnits = c.Bind("Painter", "ExtraUnits", true, "Units the game has but doesn't list in the Painter: The Lion with the Space Marines, the Canoptek Scarabs with the Necrons, and the Astra Militarum (Imperial Guard) as a fifth army with a Cadian army base.");
+    ExtraUnits = c.Bind("Painter", "ExtraUnits", true, "Units the game has but doesn't list in the Painter: The Lion with the Space Marines, the Canoptek Scarabs with the Necrons, the Astra Militarum (Imperial Guard) as a fifth army with a Cadian army base, and the campaign's Nulpherus-1 (Adeptus Mechanicus).");
     DecalNames = c.Bind("Painter", "DecalNames", true, "Show decal names: with the mouse on a decal picture in the Painter (its decal grid and the Studio's symbol grid), a label next to the cursor names it, as dow4painter.com's decal guide does (Salamanders Skull, White Scars, Gear Numeral 14). The Decal names button at the bottom of the Studio panel switches it too.");
     CleanModMasks = c.Bind("Studio", "CleanModMasks", true, "Part masks of mod models (not the game's own, e.g. God Machines' Titans): one-texel specks and holes take the part around them when the Painter loads the model, so the selection outline and the paint follow the parts.");
     ModModelNames = c.Bind("Studio", "ModModelNames", "warlord_", "Model names (start of the name, comma-separated) that are mod models even though they're named like the game's (..._LOD0): their part masks are cleaned too. God Machines names its Titans' parts after their unit type (warlord_..._LOD0); every Titan it lists counts without being named here.");
     TitanFullSize = c.Bind("Studio", "TitanFullSize", false, "God Machines' Titans (Warlord, Reaver, Warhound) at full size in the Painter (true) or smaller, as God Machines shows them (false: Warlord a quarter, Reaver 38 %, Warhound 70 %). Also the Studio's Mods section.");
+#if DESK
+    Desk = c.Bind("Studio", "CommissionDesk", true, "Commission desk (work in progress, dev builds only). Opened from the Studio panel's Mods section.");
+#endif
     StructuresOnBattlefield = c.Bind("Studio", "StructuresOnBattlefield", true, "The Thunderhawk and the Drop Pod stand on the battlefield with the other units. Off: the game's own stage for them, 120 m away in the sky (Andreas, Dec 13: \"way away from the battlefield\").");
     MoveRemForgePanel = c.Bind("Studio", "MoveRemForgePanel", true, "With Rem-Forge Mark VII installed: its helmet panel moves to the left of the Studio panel while the two would overlap (Andreas, Dec 13: \"its kinda in the way of studio\"). Off: it stays where Rem-Forge puts it.");
     StudioOpenSections = c.Bind("Studio", "OpenSections", "", D("The Studio sections that are open (by title, comma separated); the panel remembers what you open. Empty: all closed (Andreas, Dec 13: \"opening the studio in collapsed view by default\").", null, Adv));
@@ -312,6 +385,12 @@ internal sealed class Settings
     DeselectAfterPaint = c.Bind("Studio", "DeselectAfterPaint", true, "After a style paints the selected parts, the selection and its highlight clear, so the paint shows (Andreas, Dec 11). Off: the parts stay selected for the next style.");
     DecalRing = c.Bind("Studio", "DecalRing", true, "The gold ring on the picked decal while the Studio's Decals section is open (the Ring button there switches it).");
     CloseUpDetail = c.Bind("Studio", "CloseUpDetail", 1f, D("Texture size of the unit on show in the Painter, times the game's (1 = the game's 4096 x 2048). 2 is an experiment: it bakes at 8192 x 4096 but currently breaks the textures (faceted shading, blotches), so leave it at 1.", new AcceptableValueRange<float>(1f, 2f), Adv));
+    // Pixel bleed fixes (research 2026-12-20_pixel-bleed): Painter only, battles and multiplayer keep the game's bake.
+    SharpBake = c.Bind("Studio", "SharpBake", true, D("The unit on show in the Painter keeps its painted colours uncompressed at the game's size: no 4 x 4 blocks of mixed colour on lenses, trims and small parts. About 24 MB more graphics memory per model on show (35 MB with BakeMipmaps). Battles keep the game's textures. Turn off on weaker graphics cards; reaches units opened after the change."));
+    SharpBakeMaps = c.Bind("Studio", "SharpBakeMaps", "Colour", D("With SharpBake: Colour keeps the colour map uncompressed (+24 MB per model), All also the normal and metal/gloss maps (+72 MB per model).", new AcceptableValueList<string>("Colour", "All"), Adv));
+    BakeMipmaps = c.Bind("Studio", "BakeMipmaps", true, D("With SharpBake: mipmaps for the uncompressed Painter maps, so specks and edges don't shimmer when the camera is far from the unit (a third more memory for those maps, +11 MB per model with Colour). Turn off if units in the Painter look dark or blotchy from afar.", null, Adv));
+    CleanGameMasks = c.Bind("Studio", "CleanGameMasks", true, D("The game's own part masks are cleaned in the Painter: stray texels, dithered bands and one-texel lines of other materials (the red pixels on a bolt rifle) take the part around them. Each model is cleaned once in the background (about a second, then cached in BepInEx/config/DoW4Painter/mask-cache) and the game's masks come back when the Painter closes. About 24 MB more graphics memory per model on show."));
+    SmoothPaintEdges = c.Bind("Studio", "SmoothPaintEdges", true, D("Smooths the one-texel stairs on the borders between colours of the unit on show in the Painter (needs dow4painter-shaders next to the mod's DLL). A few milliseconds of graphics card time per repaint, no extra memory kept. Works with or without SharpBake, looks best with it."));
     ParadeMemoryMb = c.Bind("Studio", "ParadeMemoryMB", 0, D("Graphics memory the parade's copies may use, in MB (each copy has full-size textures, about 50 to 250 MB). 0: a quarter of the graphics card's memory.", new AcceptableValueRange<int>(0, 32768), Adv));
     FreeCamVk = c.Bind("Studio", "FreeCameraKey", 0x77, "Virtual-key code that turns the free camera on and off (0x77 = F8).");
     HideUiVk = c.Bind("Studio", "PictureKey", 0x76, "Virtual-key code that saves a picture without the UI to Pictures\\DoW4 Painter (0x76 = F7).");
@@ -322,6 +401,9 @@ internal sealed class Settings
     BattleAnimeComic = c.Bind("Battle", "AnimeComicDots", false, D("With AnimeLook: comic dots in the shadows."));
     BattleAnimeRim = c.Bind("Battle", "AnimeRimLight", false, D("With AnimeLook: a rim of light along the units' outlines."));
     RimLight = c.Bind("Battle", "RimLight", 1f, D("Strength of the game's rim light on units (the glow along their edges that makes them look lit from behind): 1 = the game's, 0 = off, up to 2. Applies at once, on your screen only.", new AcceptableValueRange<float>(0f, 2f)));
+    BeamColours = c.Bind("Beam Colours", "Enabled", true, D("Weapon effect colours: per army in BepInEx/config/DoW4.BeamColours/colours.json, and per scheme with the Beam colour and Shot colour rows in the Studio panel's Mods section. Single-player battles only; multiplayer stays stock. Off: no hooks. With the standalone DoW4 Beam Colours installed, that one runs them instead. Takes effect at the next start."));
+    NecronGlow = c.Bind("Beam Colours", "NecronGlow", true, D("Necron armies with a beam colour glow in it: buildings (lights, glowing parts, the Monolith's and pylons' glow), the effects their units and buildings make (scarabs, portals, lightning, materialising) and phase and teleport effects. Off: stock green. Single-player battles only."));
+    BeamBridge = c.Bind("Beam Colours", "Bridge", false, new ConfigDescription("For testing: run Beam Colours commands from BepInEx/config/DoW4.BeamColours/dev-cmd.txt.", null, "Advanced"));
     CampaignOwnScheme = c.Bind("Armies", "CampaignOwnScheme", false, "Campaign battles: your army wears your scheme (your active scheme for its faction) instead of the story colours. Also a checkbox on the campaign screens.");
     CampaignOtherArmies = c.Bind("Armies", "CampaignOtherArmies", false, "Campaign battles: armies of the other factions wear your active scheme for their faction too (armies of your own faction keep the story colours). Also a checkbox on the campaign screens.");
     AiRandomSchemes = c.Bind("Armies", "AiRandomSchemes", false, "AI armies with no scheme chosen (skirmish, battles started by other mods such as conquest campaigns, and campaign enemies with CampaignOtherArmies) wear a random one of your schemes for their faction, the same for the whole battle.");
@@ -338,6 +420,7 @@ internal sealed class Settings
     CitadelColors = c.Bind("Painter", "CitadelColors", true, "Adds the Citadel paint colours at the end of the Painter's colour list, and the Citadel Palette (a ready-made style per paint) above My Palette.");
     PatternSurface = c.Bind("Painter", "PatternSurface", true, "Adds the game's hidden Pattern surface type (a texture pattern in two colours) to the style editor's surface types. Experimental.");
     CommunityPalette = c.Bind("Painter", "CommunityPalette", true, "Shows the Community Palette (ready-made styles from dow4painter.com) above My Palette.");
+    BuildingColours = c.Bind("Painter", "BuildingColours", true, "Building colours per scheme: the Studio panel's Building colours section (shown with a building on display) gives a building's body and details their own colours (Stock: the game's), saved with the scheme and its code. In the Painter and single-player battles; multiplayer stays stock. Off: no rows, buildings keep the game's colours (the hooks go at the next start).");
     SafeModeAfterCrash = c.Bind("Diagnostics", "SafeModeAfterCrash", true, D("After the game closed unexpectedly in multiplayer, the next start runs one session with decals off (as with [Studio features] Decals = false) and notes how it went in LogOutput.log. Crash notes (what the last session reached and what Windows recorded) are written either way."));
     PerfReport = c.Bind("Performance", "Report", true, "Writes BepInEx/DoW4Painter-performance.txt (next to LogOutput.log): frame times per game screen (campaign battle, skirmish, menus, Painter) and what the mod's own work costs there. Updated once a minute and after each battle; send it with FPS reports.");
     Bare = c.Bind("Dev", "Bare", false, D("For testing the mod's cost: true loads nothing but the dev bridge and the performance report (no features, no hooks).", null, Adv, Restart));

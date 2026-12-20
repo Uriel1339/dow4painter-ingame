@@ -1578,7 +1578,8 @@ internal static partial class Studio
 
     /// <summary>Why decals can't be changed now ("" when they can): official schemes stay as the game ships them.</summary>
     internal static string Blocked =>
-      Working is not { } s ? "Open the Painter first."
+      BuildingColours.BuildingOnShow ? OnBuilding
+      : Working is not { } s ? "Open the Painter first."
       : s.IsRoot || Painter?.InEditMode != true ? "Edit or create an advanced user scheme to move decals."
       : Count == 0 ? "This unit has no decals." : "";
 
@@ -2121,8 +2122,13 @@ internal static partial class Studio
       return sb.ToString();
     }
 
+    /// <summary>Buildings (round 2, Dec 20): the game bakes decals into a unit's own textures, and a building has no
+    /// such bake (simple paint: three flat colours), so a decal has nothing to land in.</summary>
+    internal const string OnBuilding = "Decals go on units only: buildings have no decal bake in the game (yet).";
+
     static string AddBlocked =>
-      Working is not { } s ? "Open the Painter first."
+      BuildingColours.BuildingOnShow ? OnBuilding
+      : Working is not { } s ? "Open the Painter first."
       : s.IsRoot || Painter?.InEditMode != true ? "Edit or create an advanced user scheme to add decals."
       : "";
 

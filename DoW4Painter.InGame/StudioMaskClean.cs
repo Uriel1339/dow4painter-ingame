@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using BepInEx;
 using HarmonyLib;
 using KingArt.Dow.ArmyPainter;
 using UnityEngine;
@@ -13,6 +16,13 @@ namespace DoW4Painter.InGame;
 /// carry another id (and each texel of no part inside a part) takes the id most of its eight neighbours carry, and the
 /// cleaned copy (uncompressed, point filtered, ids exactly on the grid) replaces the mask. Larger areas stay as they are.
 /// Setting: Studio CleanModMasks.
+/// The game's own masks too, in the Painter only (Dec 20, research 2026-12-20_pixel-bleed: the bolt rifle's mask has
+/// 11,498 stray texels, dithered bands and one-texel lines of other materials, invisible in the stock colours and red
+/// specks once painted): the same speck pass, then runs under 16 texels whose id has a larger run elsewhere. The work
+/// (about 0.5 to 1 s for 4096 x 2048) runs off the main thread once per model; the Painter bakes again when it is done.
+/// What it changed is kept for the session and on disk (BepInEx/config/DoW4Painter/mask-cache, checked against the
+/// game's mask), so later views only read the mask back and upload the copy. The game's masks come back when the
+/// Painter closes, so battles and multiplayer never see the copies. Setting: Studio CleanGameMasks.
 /// </summary>
 [HarmonyPatch]
 internal static class MaskClean
@@ -51,7 +61,13 @@ internal static class MaskClean
       // The Armoury's pieces (model data "Armoury_<pack>") paint exact part ids and change their part map while the game
       // runs: cleaning found nothing ("0 texels cleaned") and its cache gave every later map of a piece its first one
       // (Armoury test turn, Dec 16: all colour presets looked the same until a restart). Left as they are too.
-      if (!Plugin.Cfg.CleanModMasks.Value || md == null || md.name == null || md.name.StartsWith("RemForge_") || md.name.StartsWith("Armoury_"))
+      if (md == null || md.name == null || md.name.StartsWith("RemForge_") || md.name.StartsWith("Armoury_"))
+      {
+        return;
+      }
+      // Not in battles (Dec 20, Andreas: a 4-player skirmish with a Titan army hung at 70 % loading): battles draw no
+      // selection outline, and each Titan cleaned its twenty 4096 x 4096 masks on the loading screen.
+      if (SchemeExtras.BattleHook.InBattle && !Driver.PainterOpen)
       {
         return;
       }
@@ -59,6 +75,14 @@ internal static class MaskClean
       // (God Machines 0.1.5, Dec 11: warlord_legs_LOD0 and so on, so the Titan's masks went uncleaned again).
       // Only their Painter detail level (LOD0): battles show no selection outline.
       if (md.name.Contains("_LOD") && !(ModModel(md.name) && md.name.EndsWith("_LOD0")))
+      {
+        if (md.name.EndsWith("_LOD0") && !ModModel(md.name))
+        {
+          Game(md);
+        }
+        return;
+      }
+      if (!Plugin.Cfg.CleanModMasks.Value)
       {
         return;
       }
@@ -228,33 +252,7 @@ internal static class MaskClean
   internal static string Census(Texture2D mask, int part = -1)
   {
     int w = mask.width, h = mask.height;
-    var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
-    var before = RenderTexture.active;
-    var filter = mask.filterMode;
-    byte[] raw;
-    try
-    {
-      mask.filterMode = FilterMode.Point;
-      Graphics.Blit(mask, rt);
-      RenderTexture.active = rt;
-      var read = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
-      read.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
-      read.Apply(false);
-      raw = Bytes(read.GetRawTextureData());
-      UnityEngine.Object.Destroy(read);
-    }
-    finally
-    {
-      mask.filterMode = filter;
-      RenderTexture.active = before;
-      RenderTexture.ReleaseTemporary(rt);
-    }
-    var ids = new int[w * h];
-    for (var i = 0; i < ids.Length; i++)
-    {
-      var o = i * 4;
-      ids[i] = raw[o + 3] < 128 ? -1 : ((raw[o] * 31 + 127) / 255) * 32 + (raw[o + 1] * 31 + 127) / 255;
-    }
+    var ids = Ids(Read(mask));
     var seen = new bool[w * h];
     var queue = new int[w * h];
     var runs = new Dictionary<int, List<int>>();
@@ -310,13 +308,14 @@ internal static class MaskClean
       + string.Join("\n  ", runs.OrderByDescending(kv => kv.Value.Count).Take(8).Select(kv => Line(kv.Key, kv.Value)));
   }
 
-  static Texture2D? Clean(Texture2D mask, string? archetype = null, string[]? materials = null)
+  /// <summary>A mask's texels as RGBA bytes, read back through a render target of its size (the game's masks aren't
+  /// readable). Main thread only.</summary>
+  static byte[] Read(Texture2D mask)
   {
     int w = mask.width, h = mask.height;
     var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
     var before = RenderTexture.active;
     var filter = mask.filterMode;
-    byte[] raw;
     try
     {
       // Point sampling: ids are data, never blended.
@@ -326,8 +325,9 @@ internal static class MaskClean
       var read = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
       read.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
       read.Apply(false);
-      raw = Bytes(read.GetRawTextureData());
+      var raw = Bytes(read.GetRawTextureData());
       UnityEngine.Object.Destroy(read);
+      return raw;
     }
     finally
     {
@@ -335,15 +335,25 @@ internal static class MaskClean
       RenderTexture.active = before;
       RenderTexture.ReleaseTemporary(rt);
     }
+  }
 
-    // Ids per texel (-1: not covered).
-    var ids = new int[w * h];
+  /// <summary>Ids per texel (part * 32 + material; -1: not covered).</summary>
+  internal static int[] Ids(byte[] raw)
+  {
+    var ids = new int[raw.Length / 4];
     for (var i = 0; i < ids.Length; i++)
     {
       var o = i * 4;
       ids[i] = raw[o + 3] < 128 ? -1 : ((raw[o] * 31 + 127) / 255) * 32 + (raw[o + 1] * 31 + 127) / 255;
     }
-    var changed = 0;
+    return ids;
+  }
+
+  /// <summary>Two passes: each texel whose four neighbours all carry another id (and each id-0 texel inside a part)
+  /// takes the id most of its eight neighbours carry, when three or more agree. Pure C#: safe off the main thread.</summary>
+  internal static int[] Specks(int[] ids, int w, int h, out int changed)
+  {
+    changed = 0;
     var counts = new Dictionary<int, int>();
     for (var pass = 0; pass < 2; pass++)
     {
@@ -396,6 +406,14 @@ internal static class MaskClean
       }
       ids = next;
     }
+    return ids;
+  }
+
+  static Texture2D? Clean(Texture2D mask, string? archetype = null, string[]? materials = null)
+  {
+    int w = mask.width, h = mask.height;
+    var raw = Read(mask);
+    var ids = Specks(Ids(raw), w, h, out var changed);
 
     var min = MinIslandFor(archetype);
     var islands = MergeSmallRuns(ids, w, h, min, true);
@@ -447,5 +465,288 @@ internal static class MaskClean
     Report.Add(line);
     Plugin.Logger.LogInfo("Mask clean: " + line);
     return clean;
+  }
+
+  /// <summary>Runs of one id smaller than this merge into the part around them in the game's masks (the research's
+  /// simulation used 16; lenses, seals and rivets are larger).</summary>
+  internal static int GameMinIsland = 16;
+
+  // Cache files: "DMC1", then the version (bump it when the cleaning changes: older files are made again).
+  const int CacheMagic = 0x31434D44;
+  const int CacheVersion = 1;
+
+  sealed class GameMask
+  {
+    internal string Name = "";
+    internal int W, H;
+    // The cleaned copy, on the GPU while the Painter is open.
+    internal Texture2D? Clean;
+    // What cleaning changed (texel, new id): small, kept for the session and on disk.
+    internal int[]? At;
+    internal ushort[]? To;
+    internal bool Busy;
+    internal string Failed = "";
+    // Model data that show the copy, with their own mask (back when the Painter closes).
+    internal readonly Dictionary<IntPtr, (ArmyPainterModelData Md, Texture2D Own)> Users = new();
+  }
+
+  // By model name and mask size.
+  static readonly Dictionary<string, GameMask> GameMasks = new();
+
+  static void Note(string line)
+  {
+    Report.Add(line);
+    Plugin.Logger.LogInfo("Mask clean: " + line);
+  }
+
+  /// <summary>A game model allocated in the Painter: its cleaned mask if there is one, else made (from the cache
+  /// right away, or off the main thread, then the Painter bakes again).</summary>
+  static void Game(ArmyPainterModelData md)
+  {
+    // Painter only and never in multiplayer; auto parts makes its own masks for its models.
+    if (!Plugin.Cfg.CleanGameMasks.Value || !Bake.InPainter || SchemeExtras.BattleHook.Multiplayer || AutoParts.Wanted(md.name))
+    {
+      return;
+    }
+    var mask = md._regionMaskTexture;
+    if (mask == null || mask.name.EndsWith("_clean"))
+    {
+      return;
+    }
+    var key = $"{md.name} {mask.width}x{mask.height}";
+    if (!GameMasks.TryGetValue(key, out var g))
+    {
+      GameMasks[key] = g = new GameMask { Name = md.name, W = mask.width, H = mask.height };
+    }
+    g.Users[md.Pointer] = (md, mask);
+    if (g.Clean != null && !g.Clean.WasCollected)
+    {
+      md._regionMaskTexture = g.Clean;
+      return;
+    }
+    // One job per model; no read-backs while the parade loads its copies (they keep the game's masks).
+    if (g.Busy || g.Failed != "" || Studio.Parade.Busy)
+    {
+      return;
+    }
+    var watch = Stopwatch.StartNew();
+    var raw = Read(mask);
+    var sum = Checksum(raw);
+    if (g.At == null)
+    {
+      LoadCache(key, g, sum);
+    }
+    if (g.At != null && g.To != null)
+    {
+      Give(g, Upload(mask, raw, g.At, g.To));
+      Note($"{g.Name} {g.W}x{g.H} (game): {g.At.Length} texels cleaned, known already, read and uploaded in {watch.ElapsedMilliseconds} ms");
+      return;
+    }
+    g.Busy = true;
+    int w = g.W, h = g.H, min = GameMinIsland;
+    var readMs = watch.ElapsedMilliseconds;
+    Task.Run(() =>
+    {
+      try
+      {
+        var work = Stopwatch.StartNew();
+        var (at, to, islands) = Diff(raw, w, h, min);
+        var ms = work.ElapsedMilliseconds;
+        Driver.RunOnMain(() => GameCleaned(g, key, raw, at, to, sum, $"{at.Length} texels cleaned ({islands} runs under {min} texels) in {ms} ms off the main thread, read back in {readMs} ms"));
+      }
+      catch (Exception e)
+      {
+        Driver.RunOnMain(() =>
+        {
+          g.Busy = false;
+          g.Failed = e.Message;
+          Plugin.Logger.LogWarning($"Mask clean: {g.Name}: {e}");
+        });
+      }
+    });
+  }
+
+  /// <summary>The speck pass and the small runs, as for mod masks but runs under minIsland (texel, new id). Pure C#:
+  /// runs off the main thread.</summary>
+  internal static (int[] At, ushort[] To, int Islands) Diff(byte[] raw, int w, int h, int minIsland)
+  {
+    var before = Ids(raw);
+    var ids = Specks(before, w, h, out _);
+    var islands = MergeSmallRuns(ids, w, h, minIsland, true);
+    var at = new List<int>();
+    var to = new List<ushort>();
+    for (var i = 0; i < ids.Length; i++)
+    {
+      if (ids[i] != before[i] && ids[i] >= 0)
+      {
+        at.Add(i);
+        to.Add((ushort)ids[i]);
+      }
+    }
+    return (at.ToArray(), to.ToArray(), islands);
+  }
+
+  /// <summary>Back on the main thread after the work: kept, cached, and shown if the model is still on show.</summary>
+  static void GameCleaned(GameMask g, string key, byte[] raw, int[] at, ushort[] to, ulong sum, string what)
+  {
+    g.Busy = false;
+    g.At = at;
+    g.To = to;
+    SaveCache(key, g.W, g.H, sum, at, to);
+    var users = g.Users.Values.Where(u => u.Md != null && !u.Md.WasCollected && u.Own != null && !u.Own.WasCollected && u.Md._regionMaskTexture?.Pointer == u.Own.Pointer).ToList();
+    if (!Bake.InPainter || !Plugin.Cfg.CleanGameMasks.Value || users.Count == 0)
+    {
+      Note($"{g.Name} {g.W}x{g.H} (game): {what}; shown next time (the Painter closed meanwhile)");
+      return;
+    }
+    var watch = Stopwatch.StartNew();
+    Give(g, Upload(users[0].Own, raw, at, to));
+    // The unit on show baked with the game's mask meanwhile.
+    Studio.Scene?.SetBakerDirty();
+    Note($"{g.Name} {g.W}x{g.H} (game): {what}, uploaded in {watch.ElapsedMilliseconds} ms");
+  }
+
+  static void Give(GameMask g, Texture2D clean)
+  {
+    g.Clean = clean;
+    foreach (var (md, own) in g.Users.Values)
+    {
+      if (md != null && !md.WasCollected && own != null && md._regionMaskTexture?.Pointer == own.Pointer)
+      {
+        md._regionMaskTexture = clean;
+      }
+    }
+  }
+
+  /// <summary>The game's mask bytes with the changes in, as a point-filtered texture with ids on the grid there.</summary>
+  static Texture2D Upload(Texture2D own, byte[] raw, int[] at, ushort[] to)
+  {
+    for (var k = 0; k < at.Length; k++)
+    {
+      var o = at[k] * 4;
+      raw[o] = (byte)((to[k] / 32 * 255 + 15) / 31);
+      raw[o + 1] = (byte)((to[k] % 32 * 255 + 15) / 31);
+      raw[o + 3] = 255;
+    }
+    var clean = new Texture2D(own.width, own.height, TextureFormat.RGBA32, false, true)
+    {
+      name = own.name + "_clean",
+      filterMode = FilterMode.Point,
+      wrapMode = own.wrapMode,
+      hideFlags = HideFlags.DontUnloadUnusedAsset,
+    };
+    clean.LoadRawTextureData((Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>)raw);
+    // No copy in main memory (32 MB): the mod reads masks back through the GPU.
+    clean.Apply(false, true);
+    return clean;
+  }
+
+  /// <summary>The Painter closed: every game model gets its own mask back and the copies are freed (they come back from
+  /// the kept changes at the next view).</summary>
+  internal static void PainterClosed()
+  {
+    foreach (var g in GameMasks.Values)
+    {
+      var t = g.Clean;
+      foreach (var (md, own) in g.Users.Values)
+      {
+        if (t != null && md != null && !md.WasCollected && own != null && !own.WasCollected && md._regionMaskTexture?.Pointer == t.Pointer)
+        {
+          md._regionMaskTexture = own;
+        }
+      }
+      g.Users.Clear();
+      g.Clean = null;
+      if (t != null)
+      {
+        // A moment later: a bake already recorded may still read it.
+        Driver.RunLater(3f, () =>
+        {
+          if (t != null && !t.WasCollected)
+          {
+            UnityEngine.Object.Destroy(t);
+          }
+        });
+      }
+    }
+  }
+
+  static ulong Checksum(byte[] raw)
+  {
+    var h = 14695981039346656037UL;
+    foreach (var v in MemoryMarshal.Cast<byte, ulong>(raw.AsSpan()))
+    {
+      h = (h ^ v) * 1099511628211UL;
+    }
+    return h;
+  }
+
+  static string CacheFile(string key) =>
+    Path.Combine(Paths.ConfigPath, "DoW4Painter", "mask-cache", string.Concat(key.Select(ch => char.IsLetterOrDigit(ch) || ch is '_' or '-' ? ch : '_')) + ".bin");
+
+  /// <summary>The changes from an earlier session, if they were made from this very mask (same size, same bytes).</summary>
+  static void LoadCache(string key, GameMask g, ulong sum)
+  {
+    try
+    {
+      var file = CacheFile(key);
+      if (!File.Exists(file))
+      {
+        return;
+      }
+      using var r = new BinaryReader(File.OpenRead(file));
+      if (r.ReadInt32() != CacheMagic || r.ReadInt32() != CacheVersion || r.ReadInt32() != g.W || r.ReadInt32() != g.H || r.ReadInt32() != GameMinIsland || r.ReadUInt64() != sum)
+      {
+        return;
+      }
+      var n = r.ReadInt32();
+      if (n < 0 || n > g.W * g.H)
+      {
+        return;
+      }
+      var at = MemoryMarshal.Cast<byte, int>(r.ReadBytes(n * 4).AsSpan()).ToArray();
+      var to = MemoryMarshal.Cast<byte, ushort>(r.ReadBytes(n * 2).AsSpan()).ToArray();
+      if (at.Length != n || to.Length != n || at.Any(i => i < 0 || i >= g.W * g.H))
+      {
+        return;
+      }
+      g.At = at;
+      g.To = to;
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogInfo($"Mask clean: cache of {g.Name} unreadable: {e.Message}");
+    }
+  }
+
+  static void SaveCache(string key, int w, int h, ulong sum, int[] at, ushort[] to)
+  {
+    var file = CacheFile(key);
+    var min = GameMinIsland;
+    Task.Run(() =>
+    {
+      try
+      {
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        var tmp = file + ".tmp";
+        using (var wr = new BinaryWriter(File.Create(tmp)))
+        {
+          wr.Write(CacheMagic);
+          wr.Write(CacheVersion);
+          wr.Write(w);
+          wr.Write(h);
+          wr.Write(min);
+          wr.Write(sum);
+          wr.Write(at.Length);
+          wr.Write(MemoryMarshal.AsBytes(at.AsSpan()));
+          wr.Write(MemoryMarshal.AsBytes(to.AsSpan()));
+        }
+        File.Move(tmp, file, true);
+      }
+      catch (Exception e)
+      {
+        Driver.RunOnMain(() => Plugin.Logger.LogInfo("Mask clean: cache not written: " + e.Message));
+      }
+    });
   }
 }

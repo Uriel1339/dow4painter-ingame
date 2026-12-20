@@ -32,6 +32,15 @@ public static class SchemeExtras
 
   internal static readonly List<Toggle> Toggles = new();
 
+  internal sealed class ColourRow
+  {
+    public string Mod = "";
+    public string Label = "";
+    public string[] Colours = Array.Empty<string>();
+  }
+
+  internal static readonly List<ColourRow> ColourRows = new();
+
   static readonly string FilePath = Path.Combine(BepInEx.Paths.ConfigPath, "DoW4Painter", "mod-extras.json");
   static readonly Dictionary<string, List<Action<string>>> Listeners = new();
 
@@ -133,6 +142,37 @@ public static class SchemeExtras
     Toggles.RemoveAll(t => t.Mod == mod);
     Toggles.Add(new Toggle { Mod = mod, Label = label.Length > 40 ? label[..40] : label });
     Plugin.Logger.LogInfo($"Scheme extras: toggle \"{label}\" for {mod}");
+  }
+
+  /// <summary>
+  /// A colour row in the Studio panel's Mods section for the scheme on show (Dec 19, for DoW4 Beam Colours; Andreas:
+  /// "purple beam necrons vs. red beam necrons"): "Stock" (removes the text) and a swatch per colour given ("#RRGGBB",
+  /// up to 12); a click stores that colour as the mod's text for the scheme. Same API version: a new method.
+  /// </summary>
+  public static void AddColours(string mod, string label, string[] colours)
+  {
+    var ok = colours?.Where(c => c != null && System.Text.RegularExpressions.Regex.IsMatch(c, "^#[0-9A-Fa-f]{6}$")).Take(12).ToArray() ?? Array.Empty<string>();
+    if (!Valid(mod, "x", null, out var why) || string.IsNullOrWhiteSpace(label) || ok.Length == 0)
+    {
+      Plugin.Logger.LogWarning($"Scheme extras: colour row of {mod} not added: {(string.IsNullOrWhiteSpace(label) ? "no label" : ok.Length == 0 ? "no #RRGGBB colours" : why)}");
+      return;
+    }
+    ColourRows.RemoveAll(t => t.Mod == mod);
+    ColourRows.Add(new ColourRow { Mod = mod, Label = label.Length > 40 ? label[..40] : label, Colours = ok });
+    Plugin.Logger.LogInfo($"Scheme extras: colour row \"{label}\" for {mod} ({ok.Length} colours)");
+  }
+
+  /// <summary>A colour row's click: the colour (null: stock) for the scheme on show.</summary>
+  internal static void Pick(string mod, string? colour)
+  {
+    if (Current is { } scheme)
+    {
+      Set(mod, scheme, colour);
+    }
+    else
+    {
+      StudioPanel.Say("Mod settings go with your own saved schemes: pick one, or save this one first");
+    }
   }
 
   static readonly Dictionary<string, List<Action<string, string>>> EditListeners = new();
@@ -333,6 +373,29 @@ public static class SchemeExtras
       Armies.Clear();
       _announced = IntPtr.Zero;
       _stale = __instance._currentBattleSetup?.Pointer ?? IntPtr.Zero;
+    }
+
+    // Scarab paint (Units.ScarabBattle) is set up as a scenario starts, before its units look up their schemes (the
+    // battle's first lookups come before LoadLighting): single-player battles get it, multiplayer ones and replays don't.
+    [HarmonyLib.HarmonyPrefix, HarmonyLib.HarmonyPatch(typeof(KingArt.Application.LoadingManager), nameof(KingArt.Application.LoadingManager.StartSinglePlayerScenarioInternal))]
+    static void Singleplayer() => Scarabs(false);
+
+    [HarmonyLib.HarmonyPrefix, HarmonyLib.HarmonyPatch(typeof(KingArt.Application.LoadingManager), nameof(KingArt.Application.LoadingManager.StartMultiplayerScenarioInternal))]
+    static void MultiplayerStart() => Scarabs(true);
+
+    [HarmonyLib.HarmonyPrefix, HarmonyLib.HarmonyPatch(typeof(KingArt.Application.LoadingManager), nameof(KingArt.Application.LoadingManager.LoadServerReplay))]
+    static void Replay() => Scarabs(true);
+
+    static void Scarabs(bool multiplayer)
+    {
+      try
+      {
+        Plugin.Logger.LogInfo("Units: scarabs: " + Units.ScarabBattle(multiplayer));
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogWarning("Units: scarabs: " + e.Message);
+      }
     }
 
     [HarmonyLib.HarmonyPrefix, HarmonyLib.HarmonyPatch(typeof(KingArt.Application.LoadingManager), nameof(KingArt.Application.LoadingManager.LoadLighting))]

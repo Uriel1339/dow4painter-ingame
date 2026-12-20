@@ -135,6 +135,8 @@ internal static class NativePanel
       BrowserPanel.Show(Plugin.Cfg.HomeUrl);
     }, 90, Look.Link);
     Btn(head, "X", Hide, 30, Look.Link);
+    // The header drags the panel (PanelPlaces); its own place, so the browser panel and the screenshot area stay put.
+    PanelPlaces.Grip(head, _panel, PanelPlaces.Site, Place);
 
     // Tabs, as the Painter's own: capitals, the active one gold and underlined.
     var tabs = Row(_panel, 30);
@@ -171,6 +173,7 @@ internal static class NativePanel
     _panel.anchorMax = new Vector2(left + c.PanelWidth.Value, 1f - c.PanelTop.Value);
     _panel.offsetMin = Vector2.zero;
     _panel.offsetMax = Vector2.zero;
+    PanelPlaces.Apply(_panel, PanelPlaces.Site);
   }
 
   static void Tab(bool browse)

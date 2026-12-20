@@ -48,6 +48,10 @@ Copy-Item $SchemePicker $target
 $shaders = Join-Path $root "shaders\bundles\dow4painter-shaders"
 if (-not (Test-Path $shaders)) { throw "no shader bundle at $shaders (build it with shaders\build.sh)" }
 Copy-Item $shaders $target
+# Beam Colours' Necron lightning shader (BeamColours\Lightning.cs loads it from next to the DLL), same build.
+$beamShaders = Join-Path $root "shaders\bundles\dow4-beamcolours"
+if (-not (Test-Path $beamShaders)) { throw "no Beam Colours shader bundle at $beamShaders (build it with shaders\build.sh)" }
+Copy-Item $beamShaders $target
 Copy-Item (Join-Path $root "package\LICENSE-WebView2.txt"), (Join-Path $root "package\NOTICE-WebView2.txt") $target
 # The Text tool's font credits and licences (OFL): the atlases are inside the Freehand DLL, the credits ship as a file too.
 Copy-Item (Join-Path $root "DoW4Painter.Freehand\fonts\FONT-CREDITS.txt") $target

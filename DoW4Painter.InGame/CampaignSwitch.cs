@@ -43,7 +43,25 @@ internal static class CampaignSwitch
       Build();
     }
     _root!.SetActive(!PopUps.Open);
+    PanelPlaces.Watch();
+    Place();
     Refresh();
+  }
+
+  static RectTransform? _box;
+
+  /// <summary>The bottom right corner of the screen, or where the player dragged the box.</summary>
+  static void Place()
+  {
+    if (_box == null || _box.WasCollected)
+    {
+      return;
+    }
+    _box.anchorMin = new Vector2(1, 0);
+    _box.anchorMax = new Vector2(1, 0);
+    _box.pivot = new Vector2(1, 0);
+    _box.anchoredPosition = new Vector2(-14, 14);
+    PanelPlaces.Apply(_box, PanelPlaces.Campaign);
   }
 
   // The campaign view found last, checked directly: a scene-wide look for one costs 20-45 ms on slower PCs (Dan [RC]'s
@@ -106,11 +124,9 @@ internal static class CampaignSwitch
     scaler.matchWidthOrHeight = 1f;
     Add<GraphicRaycaster>(_root);
     var box = Node("Box", _root.transform);
-    box.anchorMin = new Vector2(1, 0);
-    box.anchorMax = new Vector2(1, 0);
-    box.pivot = new Vector2(1, 0);
-    box.anchoredPosition = new Vector2(-14, 14);
+    _box = box;
     box.sizeDelta = new Vector2(300, 0);
+    Place();
     Add<Image>(box.gameObject).color = PanelColor;
     Frame(box.gameObject, FrameColor);
     var v = Add<VerticalLayoutGroup>(box.gameObject);
@@ -121,8 +137,11 @@ internal static class CampaignSwitch
     v.childForceExpandWidth = true;
     v.childForceExpandHeight = false;
     Add<ContentSizeFitter>(box.gameObject).verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-    var head = Label(box, "DoW4 Painter: campaign colours", 13, Gold);
-    Height(head.gameObject, 18);
+    // The title drags the box (PanelPlaces).
+    var headRow = Row(box, 18);
+    var head = Label(headRow, "DoW4 Painter: campaign colours", 13, Gold);
+    Flex(head.gameObject, true);
+    PanelPlaces.Grip(headRow, box, PanelPlaces.Campaign, Place);
     var own = Row(box, 24);
     _own = Check(own, "Your army wears your scheme", () => Flip(Plugin.Cfg.CampaignOwnScheme));
     var others = Row(box, 24);
