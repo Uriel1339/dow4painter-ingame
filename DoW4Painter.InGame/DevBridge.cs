@@ -91,6 +91,10 @@ internal static class DevBridge
       }
       case "click":
         return Click(new Vector2(float.Parse(arg), Screen.height - float.Parse(arg2)));
+      case "uidrag":
+        // uidrag x1,y1,x2,y2 (top-left pixels): uGUI's begin drag, drag in steps and end drag on what is under the first
+        // point (a panel's title bar), without the real mouse.
+        return UiDrag(arg.Split(',').Select(float.Parse).ToArray());
       case "uihover":
         // uihover <x> <y>: the game's pointer-enter on the UI at a screen point (from the top left), without the real
         // mouse; uihover off: pointer-exit on it again.
@@ -1144,6 +1148,61 @@ internal static class DevBridge
         var f = words.Select(x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
         return Studio.DecalFinish.Set(f.Length > 0 ? f[0] : -1, f.Length > 1 ? f[1] : 0.5f) + " | " + Studio.DecalFinish.Text;
       }
+      case "bgroups":
+        // bgroups: the building colour group copies made (set one: modextras set dow4.buildingcolours.gold #RRGGBB)
+        return BuildingGroups.Report();
+      case "terrainprobe":
+        // terrainprobe [filter]: the floor materials (with the Necron realm colour) and their shader's properties, the
+        // textures they leave to globals (priority 4, a realm colour per army)
+        return TerrainProbe(arg);
+      case "floortile":
+        // floortile [terrain #RRGGBB|clear]: the terrain tiles, or one tile's realm colour through its property block
+        return FloorTile(arg);
+      case "realmmap":
+        // realmmap: the realm volume's ID map read back (values per texel, a PNG in BepInEx/cache), priority 4
+        return RealmMap();
+      case "basedon":
+      {
+        // basedon: the scheme's base and the faction's bases; basedon <root id> | next | prev: switch the edited scheme
+        var w = Studio.Painter?._workingScheme ?? Studio.Painter?.SelectedPreset?.SchemeData;
+        if (arg == "")
+        {
+          return w == null ? "no scheme" : Studio.BaseArmy.Text + " | " + string.Join(", ", Studio.BaseArmy.Options(w).Select(o => $"{o.Id} ({o.Title})"));
+        }
+        return arg == "next" ? Studio.BaseArmy.Step(1) : arg == "prev" ? Studio.BaseArmy.Step(-1) : Studio.BaseArmy.Switch(arg.Trim());
+      }
+      case "decalsee":
+      {
+        // decalsee <r> [g b a]: the picked decal's opacity per colour (0-1; one value: all four); "solid": solid again;
+        // "hide N" / "show N": colour N (1-4); "render <t> [linear]" / "render off": every decal the baker draws at t;
+        // "linear on|off": colours handed to the shader as they are (no sRGB to linear conversion assumed)
+        var words = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        float F(string x) => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture);
+        if (words.Length > 0 && words[0] == "render")
+        {
+          Studio.DecalFinish.SeeTest = words.Length > 1 && words[1] != "off" ? F(words[1]) : null;
+          Studio.DecalFinish.SeeLinear = words.Contains("linear");
+          Studio.Painter?.SetPreviewDirty();
+          return $"see test {Studio.DecalFinish.SeeTest?.ToString() ?? "off"}, linear {Studio.DecalFinish.SeeLinear}";
+        }
+        if (words.Length > 1 && words[0] == "linear")
+        {
+          Studio.DecalFinish.SeeLinear = words[1] == "on";
+          Studio.Painter?.SetPreviewDirty();
+          return "linear " + Studio.DecalFinish.SeeLinear;
+        }
+        if (words.Length > 1 && (words[0] == "hide" || words[0] == "show"))
+        {
+          var colour = int.Parse(words[1]) - 1;
+          return (Studio.DecalFinish.Hidden(colour) == (words[0] == "show") ? Studio.DecalFinish.HideColour(colour) : "unchanged") + " | " + Studio.DecalFinish.SeeLine;
+        }
+        if (words.Length == 0 || words[0] == "solid")
+        {
+          return words.Length == 0 ? Studio.DecalFinish.SeeLine : Studio.DecalFinish.SetSee(null);
+        }
+        var v = words.Select(F).ToArray();
+        return Studio.DecalFinish.SetSee(v.Length >= 4 ? v.Take(4).ToArray() : new[] { v[0], v[0], v[0], v[0] }) + " | " + Studio.DecalFinish.SeeLine;
+      }
       case "paintdata":
       {
         // paintdata [unit]: the scheme being edited, per unit type, its style targets and parts (where a style painted
@@ -1987,6 +2046,200 @@ internal static class DevBridge
     Plugin.Logger.LogInfo($"Group shot test: {(png == null ? "no picture" : png.Length / 1024 + " KB")} in {Time.realtimeSinceStartup - t:0.0} s, back on {Studio.Parade.Archetype}");
   }
 
+  /// <summary>Bridge "floortile": lists the active terrains (name, position, size), or sets one terrain's realm colour
+  /// (_ScarabEmissiveColor) in its splat property block, "clear" to drop it.</summary>
+  static string FloorTile(string arg)
+  {
+    var parts = (arg ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    var lines = new List<string> { $"player slot {(int)KingArt.Application.LoadingManager.DEFAULT_PLAYER_BATTLESLOTID}" };
+    foreach (var t in Terrain.activeTerrains)
+    {
+      if (t == null)
+      {
+        continue;
+      }
+      var size = t.terrainData != null ? t.terrainData.size : Vector3.zero;
+      var mpb = new MaterialPropertyBlock();
+      t.GetSplatMaterialPropertyBlock(mpb);
+      var has = mpb.HasVector("_ScarabEmissiveColor") ? mpb.GetVector("_ScarabEmissiveColor").ToString() : "-";
+      lines.Add($"{t.name} at {t.transform.position} size {size} template {t.materialTemplate?.name} #{t.materialTemplate?.GetInstanceID()} block empty {mpb.isEmpty} realm {has}");
+      if (parts.Length >= 2 && t.name == parts[0])
+      {
+        if (parts[1] == "clear")
+        {
+          mpb.Clear();
+        }
+        else if (ColorUtility.TryParseHtmlString(parts[1], out var c))
+        {
+          mpb.SetVector("_ScarabEmissiveColor", new Vector4(c.r, c.g, c.b, 1f));
+        }
+        t.SetSplatMaterialPropertyBlock(mpb);
+        lines.Add("  set " + parts[1]);
+      }
+    }
+    return string.Join("\n", lines);
+  }
+
+  /// <summary>Bridge "realmmap": the ScarabifiedRealmVolume's outputs copied to a readable texture: the values found
+  /// and how many texels hold each, saved as PNGs in BepInEx/cache/realmmap-N.png.</summary>
+  static string RealmMap()
+  {
+    var go = GameObject.Find("---VOLUMES---/ScarabifiedRealmVolume");
+    var vol = go?.GetComponent<KingArt.Rendering.RenderVolume.RenderTextureVolume>();
+    if (vol == null)
+    {
+      return "no realm volume";
+    }
+    var lines = new List<string>();
+    for (var i = 0; i < vol.Count; i++)
+    {
+      var src = vol[i];
+      if (src == null)
+      {
+        continue;
+      }
+      var rt = RenderTexture.GetTemporary(src.width, src.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+      var prev = RenderTexture.active;
+      Graphics.Blit(src, rt);
+      RenderTexture.active = rt;
+      var tex = new Texture2D(src.width, src.height, TextureFormat.RGBA32, false, true);
+      tex.ReadPixels(new Rect(0, 0, src.width, src.height), 0, 0);
+      tex.Apply();
+      RenderTexture.active = prev;
+      RenderTexture.ReleaseTemporary(rt);
+      var px = tex.GetPixels32();
+      var counts = new Dictionary<int, int>();
+      foreach (var c in px)
+      {
+        var v = c.r;
+        counts[v] = counts.TryGetValue(v, out var n) ? n + 1 : 1;
+      }
+      var top = string.Join(" ", counts.OrderByDescending(kv => kv.Value).Take(16).Select(kv => $"{kv.Key}:{kv.Value}"));
+      var file = Path.Combine(Paths.CachePath, $"realmmap-{i}.png");
+      File.WriteAllBytes(file, ImageConversion.EncodeToPNG(tex).ToArray());
+      Object.Destroy(tex);
+      lines.Add($"output {i} {src.name}: {counts.Count} values, red {top} -> {file}");
+    }
+    var text = string.Join("\n", lines);
+    Plugin.Logger.LogInfo("Realm map:\n" + text);
+    return text;
+  }
+
+  /// <summary>Bridge "terrainprobe": every material with the Necron realm colour (_ScarabEmissiveColor) or a shader
+  /// whose name has the filter (default "terrain"): shader, keywords, its floats, vectors and textures; a texture
+  /// property the material leaves empty is read as a global (the realm's map may be one).</summary>
+  static string TerrainProbe(string filter)
+  {
+    filter = filter == "" ? "terrain" : filter.ToLowerInvariant();
+    var realm = Shader.PropertyToID("_ScarabEmissiveColor");
+    var seen = new HashSet<IntPtr>();
+    var lines = new List<string>();
+    void Probe(Material? m, string where)
+    {
+      if (m == null || m.WasCollected || !seen.Add(m.Pointer))
+      {
+        return;
+      }
+      var sh = m.shader;
+      var name = sh != null ? sh.name : "?";
+      if (!m.HasProperty(realm) && !name.ToLowerInvariant().Contains(filter) && !where.ToLowerInvariant().Contains(filter) && !m.name.ToLowerInvariant().Contains(filter))
+      {
+        return;
+      }
+      lines.Add($"== {m.name} on {where}: shader {name}; keywords [{string.Join(" ", m.shaderKeywords ?? new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStringArray(0))}]");
+      string Names(int type) => string.Join(" ", m.GetPropertyNamesImpl(type) ?? new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStringArray(0));
+      var floats = m.GetPropertyNamesImpl(0);
+      if (floats != null)
+      {
+        lines.Add("floats: " + string.Join(" ", floats.Select(f => $"{f}={m.GetFloat(f):0.###}")));
+      }
+      var vectors = m.GetPropertyNamesImpl(2);
+      if (vectors != null)
+      {
+        lines.Add("vectors: " + string.Join(" ", vectors.Select(v => { var c = m.GetVector(v); return $"{v}=({c.x:0.###},{c.y:0.###},{c.z:0.###},{c.w:0.###})"; })));
+      }
+      lines.Add("ints: " + Names(1));
+      foreach (var t in m.GetTexturePropertyNames())
+      {
+        var tex = m.GetTexture(t);
+        var g = tex == null ? Shader.GetGlobalTexture(t) : null;
+        lines.Add(tex != null ? $"tex {t}: {tex.name} {tex.width}x{tex.height} {tex.dimension}"
+          : g != null ? $"tex {t}: (global) {g.name} {g.width}x{g.height} {g.dimension}" : $"tex {t}: none");
+      }
+    }
+    foreach (var t in Terrain.activeTerrains)
+    {
+      if (t != null)
+      {
+        Probe(t.materialTemplate, "terrain " + t.name);
+      }
+    }
+    foreach (var obj in Object.FindObjectsByType(Il2CppType.Of<Renderer>(), FindObjectsSortMode.None))
+    {
+      var r = obj.TryCast<Renderer>();
+      var mats = r?.sharedMaterials;
+      for (var i = 0; mats != null && i < mats.Length; i++)
+      {
+        Probe(mats[i], r!.name);
+      }
+    }
+    // globals the floor might read the realm from (names guessed: The Vegetation Engine's volumes, realm masks)
+    foreach (var g in new[] { "TVE_ExtrasTex", "TVE_ColorsTex", "TVE_MotionTex", "TVE_VertexTex", "TVE_ExtrasCoords", "_ScarabMask", "_ScarabificationMask",
+      "_ScarabifiedRealmTexture", "_ScarabMap", "_RealmMask", "_RealmTexture", "_NecronRealmMap", "_ScarabifiedMask", "_ScarabTex", "_FogOfWarTexture", "_FowTexture" })
+    {
+      var tex = Shader.GetGlobalTexture(g);
+      if (tex != null)
+      {
+        lines.Add($"global {g}: {tex.name} {tex.width}x{tex.height} {tex.dimension}");
+      }
+    }
+    // objects named like the realm's spots: their components and materials
+    var named = 0;
+    foreach (var obj in Object.FindObjectsByType(Il2CppType.Of<Transform>(), FindObjectsSortMode.None))
+    {
+      var tr = obj.TryCast<Transform>();
+      var n = tr?.name ?? "";
+      if (tr == null || named >= 30 || !(n.Contains("carab", StringComparison.OrdinalIgnoreCase) || n.Contains("realm", StringComparison.OrdinalIgnoreCase)))
+      {
+        continue;
+      }
+      named++;
+      var comps = tr.GetComponents<Component>();
+      var what = string.Join(", ", comps.Select(c => c.GetIl2CppType().Name));
+      var mats = string.Join(", ", (tr.GetComponent<Renderer>()?.sharedMaterials ?? new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Material>(0)).Where(m => m != null).Select(m => $"{m.name} ({m.shader?.name})"));
+      lines.Add($"object {PathOf(tr)} active {tr.gameObject.activeInHierarchy} at {tr.position}: {what}{(mats != "" ? " | " + mats : "")}");
+      // the realm's render volume: what it draws (its layers) into which textures
+      var vol = tr.GetComponent<KingArt.Rendering.RenderVolume.RenderTextureVolume>();
+      if (vol != null)
+      {
+        int layers = vol._layerMask.value;
+        lines.Add($"  volume: layers 0x{layers:X} rendering layers {vol._renderingLayerMask.value} resolution {vol.Resolution} outputs {vol.Count} snap {vol._snapGridSize}");
+        for (var i = 0; i < vol.Count; i++)
+        {
+          var tex = vol[i];
+          lines.Add($"  output {i}: {tex?.name} {tex?.width}x{tex?.height} {(tex?.TryCast<RenderTexture>() is { } rt ? rt.format.ToString() : "")}");
+        }
+        var drawn = 0;
+        foreach (var o in Object.FindObjectsByType(Il2CppType.Of<Renderer>(), FindObjectsSortMode.None))
+        {
+          var r = o.TryCast<Renderer>();
+          if (r == null || (layers & (1 << r.gameObject.layer)) == 0 || drawn >= 25)
+          {
+            continue;
+          }
+          drawn++;
+          var m = r.sharedMaterial;
+          var cols = m == null ? "" : string.Join(" ", (m.GetPropertyNamesImpl(2) ?? new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStringArray(0))
+            .Where(v => !v.EndsWith("_ST") && !v.EndsWith("_HDR") && !v.EndsWith("_TexelSize")).Select(v => { var c = m.GetVector(v); return $"{v}=({c.x:0.##},{c.y:0.##},{c.z:0.##},{c.w:0.##})"; }));
+          lines.Add($"  drawn: {PathOf(r.transform)} layer {r.gameObject.layer} at {r.transform.position} scale {r.transform.lossyScale} | {m?.name} ({m?.shader?.name}) {cols}");
+        }
+      }
+    }
+    var text = lines.Count == 0 ? "no material with the realm colour or a shader named *" + filter + "*" : string.Join("\n", lines);
+    Plugin.Logger.LogInfo("Terrain probe:\n" + text);
+    return text;
+  }
+
   static string DescribeUnits()
   {
     var p = Studio.Painter;
@@ -2088,6 +2341,46 @@ internal static class DevBridge
   }
 
   static GameObject? _uiHovered;
+
+  static string UiDrag(float[] v)
+  {
+    var es = EventSystem.current;
+    if (es == null || v.Length < 4)
+    {
+      return "no EventSystem, or not x1,y1,x2,y2";
+    }
+    var from = new Vector2(v[0], Screen.height - v[1]);
+    var to = new Vector2(v[2], Screen.height - v[3]);
+    var data = new PointerEventData(es) { button = PointerEventData.InputButton.Left, position = from, pressPosition = from };
+    var hits = new Il2CppSystem.Collections.Generic.List<RaycastResult>();
+    es.RaycastAll(data, hits);
+    if (hits.Count == 0)
+    {
+      return "nothing there";
+    }
+    var go = hits[0].gameObject;
+    data.pointerCurrentRaycast = hits[0];
+    data.pointerPressRaycast = hits[0];
+    var target = ExecuteEvents.GetEventHandler<IDragHandler>(go);
+    if (target == null)
+    {
+      return $"no drag handler over {PathOf(go.transform)}";
+    }
+    data.pointerDrag = target;
+    data.dragging = true;
+    ExecuteEvents.Execute(target, data, ExecuteEvents.beginDragHandler);
+    var last = from;
+    for (var i = 1; i <= 10; i++)
+    {
+      var p = Vector2.Lerp(from, to, i / 10f);
+      data.delta = p - last;
+      data.position = p;
+      last = p;
+      ExecuteEvents.Execute(target, data, ExecuteEvents.dragHandler);
+    }
+    ExecuteEvents.Execute(target, data, ExecuteEvents.endDragHandler);
+    return $"dragged {PathOf(target.transform)} from {from} to {to}";
+  }
 
   static string UiHover(Vector2? at)
   {

@@ -49,6 +49,9 @@ internal static partial class Studio
       public float[]? Tiling { get; set; }
       // Metallic and gloss of the decal, 0 to 1 (DecalFinish; absent: the game's, the finish of the paint under it).
       public float[]? Finish { get; set; }
+      // Opacity of the decal's four colours (R G B A = colours 1 to 4), 0 (hidden) to 1 (DecalFinish see-through; absent:
+      // solid; absent before 0.14.0, site 0.71.5).
+      public float[]? Opacity { get; set; }
       // The place's own type keeps colours of its own (Own colours, or its slot's colours edited in the Painter); false:
       // it follows the army-wide type's colours (absent before 0.9.1: own when the type is named after the place).
       public bool? OwnColors { get; set; }
@@ -359,6 +362,12 @@ internal static partial class Studio
         ? places.FirstOrDefault(p => p.Target == target && p.Style == style)?.Finish
         : null;
 
+    /// <summary>A recorded place's opacity per colour (DecalFinish see-through), or null for solid.</summary>
+    internal static float[]? OpacityOf(string schemeId, string archetype, string target, string style) =>
+      All.TryGetValue(schemeId, out var units) && units.TryGetValue(archetype, out var places)
+        ? places.FirstOrDefault(p => p.Target == target && p.Style == style)?.Opacity
+        : null;
+
     /// <summary>The scheme whose decal values these are (seen loading), or null.</summary>
     internal static string? SchemeIdOf(ArmyPainterSchemeDecalValues values) => SchemeOf.TryGetValue(values.Pointer, out var id) ? id : null;
 
@@ -652,6 +661,8 @@ internal static partial class Studio
           Tiling = new[] { t.Tiling.x, t.Tiling.y },
           Finish = DecalFinish.FinishFor(archetype, t.TargetIdentifier, t.DecalStyleIdentifier,
             before?.FirstOrDefault(b => b.Target == t.TargetIdentifier && b.Style == t.DecalStyleIdentifier)?.Finish),
+          Opacity = DecalFinish.OpacityFor(archetype, t.TargetIdentifier, t.DecalStyleIdentifier,
+            before?.FirstOrDefault(b => b.Target == t.TargetIdentifier && b.Style == t.DecalStyleIdentifier)?.Opacity),
           Sink = Decals.SinkOf(_editingId ?? schemeId, archetype, t.TargetIdentifier, t.DecalStyleIdentifier) is var sunk && sunk != 0 ? sunk : null,
         });
         if (t.DecalStyleIdentifier.StartsWith(Decals.SymbolPrefix) && source._definedDecals is { } defined
@@ -848,6 +859,7 @@ internal static partial class Studio
         m.Override = s.Override ?? r.Override;
         m.OwnColors = s.OwnColors ?? r.OwnColors;
         m.Finish = s.Finish ?? r.Finish;
+        m.Opacity = s.Opacity ?? r.Opacity;
         merged.Add(m);
       }
       return merged;

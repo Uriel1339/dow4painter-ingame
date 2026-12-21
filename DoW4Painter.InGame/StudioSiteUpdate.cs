@@ -209,15 +209,7 @@ internal static partial class Studio
       {
         return "This scheme has no scheme code yet: Create scheme code first.";
       }
-      // What goes: read now, on the game's thread (the saved scheme's record, settings, setup and paint).
-      var sends = new List<(string Kind, string What, string? Json, byte[]? Zip)>
-      {
-        ("decals", "decals", DecalStore.Export(id), null),
-        ("mods", "mod settings", SchemeExtras.Export(id), null),
-        ("studio", "studio setup", Setup.ExtrasFor(id), null),
-        ("paint", "Freehand paint", null, DecalShare.Freehand.Export(id)),
-      };
-      sends.RemoveAll(s => s.Json == null && s.Zip == null);
+      var sends = Sends(id);
       if (sends.Count == 0)
       {
         return "This scheme has no decals, mod settings, studio setup or Freehand paint to send.";
@@ -252,6 +244,88 @@ internal static partial class Studio
         });
       });
       return $"Updating {code} on dow4painter.com…" + (paintNote != "" ? " " + paintNote.Trim() : "");
+    }
+
+    /// <summary>What goes: read now, on the game's thread (the saved scheme's record, settings, setup and paint).</summary>
+    static List<(string Kind, string What, string? Json, byte[]? Zip)> Sends(string id)
+    {
+      var sends = new List<(string Kind, string What, string? Json, byte[]? Zip)>
+      {
+        ("decals", "decals", DecalStore.Export(id), null),
+        ("mods", "mod settings", SchemeExtras.Export(id), null),
+        ("studio", "studio setup", Setup.ExtrasFor(id), null),
+        ("paint", "Freehand paint", null, DecalShare.Freehand.Export(id)),
+      };
+      sends.RemoveAll(s => s.Json == null && s.Zip == null);
+      return sends;
+    }
+
+    /// <summary>
+    /// Save scheme sends the mod data too (Andreas, Dec 20: "make sure we collect the metadata ... whenever someone
+    /// clicks 'save scheme'; not just necrons - everyone. so that if someone copies the code with one of our mods on they
+    /// get the same color scheme pasted in with all the extra effects"). A saved edit of a scheme whose code was made on
+    /// this install (codes.json) pushes as the Update button does, unasked. A scheme loaded from someone else's code is
+    /// left alone (its code isn't ours to fill). When every mod setting went back to stock and the site still has some
+    /// for the code, an empty set goes, so the site drops the old colours and tags (site 0.71.4 takes an empty set).
+    /// Quiet when the site is busy or the hour's uploads are used up; the Update button stays for that.
+    /// </summary>
+    internal static void AfterSave(string id)
+    {
+      if (!Plugin.Cfg.ShareDecals.Value || _running != "")
+      {
+        return;
+      }
+      var scheme = Painter?.ArmyPainterSchemeService?.GetCustomScheme(id);
+      var code = (scheme?.ShortId ?? "").Trim();
+      if (scheme == null || code.Length < 4 || !Codes.ContainsKey(code))
+      {
+        return;
+      }
+      var sends = Sends(id);
+      var noMods = !sends.Any(s => s.Kind == "mods");
+      var paintNote = Codes.TryGetValue(code, out var made) && made.Paint != null && PaintHash(scheme) is { } now && now != made.Paint
+        ? "Your paint changed too: make a new scheme code for it. " : "";
+      _running = code;
+      var key = DecalShare.Key;
+      Plugin.Logger.LogInfo($"Site update on save: {code} ({id}): {string.Join(", ", sends.Select(s => s.Kind))}{(noMods ? " (mods: checking the site)" : "")}");
+      Task.Run(async () =>
+      {
+        var result = "";
+        try
+        {
+          if (noMods && await SiteApi.GetExtras(code).ConfigureAwait(false) is { } json)
+          {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("mods", out var row) && row.ValueKind == JsonValueKind.Object
+              && row.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object && data.EnumerateObject().Any())
+            {
+              sends.Add(("mods", "mod settings (back to stock)", "{}", null));
+            }
+          }
+          if (sends.Count > 0)
+          {
+            result = await Push(code, key, sends).ConfigureAwait(false);
+          }
+        }
+        catch (Exception e)
+        {
+          result = "The update didn't reach dow4painter.com: " + e.Message;
+        }
+        Plugin.Logger.LogInfo($"Site update on save: {code}: {(result == "" ? "nothing to send" : result)}");
+        DecalShare.Post(() =>
+        {
+          _running = "";
+          if (result == "")
+          {
+            return;
+          }
+          Results[code] = result;
+          if (!result.StartsWith("Nothing changed") && !result.StartsWith("Too many") && !result.StartsWith("The site is busy"))
+          {
+            StudioPanel.Say($"Saved: {code} " + char.ToLowerInvariant(result[0]) + result[1..] + (paintNote != "" ? " " + paintNote.Trim() : ""));
+          }
+        });
+      });
     }
 
     /// <summary>One push: each kind in turn, stopping at the first refusal. Returns what to tell the player.</summary>

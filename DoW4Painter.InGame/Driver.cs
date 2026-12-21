@@ -121,6 +121,8 @@ internal class Driver : MonoBehaviour
       }
     }
     Perf.End(Perf.Queued, queued);
+    // Building colour groups: one recoloured texture copy per frame (Painter and battles).
+    Guard(BuildingGroups.Pump);
     // A screenshot run answers the game's pop-ups itself (it would otherwise keep redeeming behind one).
     // A screenshot run starting: the schemes the player has now are never cleaned up.
     var run = BrowserPanel.RunActive;

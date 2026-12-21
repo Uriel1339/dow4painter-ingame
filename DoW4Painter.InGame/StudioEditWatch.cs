@@ -137,9 +137,19 @@ internal static partial class Studio
         Last = $"edit of {scheme} saved";
         Plugin.Logger.LogInfo("Edit: " + Last);
         SchemeExtras.FireEdit("save", scheme);
+        BaseArmy.Saved(scheme);
+        try
+        {
+          SiteUpdate.AfterSave(scheme);
+        }
+        catch (Exception e)
+        {
+          Plugin.Logger.LogInfo("Site update on save: " + e.Message);
+        }
       }
       else
       {
+        BaseArmy.Dropped();
         var back = new List<string>();
         var mods = SchemeExtras.PutBack(scheme, _extras);
         if (mods.Count > 0)

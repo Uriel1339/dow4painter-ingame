@@ -2072,6 +2072,9 @@ internal static partial class Studio
       return m.Count == 0 ? null : m[(AddPick % m.Count + m.Count) % m.Count];
     }
 
+    /// <summary>"Dark Angels" from "spm_darkangels" (BaseArmy).</summary>
+    internal static string ArmyNameOf(string root) => ArmyName(root);
+
     /// <summary>"Dark Angels" from "spm_darkangels".</summary>
     static string ArmyName(string root)
     {

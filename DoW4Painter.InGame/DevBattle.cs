@@ -59,8 +59,26 @@ internal static class DevBattle
       at = r.position;
       arg = PathOf(r);
     }
-    cam.FocusOnPosition(at, true);
-    return $"camera on {arg} at {at}{zoom} (zoom now {cam.ZoomValueRaw:0.###}, distance {cam.CurrentZoomDistance:0.#})";
+    // The view stayed at the map's corner (Dec 21): the real mouse sits at the screen's edge, and edge scrolling pulled
+    // the camera back every frame. The bridge turns edge scrolling off for this battle's camera, then sets the position.
+    var all = new List<string>();
+    foreach (var o in UnityEngine.Object.FindObjectsByType(Il2CppType.Of<KingArt.Cameras.RTS.RTSCamera>(), FindObjectsSortMode.None))
+    {
+      var c = o.TryCast<KingArt.Cameras.RTS.RTSCamera>();
+      if (c == null)
+      {
+        continue;
+      }
+      var before = c.CameraPosition;
+      c.EdgeScrollSpeedModifier = 0f;
+      c.RemoveFocusTarget();
+      c.SetPosition(at, true);
+      c.FocusOnPosition(at, true);
+      all.Add($"{PathOf(c.transform)} enabled={c.enabled && c.gameObject.activeInHierarchy} bounds={(c._hasCameraBounds ? c.CameraBounds.ToString() : "-")} {before} -> {c.CameraPosition}");
+    }
+    var main = Camera.main;
+    return $"camera on {arg} at {at}{zoom} (zoom now {cam.ZoomValueRaw:0.###}, distance {cam.CurrentZoomDistance:0.#})\n"
+      + string.Join("\n", all) + $"\nmain {(main != null ? PathOf(main.transform) + " at " + main.transform.position : "none")}";
   }
 
   internal static string Find(string name)

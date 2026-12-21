@@ -89,7 +89,9 @@ internal static class StudioPanel
   static TextMeshProUGUI? _decalToggleLabel;
   static TextMeshProUGUI? _decalResetLabel, _decalMoveLabel, _decalPlaceLabel, _decalSymbolLabel, _decalHint;
   static Image? _decalSymbol;
-  static TextMeshProUGUI? _decalUndoLabel, _decalRingLabel, _decalTileLabel, _decalSizeLabel, _decalLayerLabel, _decalFinishLabel, _animeLabel, _animeComicLabel, _animeRimLabel, _animeScopeLabel;
+  static readonly TextMeshProUGUI?[] _decalHideLabels = new TextMeshProUGUI?[4];
+  static TextMeshProUGUI? _baseArmyLabel;
+  static TextMeshProUGUI? _decalUndoLabel, _decalRingLabel, _decalTileLabel, _decalSizeLabel, _decalLayerLabel, _decalFinishLabel, _decalSeeLabel, _animeLabel, _animeComicLabel, _animeRimLabel, _animeScopeLabel;
   static TextMeshProUGUI? _backgroundLabel, _lampLabel, _lampColourLabel, _painterLightsLabel;
   static TextMeshProUGUI? _armyTypeLabel;
   static TextMeshProUGUI? _symbolArmyLabel, _decalCopyLabel, _pasteModeLabel;
@@ -890,6 +892,21 @@ internal static class StudioPanel
     Btn(decalFinish, "+", () => Say(Studio.DecalFinish.StepBy(0, 1)), 26, Look.Normal);
     var decalFinishReset = Row(decals, 26);
     Btn(decalFinishReset, "Use the game's metal and gloss", () => Say(Studio.DecalFinish.Set(-1, -1)), 0, Look.Normal);
+    // See-through: the picked decal's opacity, and each of its four colours hidden or shown (DecalFinish).
+    var decalSee = Row(decals, 26);
+    Btn(decalSee, "-", () => Say(Studio.DecalFinish.SeeBy(-1)), 26, Look.Normal);
+    _decalSeeLabel = Label(decalSee, "", 12, TextColor, TextAlignmentOptions.Center);
+    _decalSeeLabel.enableWordWrapping = false;
+    _decalSeeLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Flex(_decalSeeLabel.gameObject, true);
+    Btn(decalSee, "+", () => Say(Studio.DecalFinish.SeeBy(1)), 26, Look.Normal);
+    var decalHide = Row(decals, 26);
+    for (var n = 0; n < 4; n++)
+    {
+      var colour = n;
+      _decalHideLabels[n] = Btn(decalHide, $"Hide {n + 1}", () => Say(Studio.DecalFinish.HideColour(colour)), 0, Look.Normal).label;
+    }
+    Btn(decalHide, "Solid", () => Say(Studio.DecalFinish.SetSee(null)), 0, Look.Normal);
     // Leave out a part (eyes, lenses) by clicking it.
     var skipRow = Row(decals, 26);
     Btn(skipRow, "Leave out a part (click it on the model)", () => Studio.DecalPlace.Arm("skip"), 0, Look.Normal);
@@ -945,6 +962,19 @@ internal static class StudioPanel
     var adjustHint = Label(whole, "Moves every style by the same amount, so they keep their differences. \"Styles on the selected parts\" works with the quick select in Pose. Reset goes back; Discard Changes drops it all. PageUp / PageDown: dirt.", 11, Muted);
     adjustHint.enableWordWrapping = true;
     Height(adjustHint.gameObject, 66);
+
+    // Based on: the scheme's army base (chapter, dynasty, clan, forge world; BaseArmy).
+    var baseSection = Section(body, "Army base", false);
+    var baseRow = Row(baseSection, 26);
+    Btn(baseRow, "<", () => Say(Studio.BaseArmy.Step(-1)), 26, Look.Normal);
+    _baseArmyLabel = Label(baseRow, "", 12, TextColor, TextAlignmentOptions.Center);
+    _baseArmyLabel.enableWordWrapping = false;
+    _baseArmyLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Flex(_baseArmyLabel.gameObject, true);
+    Btn(baseRow, ">", () => Say(Studio.BaseArmy.Step(1)), 26, Look.Normal);
+    var baseHint = Label(baseSection, "The chapter, dynasty, clan or forge world your scheme is built on: its decal places and decals. Colours stay. Save the scheme to keep it.", 11, Muted);
+    baseHint.enableWordWrapping = true;
+    Height(baseHint.gameObject, 44);
 
     // Mods (SchemeExtras, Dec 11): an on/off row per mod that asked for one, for the scheme on show, and Rem-Forge's
     // helmet panel button (Andreas, Dec 13: it belongs in the Mod panel). Hidden until there is something to show; rows
@@ -1775,6 +1805,12 @@ internal static class StudioPanel
     _decalRingLabel!.text = Plugin.Cfg.DecalRing.Value ? "Ring: on" : "Ring: off";
     _decalTileLabel!.text = Studio.Decals.TilingText;
     _decalFinishLabel!.text = Studio.DecalFinish.Text;
+    _decalSeeLabel!.text = Studio.DecalFinish.SeeLine;
+    _baseArmyLabel!.text = Studio.BaseArmy.Text;
+    for (var n = 0; n < 4; n++)
+    {
+      _decalHideLabels[n]!.text = Studio.DecalFinish.Hidden(n) ? $"Show {n + 1}" : $"Hide {n + 1}";
+    }
     _animeLabel!.text = Studio.Anime.Label;
     _backgroundLabel!.text = Studio.PhotoStudio.BackgroundText;
     _lampLabel!.text = Studio.PhotoStudio.PickedText;
@@ -1849,6 +1885,7 @@ internal static class StudioPanel
       ("Decals.SymbolArmyText", () => _ = Studio.Decals.SymbolArmyText), ("Decals.PasteModeText", () => _ = Studio.Decals.PasteModeText),
       ("Decals.CopyText", () => _ = Studio.Decals.CopyText), ("Decals.UndoCount", () => _ = Studio.Decals.UndoCount),
       ("Decals.TilingText", () => _ = Studio.Decals.TilingText), ("DecalFinish.Text", () => _ = Studio.DecalFinish.Text),
+      ("DecalFinish.SeeLine", () => _ = Studio.DecalFinish.SeeLine), ("BaseArmy.Text", () => _ = Studio.BaseArmy.Text),
       ("Decals.SizeText", () => _ = Studio.Decals.SizeText), ("Decals.LayerText", () => _ = Studio.Decals.LayerText),
       ("Decals.Hidden", () => _ = Studio.Decals.Blocked == "" && Studio.Decals.Hidden(Studio.Decals.Picked)),
       ("Anime", () => { _ = Studio.Anime.Label; _ = Studio.Anime.ComicLabel; _ = Studio.Anime.RimLabel; _ = Studio.Anime.ScopeLabel; }),

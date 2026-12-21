@@ -246,9 +246,10 @@ internal static class NecronGlow
     return SoleSlot;
   }
 
-  /// <summary>The slot whose colour the realm floor takes (one colour for the whole map): the one every Necron army
-  /// shares, else the local player's when they play Necrons with a glow colour (their own realm is the one they look
-  /// at), else none.</summary>
+  /// <summary>The slot whose colour the realm floor takes (one colour for the whole map, the terrain shader has one):
+  /// the one every Necron army shares, else the army whose buildings are nearest the middle of the view (Dec 21: the
+  /// battlefield is a single terrain, so armies with different colours take turns as the camera moves); an army without
+  /// a glow colour gives stock green.</summary>
   static int FloorSlot
   {
     get
@@ -257,9 +258,55 @@ internal static class NecronGlow
       {
         return SoleSlot;
       }
-      var player = (int)KingArt.Application.LoadingManager.DEFAULT_PLAYER_BATTLESLOTID;
-      return TargetOf(player) != null ? player : -1;
+      return AnyGlow ? ViewSlot() : -1;
     }
+  }
+
+  static int _viewSlot = -1;
+
+  /// <summary>The Necron army whose nearest building is closest to where the camera looks (the ground under the middle
+  /// of the screen). The current army stays until another one's building is clearly nearer, so the floor doesn't flicker
+  /// between two bases.</summary>
+  static int ViewSlot()
+  {
+    var cam = Camera.main;
+    if (cam == null)
+    {
+      return _viewSlot;
+    }
+    var ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+    if (ray.direction.y > -1e-3f)
+    {
+      return _viewSlot;
+    }
+    var focus = ray.origin + ray.direction * (-ray.origin.y / ray.direction.y);
+    float best = float.MaxValue, current = float.MaxValue;
+    var slot = -1;
+    foreach (var o in Owners.Values)
+    {
+      if (!o.Structure || o.Root == null || o.Root.WasCollected)
+      {
+        continue;
+      }
+      var p = o.Root.position;
+      var d = (p.x - focus.x) * (p.x - focus.x) + (p.z - focus.z) * (p.z - focus.z);
+      if (d < best)
+      {
+        best = d;
+        slot = o.Slot;
+      }
+      if (o.Slot == _viewSlot && d < current)
+      {
+        current = d;
+      }
+    }
+    // 0.64 = the other army's building 20% nearer than the current army's nearest
+    if (slot >= 0 && slot != _viewSlot && (current == float.MaxValue || best < current * 0.64f))
+    {
+      Host.Logger.LogInfo($"Beam Colours: Necron glow: realm floor follows slot {slot} (view at {focus.x:0},{focus.z:0})");
+      _viewSlot = slot;
+    }
+    return _viewSlot;
   }
 
   static void Refresh()
@@ -649,7 +696,7 @@ internal static class NecronGlow
     _nextTick = Time.unscaledTime + 1f;
     using var measured = new Measured(Measured.Glow);
     BuffDumpTick();
-    var battle = Battle.Game?.Pointer ?? IntPtr.Zero;
+    var battle = Battle.Current;
     if (battle != _battle)
     {
       _battle = battle;
@@ -725,11 +772,6 @@ internal static class NecronGlow
       _effectsLogged++;
       LogGreenEffects();
     }
-    if (Time.unscaledTime < _realmNext)
-    {
-      return;
-    }
-    _realmNext = Time.unscaledTime + 3f;
     try
     {
       FloorTick();
@@ -738,6 +780,11 @@ internal static class NecronGlow
     {
       Engine.Told(e);
     }
+    if (Time.unscaledTime < _realmNext)
+    {
+      return;
+    }
+    _realmNext = Time.unscaledTime + 3f;
     if (!AnyGlow)
     {
       return;
@@ -824,12 +871,13 @@ internal static class NecronGlow
     Floor.Clear();
     FloorSeen.Clear();
     _floorApplied = "";
+    _viewSlot = -1;
     _floorMeshesLooked = false;
   }
 
   // ---- the floor: the terrain shader (HDRP/DOWTerrain) draws the realm's glow lines with _ScarabEmissiveColor (#49AD33
   // on Cinder's Pit), one material per map, so every Necron army of the battle shares it: their one glow colour
-  // (FloorSlot: the shared one, else the local player's), else stock green. The material is the map's asset: stock
+  // (FloorSlot: the shared one, else the army being looked at), else stock green. The material is the map's asset: stock
   // again when the battle ends.
 
   static readonly int ScarabEmissive = Shader.PropertyToID("_ScarabEmissiveColor");
@@ -1410,7 +1458,10 @@ internal static class NecronGlow
 
   internal static string Status() =>
     $"Necron glow {(On ? "on" : "off")}: {Owners.Count} Necron units and buildings tracked "
-    + $"({Owners.Values.Count(o => o.Applied != "")} recoloured), {Made.Count} grey emission maps";
+    + $"({Owners.Values.Count(o => o.Applied != "")} recoloured), {Made.Count} grey emission maps; realm floor: slot "
+    + $"{(Owners.Count > 0 ? FloorSlot : -1)} (in view {_viewSlot}) applied '{_floorApplied}', buildings by army: "
+    + string.Join(", ", Owners.Values.Where(o => o.Structure && o.Root != null && !o.Root.WasCollected).GroupBy(o => o.Slot)
+      .Select(g => $"slot {g.Key} {g.Count()} near {g.First().Root.position}"));
 
   static void Note(string line)
   {

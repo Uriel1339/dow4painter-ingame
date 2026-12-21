@@ -79,8 +79,7 @@ internal static class SchemeColours
     {
       return null;
     }
-    var game = Battle.Game;
-    var now = game?.Pointer ?? IntPtr.Zero;
+    var now = Battle.Current;
     if (now != _battle || Time.unscaledTime > _refreshAt)
     {
       _battle = now;

@@ -11,6 +11,8 @@ namespace DoW4.BeamColours;
 internal static class Battle
 {
   static IntPtr _game;
+  static IntPtr _setup;
+  static long _serial;
   static bool _online;
   static readonly Dictionary<int, (Faction Faction, int Slot)> Shooters = new();
   static readonly Dictionary<int, Faction> Slots = new();
@@ -54,14 +56,39 @@ internal static class Battle
     }
   }
 
-  /// <summary>Drops the caches when a new battle (a new Game object) starts.</summary>
+  /// <summary>
+  /// This battle's identity for the per-battle caches here, in NecronGlow and in Lightning (Zero outside a battle).
+  /// A new battle can get the old Game object's address back (Dec 20: the third skirmish of a session kept the second
+  /// one's slot armies, so the enemy Necron counted as the Ork of the battle before), so a counter is used instead.
+  /// </summary>
+  internal static IntPtr Current
+  {
+    get
+    {
+      Tick();
+      return _game == IntPtr.Zero ? IntPtr.Zero : new IntPtr(_serial);
+    }
+  }
+
+  /// <summary>Drops the caches when a new battle starts: a new Game object or a new battle setup, also when the game
+  /// reuses the old address (Engine calls this several times a second, so the menu between battles is seen).</summary>
   internal static void Tick()
   {
     var g = Game;
     var p = g?.Pointer ?? IntPtr.Zero;
-    if (p != _game)
+    var s = IntPtr.Zero;
+    try
+    {
+      s = g?.BattleSetup?.Pointer ?? IntPtr.Zero;
+    }
+    catch (Exception)
+    {
+    }
+    if (p != _game || s != _setup)
     {
       _game = p;
+      _setup = s;
+      _serial++;
       Shooters.Clear();
       Slots.Clear();
       SeenSlots.Clear();

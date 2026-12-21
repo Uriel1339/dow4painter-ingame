@@ -24,6 +24,10 @@ namespace DoW4Painter.InGame;
 /// and SetStructureToPhase (army from the battle slot, as SchemeExtras.SchemeOfSlot gives it), in the Painter a postfix
 /// on ArmyPainterSceneManager.ApplyPendingPreviewChanges for simple-paint buildings. Colours go on the renderer's own
 /// material instances, never on shared assets. Multiplayer stays stock. Setting: [Painter] BuildingColours.
+///
+/// Groups (Dec 21): gold, bare metal, grey parts and lights, which no mask channel covers, take a colour per building
+/// through recoloured texture copies (BuildingGroups; keys dow4.buildingcolours.gold / metal / grey / lights, rows in
+/// a third section, part 2).
 /// </summary>
 [HarmonyPatch]
 internal static class BuildingColours
@@ -38,9 +42,14 @@ internal static class BuildingColours
   internal static readonly string[] Swatches = { "#B8892E", "#D9CDA6", "#7D8188", "#1C1C1C" };
 
   /// <summary>A building colour row: its SchemeExtras key, its label under the Studio section's title ("Body · primary"),
-  /// a longer one for messages ("Building body · primary"), its part (0 body, 1 details), its colour slot (0 primary,
-  /// 1 secondary, 2 tertiary) and the slot's name as the Styles tab swatch shows it ("Primary").</summary>
-  internal sealed record PanelRow(string Mod, string Label, string Long, int Part, int Slot, string SlotName);
+  /// a longer one for messages ("Building body · primary"), its part (0 body, 1 details, 2 groups), its colour slot
+  /// (0 primary, 1 secondary, 2 tertiary; a group's -1), the slot's name as the Styles tab swatch shows it ("Primary")
+  /// and, for a group, the colour its swatch shows while stock.</summary>
+  internal sealed record PanelRow(string Mod, string Label, string Long, int Part, int Slot, string SlotName, string? Stock = null);
+
+  const int Groups = 2;
+
+  static string GroupKey(int group) => Prefix + BuildingGroups.Keys[group];
 
   /// <summary>The rows for the army of the scheme on show (Rows); RowsVersion goes up when they change.</summary>
   internal static readonly List<PanelRow> PanelRows = new();
@@ -73,7 +82,9 @@ internal static class BuildingColours
   sealed class Overrides
   {
     internal readonly Color?[,] C = new Color?[2, 3];
-    internal bool Any;
+    // Gold, metal, grey, lights (BuildingGroups).
+    internal readonly Color?[] G = new Color?[BuildingGroups.Count];
+    internal bool Any, AnyGroup;
   }
 
   static readonly Overrides Empty = new();
@@ -136,6 +147,14 @@ internal static class BuildingColours
           o.C[part, slot] = c;
           o.Any = true;
         }
+      }
+    }
+    for (var g = 0; g < BuildingGroups.Count; g++)
+    {
+      if (SchemeExtras.Get(GroupKey(g), scheme) is { } hex && ColorUtility.TryParseHtmlString(hex.Trim(), out var c))
+      {
+        o.G[g] = c;
+        o.Any = o.AnyGroup = true;
       }
     }
     Cache[scheme] = o.Any ? o : null;
@@ -211,6 +230,7 @@ internal static class BuildingColours
       _battle = now;
       Sources.Clear();
       Cache.Clear();
+      BuildingGroups.Sweep();
     }
   }
 
@@ -221,7 +241,7 @@ internal static class BuildingColours
   /// </summary>
   static string Paint(Transform root, Overrides o)
   {
-    int painted = 0, made = 0, blocks = 0, renderers = 0;
+    int painted = 0, made = 0, blocks = 0, renderers = 0, grouped = 0;
     var ids = Ids;
     foreach (var r in root.GetComponentsInChildren<Renderer>(true))
     {
@@ -237,7 +257,8 @@ internal static class BuildingColours
       var want = false;
       foreach (var m in before)
       {
-        if (Army(m) && (Has(o, PartOf(m.name)) || Sources.ContainsKey(m.Pointer)))
+        if (Army(m) && (Has(o, PartOf(m.name)) || Sources.ContainsKey(m.Pointer))
+          || (o.AnyGroup ? BuildingGroups.Takes(m) : BuildingGroups.Touched(m)))
         {
           want = true;
           break;
@@ -253,6 +274,11 @@ internal static class BuildingColours
       for (var i = 0; i < mats.Length; i++)
       {
         var m = mats[i];
+        if (o.AnyGroup ? BuildingGroups.Takes(m) : BuildingGroups.Touched(m))
+        {
+          BuildingGroups.Paint(m, o.G, r);
+          grouped++;
+        }
         if (!Army(m))
         {
           continue;
@@ -293,10 +319,13 @@ internal static class BuildingColours
         blocks++;
       }
     }
-    return $"{painted} colours on {renderers} renderers ({made} new material instances, {blocks} renderers with property blocks)";
+    return $"{painted} colours on {renderers} renderers ({made} new material instances, {blocks} renderers with property blocks), groups on {grouped} materials";
   }
 
   static bool Has(Overrides o, int part) => o.C[part, 0] != null || o.C[part, 1] != null || o.C[part, 2] != null;
+
+  /// <summary>Something to change or put back on this building: colours, or materials given group copies before.</summary>
+  static bool Due(Overrides? o) => o != null || Sources.Count > 0 || BuildingGroups.Any;
 
   /// <summary>A battle building: its army's part colours, or the game's again where this changed them before.</summary>
   static void Apply(StructureVisualInstance s)
@@ -308,7 +337,7 @@ internal static class BuildingColours
     Register();
     NewBattle();
     var o = On && !Blocked ? OverridesOf(SchemeOf(s)) : null;
-    if (o == null && Sources.Count == 0)
+    if (!Due(o))
     {
       return;
     }
@@ -379,7 +408,7 @@ internal static class BuildingColours
   {
     try
     {
-      _previewDue = _pending || (Sources.Count > 0 || _rowsOn) && __instance._simpleColorsDirty;
+      _previewDue = _pending || (Sources.Count > 0 || BuildingGroups.Any || _rowsOn) && __instance._simpleColorsDirty;
     }
     catch (Exception)
     {
@@ -417,7 +446,7 @@ internal static class BuildingColours
     }
     NewBattle();
     var o = On ? OverridesOf(SchemeExtras.Current) : null;
-    if (o == null && Sources.Count == 0)
+    if (!Due(o))
     {
       return;
     }
@@ -551,7 +580,8 @@ internal static class BuildingColours
         Preview(sm);
       }
       var scheme = SchemeExtras.Current;
-      var texts = scheme == null ? "" : string.Join(",", Enumerable.Range(0, 6).Select(i => SchemeExtras.Get(Key(i / 3, i % 3), scheme) ?? ""));
+      var texts = scheme == null ? "" : string.Join(",", Enumerable.Range(0, 6).Select(i => SchemeExtras.Get(Key(i / 3, i % 3), scheme) ?? "")
+        .Concat(Enumerable.Range(0, BuildingGroups.Count).Select(g => SchemeExtras.Get(GroupKey(g), scheme) ?? "")));
       var key = $"{On}|{scheme}|{arch.Identifier}|{sm._model?.Pointer}|{texts}";
       if (key != _previewKey)
       {
@@ -559,7 +589,7 @@ internal static class BuildingColours
         // A new model loads its parts over a moment: asked for four ticks (2 s).
         _repeats = 4;
       }
-      if (_repeats > 0 && (On || Sources.Count > 0))
+      if (_repeats > 0 && (On || Sources.Count > 0 || BuildingGroups.Any))
       {
         _repeats--;
         _hookSeen = false;
@@ -606,7 +636,13 @@ internal static class BuildingColours
         PanelRows.Add(new PanelRow(Key(part, slot), label, "Building " + label.ToLowerInvariant(), part, slot, slotName));
       }
     }
-    Plugin.Logger.LogInfo($"Building colours: {slots.Length * 2} rows for {f}");
+    var groups = BuildingGroups.Of(f);
+    foreach (var g in groups)
+    {
+      var label = BuildingGroups.Labels[g];
+      PanelRows.Add(new PanelRow(GroupKey(g), label, "Building " + label.ToLowerInvariant(), Groups, -1, BuildingGroups.Names[g], BuildingGroups.Stock[g]));
+    }
+    Plugin.Logger.LogInfo($"Building colours: {slots.Length * 2} rows and {groups.Length} groups for {f}");
   }
 
   /// <summary>A row's colour changed (a click, a redeemed code, a copy, a discarded edit): forgotten, painted again.</summary>
@@ -628,10 +664,19 @@ internal static class BuildingColours
         });
       }
     }
+    for (var g = 0; g < BuildingGroups.Count; g++)
+    {
+      SchemeExtras.OnChanged(GroupKey(g), scheme =>
+      {
+        Cache.Remove(scheme);
+        _previewKey = "";
+      });
+    }
     SchemeExtras.OnBattle(() =>
     {
       Cache.Clear();
       Sources.Clear();
+      BuildingGroups.Sweep();
     });
   }
 }

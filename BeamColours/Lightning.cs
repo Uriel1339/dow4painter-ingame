@@ -80,7 +80,7 @@ internal static class Lightning
   /// <summary>Every frame (Engine.Tick).</summary>
   internal static void Tick()
   {
-    var battle = Battle.Game?.Pointer ?? IntPtr.Zero;
+    var battle = Battle.Current;
     if (battle != _battle)
     {
       Clear();

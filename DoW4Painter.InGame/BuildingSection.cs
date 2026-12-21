@@ -13,7 +13,7 @@ namespace DoW4Painter.InGame;
 /// below that one while a building is on show, copies of My Palette's section (the game's look, its bindings gone):
 /// "Body colours" and "Detail colours: fronts, doors, add-ons", one swatch per colour slot the army's building masks use
 /// (BuildingColours.PanelRows), filled with the scheme's own colour for that part or the game's structure colour when
-/// stock. Clicking a swatch opens a small colour box beside the section: Stock, the four building swatches, the scheme's
+/// stock; a third, "Gold, metal, grey parts, lights", one swatch per group (BuildingGroups, Dec 21). Clicking a swatch opens a small colour box beside the section: Stock, the four building swatches, the scheme's
 /// three structure colours and the Any colour sliders (ColourPicker), all saving through SchemeExtras exactly as the
 /// Studio rows do. The Studio's Building colours section stays as the fallback while these aren't on screen (the Basic
 /// tab, or a game update that moves the sections). Unity thread only.
@@ -21,8 +21,8 @@ namespace DoW4Painter.InGame;
 internal static class BuildingSection
 {
   const string Prefix = "DoW4Building_";
-  static readonly string[] Names = { "DoW4Painter_BuildingBody", "DoW4Painter_BuildingDetails" };
-  static readonly string[] Titles = { "Body colours", "Detail colours: fronts, doors, add-ons" };
+  static readonly string[] Names = { "DoW4Painter_BuildingBody", "DoW4Painter_BuildingDetails", "DoW4Painter_BuildingGroups" };
+  static readonly string[] Titles = { "Body colours", "Detail colours: fronts, doors, add-ons", "Gold, metal, grey parts, lights" };
 
   sealed class Part
   {
@@ -45,7 +45,7 @@ internal static class BuildingSection
     public string Shown = "";
   }
 
-  static readonly Part[] Parts = { new(), new() };
+  static readonly Part[] Parts = { new(), new(), new() };
   static Transform? _structure;
   static bool _broken;
   // Where the sections went, as last logged (the Styles tab's sections and headers go to the log when it changes).
@@ -403,7 +403,7 @@ internal static class BuildingSection
           continue;
         }
         var own = scheme != null ? SchemeExtras.Get(s.Row.Mod, scheme) : null;
-        var hex = own ?? (game.Length == 3 ? game[s.Row.Slot] : "");
+        var hex = own ?? s.Row.Stock ?? (game.Length == 3 ? game[s.Row.Slot] : "");
         var text = own != null ? s.Row.SlotName + ": own" : s.Row.SlotName;
         var key = hex + "|" + text;
         if (key != s.Shown)
@@ -650,6 +650,7 @@ internal static class BuildingSection
       {
         _status.text = scheme == null ? "Pick or save one of your own schemes to colour its buildings."
           : now != null ? $"{now.ToUpperInvariant()} for this scheme, in the Painter and single-player battles."
+          : row.Slot < 0 ? "Stock: as the game draws it. Saved with the scheme and its code."
           : "Stock: the game's structure colour. Saved with the scheme and its code.";
         _status.color = scheme == null ? Gold : Muted;
       }

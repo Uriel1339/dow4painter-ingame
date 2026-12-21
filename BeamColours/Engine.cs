@@ -76,6 +76,7 @@ internal static class Engine
   static string _lastError = "";
   static float _nextWatch;
   static float _nextPrune;
+  static float _nextBattle;
 
   internal static void Start(string harmonyId)
   {
@@ -105,6 +106,11 @@ internal static class Engine
     {
       // Spawn contexts live only inside one handler call; anything left over (a handler that threw) is dropped here.
       Context.Reset();
+      if (Time.unscaledTime >= _nextBattle)
+      {
+        _nextBattle = Time.unscaledTime + 0.25f;
+        Battle.Tick();
+      }
       Bridge.Tick();
       SchemeColours.Tick();
       NecronGlow.Tick();
