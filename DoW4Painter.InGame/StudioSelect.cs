@@ -534,6 +534,10 @@ internal static partial class Studio
       {
         return;
       }
+      // A click of the player's own, as in Picked: the clear after a paint is over (Dec 21, Andreas: selection on the
+      // SM2 pauldron "still unreliable"; an Armoury piece clicked within 4 s of a paint was cleared again by the watch).
+      _watchUntil = 0;
+      _deselectAt = -1;
       var list = new Il2CppSystem.Collections.Generic.List<Vector2Int>();
       var had = false;
       if (add && Scene.GetSelectedBodyParts() is { } current)
