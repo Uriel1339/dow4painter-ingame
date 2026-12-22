@@ -19,7 +19,7 @@ namespace DoW4Painter.InGame;
 public partial class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.14.1";
+  public const string Version = "0.15.0";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -162,6 +162,15 @@ public partial class Plugin : BasePlugin
     {
       // Optional: without it, battles keep the game's choice of schemes.
       Logger.LogWarning("Army colours hooks unavailable: " + e.Message);
+    }
+    try
+    {
+      // Squad looks: after Armies in your colours' own RefreshID prefix (Priority.Low).
+      harmony.PatchAll(typeof(SquadLooks));
+    }
+    catch (Exception e)
+    {
+      Logger.LogWarning("Squad looks hooks unavailable (every model wears its army's scheme): " + e.Message);
     }
     try
     {
@@ -324,6 +333,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<string> BattleAnime;
   internal readonly ConfigEntry<bool> BattleAnimeComic;
   internal readonly ConfigEntry<bool> BattleAnimeRim;
+  internal readonly ConfigEntry<bool> SquadLooks;
   internal readonly ConfigEntry<bool> StyleLabel;
   internal readonly ConfigEntry<int> EditStyleVk;
   internal readonly ConfigEntry<bool> StyleCopyKeys;
@@ -400,6 +410,7 @@ internal sealed class Settings
     BattleAnime = c.Bind("Battle", "AnimeLook", "Off", D("Experimental: the Studio's anime look (bands of light and outlines) in single-player battles. Models: on the units only (some units can miss it, some ground around them gets it). WholePicture: the whole battlefield. Never in multiplayer. Your screen only.", new AcceptableValueList<string>("Off", "Models", "WholePicture")));
     BattleAnimeComic = c.Bind("Battle", "AnimeComicDots", false, D("With AnimeLook: comic dots in the shadows."));
     BattleAnimeRim = c.Bind("Battle", "AnimeRimLight", false, D("With AnimeLook: a rim of light along the units' outlines."));
+    SquadLooks = c.Bind("Battle", "SquadLooks", true, D("Squad looks (the Studio panel's Squad looks section): models of a unit type with looks wear them in single-player battles, in order or at random as the scheme says. Off: every model wears its army's scheme. Never in multiplayer. Your screen only."));
     RimLight = c.Bind("Battle", "RimLight", 1f, D("Strength of the game's rim light on units (the glow along their edges that makes them look lit from behind): 1 = the game's, 0 = off, up to 2. Applies at once, on your screen only.", new AcceptableValueRange<float>(0f, 2f)));
     BeamColours = c.Bind("Beam Colours", "Enabled", true, D("Weapon effect colours: per army in BepInEx/config/DoW4.BeamColours/colours.json, and per scheme with the Beam colour and Shot colour rows in the Studio panel's Mods section. Single-player battles only; multiplayer stays stock. Off: no hooks. With the standalone DoW4 Beam Colours installed, that one runs them instead. Takes effect at the next start."));
     NecronGlow = c.Bind("Beam Colours", "NecronGlow", true, D("Necron armies with a beam colour glow in it: buildings (lights, glowing parts, the Monolith's and pylons' glow), the effects their units and buildings make (scarabs, portals, lightning, materialising) and phase and teleport effects. Off: stock green. Single-player battles only."));

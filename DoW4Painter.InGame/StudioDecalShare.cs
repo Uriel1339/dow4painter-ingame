@@ -180,7 +180,7 @@ internal static partial class Studio
             var zip = await SiteApi.GetPaint(code).ConfigureAwait(false);
             if (zip != null)
             {
-              MainThread.Enqueue(() => StudioPanel.Say($"Freehand paint for {code} from dow4painter.com: {Freehand.Import(id, zip)}"));
+              MainThread.Enqueue(() => StudioPanel.Say($"Freehand paint for {code} from dow4painter.com: {SquadLooks.ImportPaint(id, zip)}"));
             }
           }
         }
@@ -203,6 +203,10 @@ internal static partial class Studio
       {
         Setup.Offered = setupCode;
         StudioPanel.Say($"{code} comes with studio setup {setupCode}: Studio Room > Load studio setup code puts it up.");
+      }
+      if (Data(doc, "squad") is { } squad)
+      {
+        StudioPanel.Say($"Squad looks for {code} from dow4painter.com: {SquadLooks.Import(id, squad)}");
       }
       if (Data(doc, "decals") is not { } data)
       {
@@ -235,7 +239,8 @@ internal static partial class Studio
       {
         Plugin.Logger.LogInfo("Site update: code not recorded: " + e.Message);
       }
-      if (Freehand.Export(schemeId) is { } zip)
+      // Squad looks' paint rides along (look<k>/ folders), Dec 22.
+      if (SquadLooks.PaintPack(schemeId, Freehand.Export(schemeId)) is { } zip)
       {
         Task.Run(async () =>
         {
@@ -254,6 +259,7 @@ internal static partial class Studio
       Put(code, key, "decals", DecalStore.Export(schemeId), "Decals");
       Put(code, key, "mods", SchemeExtras.Export(schemeId), "Mod settings");
       Put(code, key, "studio", Setup.ExtrasFor(schemeId), "Studio setup");
+      Put(code, key, "squad", SquadLooks.Export(schemeId), "Squad looks");
     }
 
     static void Put(string code, string key, string kind, string? data, string what)

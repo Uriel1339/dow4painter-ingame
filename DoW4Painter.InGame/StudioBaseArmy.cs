@@ -1,6 +1,12 @@
 using Assets.Code.ArmyPainter;
 using Assets.Code.ArmyPainter.Serialization;
 using Assets.Code.UI.Ingame.Config;
+using Il2CppInterop.Runtime;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+using Object = UnityEngine.Object;
+using static DoW4Painter.InGame.Ui;
 
 namespace DoW4Painter.InGame;
 
@@ -142,6 +148,7 @@ internal static partial class Studio
           steps.Add($"{what} failed ({e.Message})");
         }
       }
+      var kept = DecalStore.BeforeSwitch(w);
       Run("base", () => w.BasedOnScheme = id);
       Run("painter", () =>
       {
@@ -159,6 +166,8 @@ internal static partial class Studio
       });
       Run("unit data", () => w.LoadArchetypeData(root));
       Run("decal library", () => p.AdvancedModule?.LoadScheme(w, root));
+      // Your decals (moved, resized, added from an army) laid again: the steps above lay the new base's (Dec 22).
+      Run("your decals", () => DecalStore.AfterSwitch(w, kept));
       Run("preview", () => p.SetPreviewDirty());
       _editing = w.Pointer;
       _chosen = id;
@@ -193,6 +202,262 @@ internal static partial class Studio
     {
       _chosen = "";
       _editing = IntPtr.Zero;
+    }
+
+    // --- The game's "Official Schemes: <base>" box at the top of the Painter as a button (Andreas, Dec 22: "make it
+    // clickable so it changes the army base", a list of the bases best). A framed overlay on the box's text with a hover
+    // glow and a down arrow; a click opens the army's bases under it, a pick does what Studio > Army base does. The box
+    // is found by its text (the base's name, ParentSchemeName, after a "...:" label) in the top fifth of the screen, so
+    // no object path of the game's is needed and every language works.
+    const string BoxName = "DoW4Painter_BaseBox";
+    static TextMeshProUGUI? _boxText;
+    static GameObject? _overlay;
+    static float _boxSearchAt;
+    static GameObject? _popup;
+    static TextMeshProUGUI? _popupTitle;
+
+    /// <summary>Twice a second with the Painter: the box found (again) and its overlay fitted to the text.</summary>
+    internal static void BoxTick()
+    {
+      var name = Painter?.ParentSchemeName;
+      if (string.IsNullOrEmpty(name))
+      {
+        ClosePopup();
+        return;
+      }
+      if (_boxText != null && _boxText.WasCollected)
+      {
+        _boxText = null;
+      }
+      if (_boxText != null && !_boxText.gameObject.activeInHierarchy)
+      {
+        // Hidden (another screen, or the box shows only while editing): the overlay waits with it.
+        ClosePopup();
+        return;
+      }
+      if (_boxText == null || !Plain(_boxText.text).Contains(name, StringComparison.OrdinalIgnoreCase))
+      {
+        if (Time.unscaledTime < _boxSearchAt)
+        {
+          return;
+        }
+        _boxSearchAt = Time.unscaledTime + 3f;
+        _boxText = FindBox(name);
+        if (_boxText == null)
+        {
+          return;
+        }
+        Plugin.Logger.LogInfo($"Army base box: '{Plain(_boxText.text)}' at {PathOf(_boxText.transform)}");
+      }
+      Fit(_boxText);
+    }
+
+    static string Plain(string? text) => System.Text.RegularExpressions.Regex.Replace(text ?? "", "<[^>]+>", "").Trim();
+
+    /// <summary>The box's text: the game's "ParentLabel" (Dec 22 test: ...PresetSelectorGroup-EditState/
+    /// CurrentPaintPresetObject/PreviewItemTemplate/ParentLabel), else the base's name after a label ending in ':', near
+    /// the top of the screen. Not a text that only equals the name: the official "Blood Ravens" on show put the overlay
+    /// on the scheme's own name (SearchInputLabel).</summary>
+    static TextMeshProUGUI? FindBox(string name)
+    {
+      TextMeshProUGUI? best = null;
+      var bestScore = 1;
+      foreach (var o in Object.FindObjectsByType(Il2CppType.Of<TextMeshProUGUI>(), FindObjectsSortMode.None))
+      {
+        var t = o.Cast<TextMeshProUGUI>();
+        var text = Plain(t.text);
+        var at = text.LastIndexOf(name, StringComparison.OrdinalIgnoreCase);
+        if (at < 0 || !text.EndsWith(name, StringComparison.OrdinalIgnoreCase) || Ours(t.transform) || ScreenY(t) < Screen.height * 0.8f)
+        {
+          continue;
+        }
+        var score = t.gameObject.name == "ParentLabel" ? 4 : text[..at].TrimEnd().EndsWith(":") ? 3 : 0;
+        if (score > bestScore)
+        {
+          best = t;
+          bestScore = score;
+        }
+      }
+      return best;
+    }
+
+    static bool Ours(Transform t)
+    {
+      for (var p = t; p != null; p = p.parent)
+      {
+        if (p.name.StartsWith("DoW4Painter", StringComparison.Ordinal))
+        {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    static float ScreenY(Graphic g)
+    {
+      var c = g.canvas;
+      var cam = c == null || c.renderMode == RenderMode.ScreenSpaceOverlay ? null : c.worldCamera;
+      return RectTransformUtility.WorldToScreenPoint(cam, g.rectTransform.position).y;
+    }
+
+    static string PathOf(Transform t)
+    {
+      var parts = new List<string>();
+      for (var p = t; p != null && parts.Count < 8; p = p.parent)
+      {
+        parts.Insert(0, p.name);
+      }
+      return string.Join("/", parts);
+    }
+
+    /// <summary>The overlay over the box's text (made once), fitted to the text as drawn plus room for the arrow.</summary>
+    static void Fit(TextMeshProUGUI t)
+    {
+      var rt = t.rectTransform;
+      RectTransform box;
+      if (rt.Find(BoxName) is { } found)
+      {
+        box = found.Cast<RectTransform>();
+      }
+      else
+      {
+        // One overlay at a time: a box found on another text drops the old one.
+        if (_overlay != null && !_overlay.WasCollected)
+        {
+          Object.Destroy(_overlay);
+        }
+        box = Node(BoxName, rt);
+        var img = Add<Image>(box.gameObject);
+        img.color = Color.white;
+        Frame(box.gameObject, new Color(Gold.r, Gold.g, Gold.b, 0.7f));
+        var b = Add<Button>(box.gameObject);
+        b.targetGraphic = img;
+        // Dark at rest (the name stays readable), a gold glow under the pointer.
+        var c = b.colors;
+        c.normalColor = new Color(0.1f, 0.09f, 0.07f, 0.45f);
+        c.highlightedColor = new Color(Gold.r, Gold.g, Gold.b, 0.45f);
+        c.pressedColor = new Color(Gold.r, Gold.g, Gold.b, 0.75f);
+        c.selectedColor = c.normalColor;
+        c.colorMultiplier = 1f;
+        b.colors = c;
+        b.onClick.AddListener((UnityEngine.Events.UnityAction)new Action(TogglePopup));
+        // A down arrow (">" turned) at the right end: the box reads as a list to open.
+        var arrow = Label(box, ">", t.fontSize * 0.8f, Gold, TextAlignmentOptions.Center);
+        arrow.raycastTarget = false;
+        arrow.fontStyle = FontStyles.Bold;
+        var ar = arrow.rectTransform;
+        ar.anchorMin = ar.anchorMax = new Vector2(1, 0.5f);
+        ar.pivot = new Vector2(0.5f, 0.5f);
+        ar.sizeDelta = new Vector2(t.fontSize, t.fontSize);
+        ar.anchoredPosition = new Vector2(-t.fontSize * 0.6f, 0);
+        ar.localEulerAngles = new Vector3(0, 0, -90);
+        _overlay = box.gameObject;
+      }
+      var bounds = t.textBounds;
+      if (bounds.size.x <= 0)
+      {
+        return;
+      }
+      var right = t.fontSize * 1.2f + 8;
+      box.anchorMin = box.anchorMax = rt.pivot;
+      box.pivot = new Vector2(0.5f, 0.5f);
+      box.anchoredPosition = new Vector2(bounds.center.x + (right - 8) / 2, bounds.center.y);
+      box.sizeDelta = new Vector2(bounds.size.x + 8 + right, Mathf.Max(bounds.size.y + 10, t.fontSize * 1.3f));
+    }
+
+    /// <summary>A click on the box: the army's bases under it (the current one in gold), or closed again.</summary>
+    static void TogglePopup()
+    {
+      if (_popup != null && !_popup.WasCollected)
+      {
+        ClosePopup();
+        return;
+      }
+      var w = Working ?? Painter?.SelectedPreset?.SchemeData;
+      var t = _boxText;
+      var canvas = t?.canvas?.rootCanvas;
+      if (w == null || t == null || canvas == null)
+      {
+        return;
+      }
+      // A see-through layer over the screen: a click beside the list closes it.
+      var root = Node("DoW4Painter_BasePopup", canvas.transform);
+      Stretch(root, 0);
+      Add<Image>(root.gameObject).color = new Color(0, 0, 0, 0.01f);
+      Add<Button>(root.gameObject).onClick.AddListener((UnityEngine.Events.UnityAction)new Action(ClosePopup));
+      var list = Column(root, "List");
+      var v = list.GetComponent(Il2CppType.Of<VerticalLayoutGroup>()).Cast<VerticalLayoutGroup>();
+      var pad = new RectOffset();
+      pad.left = pad.right = 10;
+      pad.top = 8;
+      pad.bottom = 10;
+      v.padding = pad;
+      Add<Image>(list.gameObject).color = PanelColor;
+      Frame(list.gameObject, FrameColor);
+      var fit = Add<ContentSizeFitter>(list.gameObject);
+      fit.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+      fit.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+      list.anchorMin = list.anchorMax = new Vector2(0.5f, 0.5f);
+      list.pivot = new Vector2(0, 1);
+      var corners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
+      (t.rectTransform.Find(BoxName)?.Cast<RectTransform>() ?? t.rectTransform).GetWorldCorners(corners);
+      list.position = corners[0];
+      // The game's canvas is scaled for its own large texts: the list follows the box's text size.
+      list.localScale = Vector3.one * Mathf.Clamp(t.fontSize * 0.6f / 13f, 1f, 4f);
+      _popupTitle = Label(list, PopupText(w), 13, Gold);
+      _popupTitle.enableWordWrapping = true;
+      Width(_popupTitle.gameObject, 300);
+      Height(_popupTitle.gameObject, 36);
+      var at = w.IsRoot ? w.Identifier : w.BasedOnScheme;
+      foreach (var (id, title) in Options(w))
+      {
+        var pick = id;
+        var name = title;
+        Height(Btn(list, title, () => Choose(pick, name), 300, id == at ? Look.Primary : Look.Normal).img.gameObject, 28);
+      }
+      _popup = root.gameObject;
+    }
+
+    static string PopupText(ArmyPainterSchemeData w) =>
+      w.IsRoot ? "Official schemes keep their base; edit one of your own."
+      : Painter?._inEditMode != true ? "Army base: edit the scheme first (the pencil next to its name), then pick one."
+      : "Army base (its decal places and decals come along; Save scheme keeps it):";
+
+    static void Choose(string id, string title)
+    {
+      var said = Switch(id, title);
+      StudioPanel.Say(said);
+      if (said.StartsWith("Based on ", StringComparison.Ordinal))
+      {
+        ClosePopup();
+      }
+      else if (_popupTitle != null && !_popupTitle.WasCollected)
+      {
+        _popupTitle.text = said;
+      }
+    }
+
+    static void ClosePopup()
+    {
+      if (_popup != null && !_popup.WasCollected)
+      {
+        Object.Destroy(_popup);
+      }
+      _popup = null;
+      _popupTitle = null;
+    }
+
+    /// <summary>For the dev bridge ("basebox"): the box found, or why not; "basebox click" opens or closes the list.</summary>
+    internal static string BoxDev(string arg)
+    {
+      if (arg == "click")
+      {
+        TogglePopup();
+        return _popup != null ? "list open" : "list closed";
+      }
+      _boxSearchAt = 0;
+      BoxTick();
+      return _boxText == null ? $"no box for '{Painter?.ParentSchemeName}'" : $"'{Plain(_boxText.text)}' at {PathOf(_boxText.transform)} active {_boxText.gameObject.activeInHierarchy}";
     }
   }
 }

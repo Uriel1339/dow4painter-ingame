@@ -76,6 +76,9 @@ internal static class StudioPanel
   // selects then.
   static GameObject? _decalBlocker;
   static TextMeshProUGUI? _formationLabel;
+  static TextMeshProUGUI? _squadLabel, _squadOrderLabel, _squadLookLabel, _squadBackLabel, _squadPreviewLabel, _squadPickTitle, _squadPageLabel;
+  static GameObject? _squadBack, _squadPick;
+  static readonly (Image img, TextMeshProUGUI label)[] _squadPickRows = new (Image, TextMeshProUGUI)[SquadLooks.PickRows];
   static TextMeshProUGUI? _uiLabel;
   static TextMeshProUGUI? _decalNamesLabel;
   static TextMeshProUGUI? _status;
@@ -655,6 +658,60 @@ internal static class StudioPanel
     var parade4 = Row(parade, 26);
     Btn(parade4, "Repaint", Studio.Parade.Repaint, 0, Look.Normal);
     _modelLabel = Btn(parade4, "Hide model", () => Studio.Parade.ShowModel(Studio.Parade.ModelHidden), 0, Look.Normal).label;
+
+    // Squad looks (SquadLooks.cs): several paint jobs of the unit on show in one scheme.
+    Line(body);
+    var squad = Section(body, "Squad looks", false);
+    var squad1 = Row(squad, 26);
+    Btn(squad1, "<", () => SquadLooks.Step(-1), 30, Look.Normal);
+    _squadLabel = Label(squad1, "", 12, TextColor, TextAlignmentOptions.Center);
+    _squadLabel.enableWordWrapping = false;
+    _squadLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Flex(_squadLabel.gameObject, true);
+    Btn(squad1, ">", () => SquadLooks.Step(1), 30, Look.Normal);
+    var squad2 = Row(squad, 26);
+    Btn(squad2, "Edit", SquadLooks.Edit, 0, Look.Normal);
+    Btn(squad2, "+ New look", SquadLooks.NewLook, 0, Look.Normal);
+    Btn(squad2, "Remove", SquadLooks.Remove, 0, Look.Normal);
+    var squad3 = Row(squad, 26);
+    _squadOrderLabel = Btn(squad3, "In order", SquadLooks.ToggleOrder, 0, Look.Normal).label;
+    _squadPreviewLabel = Btn(squad3, "Preview squad", () => SquadNow(SquadLooks.Preview), 0, Look.Normal).label;
+    var squad4 = Row(squad, 26);
+    Btn(squad4, "Use existing", () => SquadNow(SquadLooks.UseExisting), 0, Look.Normal);
+    Btn(squad4, "Look schemes", () => SquadNow(SquadLooks.LookSchemes), 0, Look.Normal);
+    // The list Use existing and Look schemes open: a page of rows, < page >, Close.
+    var squadPick = Column(squad, "SquadPick");
+    _squadPick = squadPick.gameObject;
+    _squadPickTitle = Label(squadPick, "", 12, Gold);
+    _squadPickTitle.enableWordWrapping = true;
+    Height(_squadPickTitle.gameObject, 34);
+    for (var i = 0; i < SquadLooks.PickRows; i++)
+    {
+      var row = i;
+      var b = Btn(squadPick, "", () => SquadNow(() => SquadLooks.Pick(row)), 0, Look.Normal);
+      Height(b.img.gameObject, 24);
+      b.label.fontStyle = FontStyles.Normal;
+      b.label.fontSize = 13;
+      b.label.alignment = TextAlignmentOptions.MidlineLeft;
+      b.label.enableWordWrapping = false;
+      b.label.overflowMode = TextOverflowModes.Ellipsis;
+      _squadPickRows[i] = b;
+    }
+    var pickNav = Row(squadPick, 24);
+    Btn(pickNav, "<", () => SquadNow(() => SquadLooks.PickStep(-1)), 30, Look.Normal);
+    _squadPageLabel = Label(pickNav, "", 12, Muted, TextAlignmentOptions.Center);
+    Flex(_squadPageLabel.gameObject, true);
+    Btn(pickNav, ">", () => SquadNow(() => SquadLooks.PickStep(1)), 30, Look.Normal);
+    Btn(pickNav, "Close", () => SquadNow(SquadLooks.PickClose), 70, Look.Normal);
+    _squadPick.SetActive(false);
+    var back = Column(squad, "SquadBack");
+    _squadBack = back.gameObject;
+    _squadLookLabel = Label(back, "", 12, Gold);
+    Height(_squadLookLabel.gameObject, 18);
+    _squadBackLabel = Btn(Row(back, 26), "Back", SquadLooks.Back, 0, Look.Normal).label;
+    var squadHint = Label(squad, "Each look is a scheme of its own. + New look copies the scheme on show into a look scheme (kept out of your scheme list: Look schemes lists them); Use existing links a scheme you have, which stays in your list. Edit puts a look on show for Edit scheme. One look scheme can serve several units: paint each of them in it and link it on each. A look covers all of a unit's variants (they share one paint job). In single-player battles the unit's models wear the looks in order or at random.", 12, Muted);
+    squadHint.enableWordWrapping = true;
+    Height(squadHint.gameObject, 118);
 
     Line(body);
     var effectsSection = Section(body, "Effects", false);
@@ -1579,6 +1636,52 @@ internal static class StudioPanel
   /// runs through the units; its rows for the scheme on show. Open when it appears (round 2, Dec 20: a folded header at
   /// the top was easy to miss); its header still folds it. The Painter's building is painted by
   /// BuildingColours.PainterTick from the Driver.</summary>
+  static float _squadAt;
+
+  /// <summary>A Squad looks button's action, then the section's texts at once (not at the next half second).</summary>
+  static void SquadNow(Action a)
+  {
+    a();
+    _squadAt = 0;
+    RefreshSquad();
+  }
+
+  /// <summary>The Squad looks section's texts, twice a second (they read the mod texts).</summary>
+  static void RefreshSquad()
+  {
+    if (_squadLabel == null || !_squadLabel.gameObject.activeInHierarchy || Time.unscaledTime < _squadAt)
+    {
+      return;
+    }
+    _squadAt = Time.unscaledTime + 0.5f;
+    _squadLabel.text = SquadLooks.Line;
+    _squadOrderLabel!.text = SquadLooks.OrderLabel;
+    var look = SquadLooks.LookOnShow(out var back);
+    _squadBack?.SetActive(look != null);
+    _squadLookLabel!.text = look ?? "";
+    _squadBackLabel!.text = back;
+    _squadPreviewLabel!.text = SquadLooks.PreviewLabel;
+    var open = SquadLooks.PickMode != "";
+    if (_squadPick!.activeSelf != open)
+    {
+      _squadPick.SetActive(open);
+    }
+    if (!open)
+    {
+      return;
+    }
+    _squadPickTitle!.text = SquadLooks.PickTitle;
+    var items = SquadLooks.PickItems;
+    for (var i = 0; i < SquadLooks.PickRows; i++)
+    {
+      var k = SquadLooks.PickPage * SquadLooks.PickRows + i;
+      var (img, label) = _squadPickRows[i];
+      img.gameObject.SetActive(k < items.Count);
+      label.text = k < items.Count ? items[k].Label : "";
+    }
+    _squadPageLabel!.text = $"{SquadLooks.PickPage + 1} of {SquadLooks.PickPages}";
+  }
+
   static void RefreshBuildings()
   {
     if (_buildingsParts == null || _buildingsBox == null || _buildingsBox.WasCollected)
@@ -1765,6 +1868,7 @@ internal static class StudioPanel
     _podLabel.color = Studio.Pod.Closed ? Gold : TextColor;
     _poseSpeed!.text = $"Speed {Studio.Pose.Speed:0.##}x";
     _formationLabel!.text = Studio.Parade.Formation + (Studio.Parade.Count > 0 ? $" ({Studio.Parade.Count})" : "");
+    RefreshSquad();
     _arrangeLabel!.text = Studio.Parade.Arranging ? "Arranging" : "Arrange";
     _arrangeLabel.color = Studio.Parade.Arranging ? Gold : TextColor;
     _removeLabel!.text = Studio.Parade.Selected != "" ? "Remove" : "Undo";

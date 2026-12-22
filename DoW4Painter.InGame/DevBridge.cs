@@ -169,6 +169,10 @@ internal static class DevBridge
         return DevBattle.Find(arg);
       case "battlelod":
         return DevBattle.Lod(arg);
+      case "bdecal":
+        return BuildingDecalProbe.Run(arg, arg2);
+      case "squadlooks":
+        return SquadLooks.Dev(arg, arg2);
 #if DESK
       case "desk":
         return DeskPanel.Dev(arg, arg2);
@@ -1161,6 +1165,8 @@ internal static class DevBridge
       case "realmmap":
         // realmmap: the realm volume's ID map read back (values per texel, a PNG in BepInEx/cache), priority 4
         return RealmMap();
+      case "basebox":
+        return Studio.BaseArmy.BoxDev(arg);
       case "basedon":
       {
         // basedon: the scheme's base and the faction's bases; basedon <root id> | next | prev: switch the edited scheme

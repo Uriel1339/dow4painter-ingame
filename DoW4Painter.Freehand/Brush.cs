@@ -1678,6 +1678,8 @@ internal static class Brush
       Filling = !Filling;
       Picking = false;
     }
+    // Stylus / mouse side buttons with Ctrl, Alt or Shift: size, opacity, hardness (PenKeys).
+    PenKeys.Tick(ctrl);
   }
 
   internal static string Undo()

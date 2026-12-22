@@ -153,6 +153,10 @@ internal static class DevBridge
       case "opacity":
         Brush.Opacity = Math.Clamp(F(a[0]), 0.05f, 1f);
         return $"opacity {Brush.Opacity}";
+      case "penkey":
+        // penkey up|down|reset [ctrl] [alt] [shift]: one press of a bound pen/mouse button (PenKeys).
+        return a.Length == 0 ? "penkey up|down|reset [ctrl] [alt] [shift]"
+          : PenKeys.Do(a[0] == "up" ? PenKeys.Act.Up : a[0] == "down" ? PenKeys.Act.Down : PenKeys.Act.Reset, a.Contains("ctrl"), a.Contains("alt"), a.Contains("shift"));
       case "hardness":
         Brush.Hardness = Math.Clamp(F(a[0]), 0f, 1f);
         return $"hardness {Brush.Hardness}";

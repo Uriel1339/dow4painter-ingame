@@ -120,10 +120,11 @@ internal static class SiteApi
     return $"{(int)res.StatusCode} {text}";
   }
 
-  /// <summary>A scheme code's freehand paint zip (GET /extras/&lt;code&gt;/paint), or null when the site has none.</summary>
+  /// <summary>A scheme code's freehand paint zip (GET /extras/&lt;code&gt;/paint), or null when the site has none.
+  /// ?looks=1 asks for the squad looks' look&lt;k&gt;/ folders too; the site leaves them out for older mods.</summary>
   internal static async Task<byte[]?> GetPaint(string code)
   {
-    using var r = new HttpRequestMessage(HttpMethod.Get, Api("extras/" + Uri.EscapeDataString(code) + "/paint"));
+    using var r = new HttpRequestMessage(HttpMethod.Get, Api("extras/" + Uri.EscapeDataString(code) + "/paint") + "?looks=1");
     using var res = await Http.SendAsync(r).ConfigureAwait(false);
     if (res.StatusCode == HttpStatusCode.NotFound)
     {

@@ -30,6 +30,8 @@ internal static class SchemeCopy
     Tick();
     Tiles("MenuModule_ScrollGrid_PainterPresets_Custom", manager.CustomCollection);
     Tiles("MenuModule_ScrollGrid_PainterPresets_CustomAdvanced", manager.CustomAdvancedCollection);
+    SquadLooks.Watch();
+    Studio.BaseArmy.BoxTick();
   }
 
   static void Tiles(string gridName, ArmyPainterSchemesCollection? collection)
@@ -48,10 +50,29 @@ internal static class SchemeCopy
       {
         continue;
       }
-      if (schemes[n++]?.SchemeData != null)
+      if (schemes[n++]?.SchemeData is { } data)
       {
         Box(tile);
+        LookTile(tile, SquadLooks.IsLookOnly(data.Identifier));
       }
+    }
+  }
+
+  /// <summary>Look-only schemes (Squad looks' + New look, looks from an army code) stay out of your scheme list (Andreas,
+  /// Dec 22: his list filled up with "(Intercessor 4)" copies): the tile is folded away (no size, out of the grid's
+  /// layout) and the Squad looks section's Look schemes lists them. The game's list itself is untouched (showing,
+  /// editing and saving a look work as for any scheme).</summary>
+  static void LookTile(Transform tile, bool hide)
+  {
+    if (tile.localScale.x > 0.5f != hide)
+    {
+      return;
+    }
+    Ui.Layout(tile.gameObject).ignoreLayout = hide;
+    tile.localScale = hide ? Vector3.zero : Vector3.one;
+    if (tile.parent?.TryCast<RectTransform>() is { } grid)
+    {
+      LayoutRebuilder.MarkLayoutForRebuild(grid);
     }
   }
 
@@ -121,8 +142,9 @@ internal static class SchemeCopy
     }));
   }
 
-  /// <summary>Copies a scheme of yours; returns what happened, for the player.</summary>
-  internal static string Copy(ArmyPainterSchemeData source)
+  /// <summary>Copies a scheme of yours; returns what happened, for the player. With a title the copy takes it; done gets
+  /// the copy's id once it is stored (Squad looks' + New look).</summary>
+  internal static string Copy(ArmyPainterSchemeData source, string? title = null, Action<string>? done = null)
   {
     var vm = SharingHooks.Painter;
     var svc = vm?.ArmyPainterSchemeService;
@@ -147,7 +169,7 @@ internal static class SchemeCopy
         return "Copy: the game couldn't read the scheme";
       }
       copy.Identifier = NewId();
-      copy.Title = Title(source.Title);
+      copy.Title = title ?? Title(source.Title);
       // Not the original's share code: with it the copy showed the original's code and "Update scheme" (Dec 13 report:
       // "wenn ich den copy benutze, dann übernimmt er den alten code"). Without one, sharing the copy makes a new code.
       var code = copy.ShortId;
@@ -155,7 +177,7 @@ internal static class SchemeCopy
       Plugin.Logger.LogInfo($"Scheme copy: {from} -> {copy.Identifier} \"{copy.Title}\" (the original's code {(string.IsNullOrEmpty(code) ? "none" : code)} not copied)");
       // Stored as the game stores a redeemed scheme; Tick finishes once the game lists it.
       svc.StoreSharedScheme(copy);
-      _pending = (from, copy, Time.unscaledTime + 10f);
+      _pending = (from, copy, Time.unscaledTime + 10f, done);
       return $"Copying to \"{copy.Title}\"…";
     }
     catch (Exception e)
@@ -165,12 +187,13 @@ internal static class SchemeCopy
     }
   }
 
-  static (string From, ArmyPainterSchemeData Copy, float Until)? _pending;
+  static (string From, ArmyPainterSchemeData Copy, float Until, Action<string>? Done)? _pending;
 
   /// <summary>Twice a second while the Painter is open: a stored copy is shown and gets the original's decal record,
   /// mod settings and freehand paint.</summary>
   internal static void Tick()
   {
+    SquadLooks.Tick();
     if (_pending is not { } p)
     {
       return;
@@ -196,6 +219,7 @@ internal static class SchemeCopy
       var paint = Studio.DecalShare.Freehand.Export(p.From) is { } zip ? Studio.DecalShare.Freehand.Import(to, zip) : null;
       Plugin.Logger.LogInfo($"Scheme copy: {to} stored ({units} decal unit types, paint {paint ?? "none"})");
       StudioPanel.Say($"Copied to \"{p.Copy.Title}\"" + (units > 0 ? $", decals of {units} unit type{(units == 1 ? "" : "s")}" : "") + (paint != null ? ", freehand paint: " + paint : ""));
+      p.Done?.Invoke(to);
     }
     catch (Exception e)
     {

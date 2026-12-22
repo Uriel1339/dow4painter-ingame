@@ -18,7 +18,7 @@ namespace DoW4Painter.Freehand;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.uriel1339.dow4painter.freehand";
-  public const string Version = "0.7.1";
+  public const string Version = "0.7.2";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -74,6 +74,8 @@ internal sealed class Settings
   internal readonly ConfigEntry<float> Size;
   internal readonly ConfigEntry<float> Opacity;
   internal readonly ConfigEntry<float> Hardness;
+  internal readonly ConfigEntry<string> PenUp, PenDown, PenReset;
+  internal readonly ConfigEntry<bool> PenLog;
   internal readonly ConfigEntry<string> Colors;
   internal readonly ConfigEntry<int> MaskSize;
   internal readonly ConfigEntry<int> TextPaintSize;
@@ -106,6 +108,11 @@ internal sealed class Settings
     Size = c.Bind("Brush", "Size", 24f, D("Brush radius in screen pixels at the start ([ and ] change it).", new AcceptableValueRange<float>(2f, 300f)));
     Opacity = c.Bind("Brush", "Opacity", 1f, D("Brush opacity at the start, 0.05 to 1 (- and = change it).", new AcceptableValueRange<float>(0.05f, 1f)));
     Hardness = c.Bind("Brush", "Hardness", 0.6f, D("Share of the brush radius at full strength before the soft edge, 0 to 1.", new AcceptableValueRange<float>(0f, 1f)));
+    const string penNames = "Names: Back, Forward, Middle, Right (mouse buttons; tablet drivers often send pen buttons as these), Pen1 to Pen4 (the pen's barrel buttons), Eraser (the pen's eraser end); several with commas, empty = none.";
+    PenUp = c.Bind("Pen", "UpButtons", "Forward, Pen2", "Buttons that raise the brush value: with Ctrl the size, with Alt the opacity, with Shift the hardness. " + penNames);
+    PenDown = c.Bind("Pen", "DownButtons", "Back, Pen1", "Buttons that lower it (same modifiers). " + penNames);
+    PenReset = c.Bind("Pen", "ResetButtons", "Pen3", "Buttons that put the value back to the start value above: with Ctrl the size, Alt the opacity, Shift the hardness, alone all three (so a mouse button here resets on a plain click too). " + penNames);
+    PenLog = c.Bind("Pen", "LogButtons", true, "Write each press of these buttons while the brush is on to the BepInEx log (which name your button has; at most 60 lines a session).");
     Colors = c.Bind("Brush", "Colors",
       "Red=#9A1115,Blue=#0D407F,Yellow=#DDA20B,Green=#2E6B2A,Black=#141414,White=#EDEDE6,Silver=#8E9497,Gold=#B4892B",
       "The recent colours at the start (keys 1 to 8 while the brush is on): Name=#RRGGBB, comma separated.");

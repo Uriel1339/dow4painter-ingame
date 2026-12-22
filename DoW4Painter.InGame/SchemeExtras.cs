@@ -84,6 +84,10 @@ public static class SchemeExtras
   public static string? Get(string mod, string scheme) =>
     scheme != null && All.TryGetValue(scheme, out var mods) && mod != null && mods.TryGetValue(mod, out var text) ? text : null;
 
+  /// <summary>Every scheme with a text of this mod, and the text.</summary>
+  internal static List<(string Scheme, string Text)> AllOf(string mod) =>
+    All.Where(p => p.Value.ContainsKey(mod)).Select(p => (p.Key, p.Value[mod])).ToList();
+
   /// <summary>Whether a toggle row (or a mod using the same convention) is on for a scheme.</summary>
   public static bool IsOn(string mod, string scheme) => Get(mod, scheme) == On;
 
@@ -490,6 +494,8 @@ public static class SchemeExtras
   internal static string? Export(string scheme)
   {
     var mods = All.TryGetValue(scheme, out var kept) ? new Dictionary<string, string>(kept) : new Dictionary<string, string>();
+    // Squad looks name this PC's scheme ids: they travel as the extras kind "squad" (SquadLooks.Export) instead.
+    mods.Remove(SquadLooks.Mod);
     if (MarkVII(scheme) is { } helmets)
     {
       mods[MarkVIIKey] = helmets;
@@ -545,6 +551,11 @@ public static class SchemeExtras
     var got = new List<string>();
     foreach (var p in data.EnumerateObject())
     {
+      // Another PC's look ids mean nothing here (the "squad" kind brings the looks themselves).
+      if (p.Name == SquadLooks.Mod)
+      {
+        continue;
+      }
       if (p.Value.ValueKind == JsonValueKind.String && Set(p.Name, scheme, p.Value.GetString()))
       {
         got.Add(p.Name);

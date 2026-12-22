@@ -254,7 +254,8 @@ internal static partial class Studio
         ("decals", "decals", DecalStore.Export(id), null),
         ("mods", "mod settings", SchemeExtras.Export(id), null),
         ("studio", "studio setup", Setup.ExtrasFor(id), null),
-        ("paint", "Freehand paint", null, DecalShare.Freehand.Export(id)),
+        ("squad", "squad looks", SquadLooks.Export(id), null),
+        ("paint", "Freehand paint", null, SquadLooks.PaintPack(id, DecalShare.Freehand.Export(id))),
       };
       sends.RemoveAll(s => s.Json == null && s.Zip == null);
       return sends;

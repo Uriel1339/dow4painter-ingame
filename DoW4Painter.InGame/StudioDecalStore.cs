@@ -957,6 +957,19 @@ internal static partial class Studio
       PutBack(__instance, __state, "read");
     }
 
+    /// <summary>An army base switch (BaseArmy.Switch): the player's decals as they are before it. LoadArchetypeData puts
+    /// them back, but the switch's later steps (the decal library's LoadScheme) lay the new base's places again (Dec 22
+    /// test: a moved, resized decal and a place added from another army were back to the new base's after a switch).</summary>
+    internal static Dictionary<string, List<Place>>? BeforeSwitch(ArmyPainterSchemeData scheme) => Keep(scheme);
+
+    /// <summary>After a switch's last step: the recorded unit types and the ones changed in this edit laid again. Places
+    /// the new base lacks come back only if they were added from an army (as everywhere else).</summary>
+    internal static void AfterSwitch(ArmyPainterSchemeData scheme, Dictionary<string, List<Place>>? kept)
+    {
+      Relay(scheme, kept, "switched the army base of");
+      PutBack(scheme, kept, "switched the army base of");
+    }
+
     /// <summary>The scheme being edited, rebuilt by the game: the recorded unit types not changed in this edit are laid
     /// again (the changed ones come back with PutBack). Without this a rebuilt working copy showed the game's places for
     /// them, and a change to such a unit later saved those over the record: your decals were gone (Dec 13 reports).</summary>

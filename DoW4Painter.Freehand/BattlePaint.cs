@@ -155,6 +155,10 @@ internal static class BattlePaint
     }
     var id = data.Identifier;
     var whose = Whose(svc, setup, data);
+    if (whose == "other" && LookWhose(svc, setup, id) is { } look)
+    {
+      whose = look;
+    }
     var note = $"scheme {id} '{data.Title}' ({key.Archetype}): {whose}";
     if (Logged.Add(id + "|" + whose))
     {
@@ -206,6 +210,45 @@ internal static class BattlePaint
       }
     }
     return ai ? "ai" : "other";
+  }
+
+  static System.Reflection.MethodInfo? _basesOf;
+  static bool _lookedBases;
+
+  /// <summary>A squad look (DoW4 Painter's SquadLooks.BasesOf, by reflection: the DLLs don't reference each other) is
+  /// "player" or "ai" as its base scheme is; null for a scheme that is no look.</summary>
+  static string? LookWhose(ArmyPainterSchemeService svc, List<BattleSetup.Slot> slots, string id)
+  {
+    if (!_lookedBases)
+    {
+      _lookedBases = true;
+      var type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("DoW4Painter.InGame.SquadLooks")).FirstOrDefault(t => t != null);
+      _basesOf = type?.GetMethod("BasesOf", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+    }
+    string[]? bases;
+    try
+    {
+      bases = _basesOf?.Invoke(null, new object[] { id }) as string[];
+    }
+    catch (Exception)
+    {
+      return null;
+    }
+    string? found = null;
+    foreach (var b in bases ?? Array.Empty<string>())
+    {
+      if (svc.GetCustomScheme(b) is not { } d)
+      {
+        continue;
+      }
+      var w = Whose(svc, slots, d);
+      if (w == "player")
+      {
+        return w;
+      }
+      found = w == "ai" ? w : found;
+    }
+    return found;
   }
 
   /// <summary>Skirmish, campaign or Last Stand on this PC only; never a multiplayer game. Battles call this while they

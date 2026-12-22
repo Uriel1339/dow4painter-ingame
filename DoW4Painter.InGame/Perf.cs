@@ -75,6 +75,7 @@ internal static class Perf
   internal static readonly int ColoursSlotTrace = Id("Hook (In-Game): army colours, slot lookup (TryGetSchemeWithBattleSlot)");
   internal static readonly int ColoursModel = Id("Hook (In-Game): army colours, model scheme lookup (TryGetScheme)");
   internal static readonly int ColoursKey = Id("Hook (In-Game): army colours, model key (ModelInstance.RefreshID)");
+  internal static readonly int SquadKey = Id("Hook (In-Game): squad looks, model key (ModelInstance.RefreshID)");
   internal static readonly int ColoursEntity = Id("Hook (In-Game): army colours, crowd meshes (EntityRuntimeModelSystem.TryLoad)");
   internal static readonly int RollCageHook = Id("Hook (In-Game): roll cages per scheme, LOD meshes (ModelLODController.Rebind)");
   internal static readonly int CitadelColours = Id("Hook (In-Game): Citadel colours (GetColors)");

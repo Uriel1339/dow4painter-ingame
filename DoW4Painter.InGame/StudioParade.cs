@@ -771,6 +771,25 @@ internal static partial class Studio
 
     internal static IEnumerator Back(string archetype) => GoTo(archetype, null);
 
+    /// <summary>Back to a unit after a scheme was put on show by OnSchemeDownloaded, which moves the Painter to the
+    /// army's first unit a few frames later: wait for that move (up to 3 s), then go back.</summary>
+    internal static IEnumerator BackAfterReset(string archetype)
+    {
+      // The move can come more than once (the scheme list, then the scheme's load): for 10 s, back whenever it left.
+      var moves = 0;
+      for (var waited = 0f; waited < 10f && !_cancel; waited += 0.5f)
+      {
+        yield return new WaitForSecondsRealtime(0.5f);
+        if (PopUps.Busy || Model == null || CurrentArchetype == archetype || CurrentArchetype == "")
+        {
+          continue;
+        }
+        moves++;
+        yield return GoTo(archetype, null);
+      }
+      Plugin.Logger.LogInfo($"Studio: back to {archetype} after {moves} move(s): on {CurrentArchetype}");
+    }
+
     /// <summary>The army a unit belongs to, from its id ("spm_intercessor" -> "spm").</summary>
     internal static string Army(string archetype) => archetype.Split('_')[0];
 
@@ -859,6 +878,62 @@ internal static partial class Studio
         yield return new WaitForSecondsRealtime(0.25f);
       }
       yield return new WaitForSecondsRealtime(0.6f);
+    }
+
+    /// <summary>Squad looks' Preview squad: a copy per scheme id in turn (one per squad slot), in Block formation, then
+    /// back to the scheme that was on show.</summary>
+    internal static void Squad(List<string> schemes, string home)
+    {
+      if (Busy || Painter == null || schemes.Count == 0)
+      {
+        return;
+      }
+      Driver.Instance?.StartCoroutine(SquadRun(schemes, home));
+    }
+
+    static IEnumerator SquadRun(List<string> schemes, string home)
+    {
+      Begin("Squad preview…");
+      var done = 0;
+      var message = "";
+      var shown = home;
+      Formation = "Block";
+      try
+      {
+        foreach (var id in schemes)
+        {
+          if (_cancel)
+          {
+            yield break;
+          }
+          if (Statues.Count >= MaxStatues || OverBudget())
+          {
+            message = "; the parade is full";
+            break;
+          }
+          Activity = $"Squad preview: {done + 1} of {schemes.Count}…";
+          if (id != shown)
+          {
+            if (!SquadLooks.Show(id))
+            {
+              message = "; a look isn't in your list any more";
+              break;
+            }
+            shown = id;
+            yield return Loaded();
+          }
+          AddCopy();
+          done++;
+        }
+        if (!_cancel && shown != home && SquadLooks.Show(home))
+        {
+          yield return Loaded();
+        }
+      }
+      finally
+      {
+        End($"Squad preview: {done} copies" + message);
+      }
     }
 
     internal static void EveryUnit(bool variants)
