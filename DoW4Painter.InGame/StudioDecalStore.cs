@@ -1288,33 +1288,52 @@ internal static partial class Studio
     }
 
     /// <summary>A symbol or colour picked in the Painter for a decal's own type: the unit's decals go on record at the save.</summary>
-    static void EditedInPainter(SerializedBaseDecalStyle? style)
+    static void EditedInPainter(string? key)
     {
-      if (style?.Identifier?.StartsWith(Decals.SymbolPrefix) == true && Painter?._workingScheme is { } w && Scene?._archetype?.Identifier is { Length: > 0 } archetype)
+      if (key?.StartsWith(Decals.SymbolPrefix) == true && Painter?._workingScheme is { } w && Scene?._archetype?.Identifier is { Length: > 0 } archetype)
       {
         Touch(w, archetype);
       }
     }
 
     [HarmonyPostfix, HarmonyPatch(typeof(AdvancedDecalModule), nameof(AdvancedDecalModule.OnChangePattern))]
-    static void PatternPicked(AdvancedDecalModule __instance) => EditedInPainter(__instance._selectedSlot?.DecalStyle);
+    static void PatternPicked(AdvancedDecalModule __instance) => EditedInPainter(__instance._selectedSlot?.DecalStyle?.Identifier);
 
-    [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedDecalProperties), nameof(ArmyPainterAdvancedDecalProperties.OnFinishAndSaveEdit))]
-    static void ColoursSaved(ArmyPainterAdvancedDecalProperties __instance)
+    // The slot whose colours are being saved, read before the game finishes the edit: by the postfix the slot can be
+    // cleared, and the colours set in an own type's slot were never marked as its own (Dan [RC], Dec 22: a pasted decal
+    // that followed the army decal's colours went back to them at the save).
+    [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterAdvancedDecalProperties), nameof(ArmyPainterAdvancedDecalProperties.OnFinishAndSaveEdit))]
+    static void SavingColours(ArmyPainterAdvancedDecalProperties __instance, out string? __state)
     {
-      var style = __instance._selectedSlot?.DecalStyle;
-      EditedInPainter(style);
+      __state = null;
       try
       {
+        __state = __instance._selectedSlot?.DecalStyle?.Identifier;
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo("Decals: " + e.Message);
+      }
+    }
+
+    [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterAdvancedDecalProperties), nameof(ArmyPainterAdvancedDecalProperties.OnFinishAndSaveEdit))]
+    static void ColoursSaved(ArmyPainterAdvancedDecalProperties __instance, string? __state)
+    {
+      try
+      {
+        var key = __state ?? __instance._selectedSlot?.DecalStyle?.Identifier;
+        EditedInPainter(key);
         var w = Painter?._workingScheme;
-        if (style?.Identifier is not { } key || w?.DecalValues is not { } values)
+        if (key == null || w?.DecalValues is not { } values)
         {
+          Plugin.Logger.LogInfo($"Decals: decal colours saved in the Painter, slot {key ?? "unknown"}, nothing kept (no edited scheme)");
           return;
         }
         if (key.StartsWith(Decals.SymbolPrefix))
         {
           // Colours set in the decal's own slot: they are its own from now on.
           MarkOwnColours(w.Identifier, key);
+          Plugin.Logger.LogInfo($"Decals: colours of {key} set in its slot in the Painter: its own from now on");
           return;
         }
         var n = Decals.FollowArmyColours(values, null);

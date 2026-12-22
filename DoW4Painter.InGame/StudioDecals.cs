@@ -333,6 +333,21 @@ internal static partial class Studio
           DecalStore.RefreshSlots();
           return $"Unlinked: this decal shared its symbol and colours with {others} other decal(s); now it has its own (set them in its slot in the Painter)";
         }
+        // Its own type, set to follow the army decal's colours (pasted from an army decal, or "Back to the army decal's
+        // colours"): it keeps its own colours from now on (Dan [RC], Dec 22: the button said "already" and the save put
+        // the army decal's colours back).
+        if (was == t.DecalStyleIdentifier && others == 0 && defined.TryGetValue(was, out var mine2) && mine2 != null
+          && !DecalStore.OwnColoursOf(Working?.Identifier, was, mine2.PickableDecalId))
+        {
+          DecalStore.MarkOwnColours(Working?.Identifier, was);
+          if (Working is { } w && Scene?._archetype?.Identifier is { Length: > 0 } archetype)
+          {
+            DecalStore.Touch(w, archetype);
+          }
+          DecalStore.RefreshSlots();
+          Plugin.Logger.LogInfo($"Decals: {t.TargetIdentifier} ({was}) keeps colours of its own now (it followed the army decal's)");
+          return "This decal keeps its own colours now: set them in its slot in the Painter's Army-wide decals tab";
+        }
         return was == t.DecalStyleIdentifier && others == 0
           ? "This decal has its own colours already: set them in its slot in the Painter's Army-wide decals tab"
           : "This decal's type can't take colours of its own";
