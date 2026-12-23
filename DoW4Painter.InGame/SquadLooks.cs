@@ -241,12 +241,12 @@ public static class SquadLooks
 
   static ArmyPainterSchemeService? Svc() => IArmyPainterSchemeService.Instance?.TryCast<ArmyPainterSchemeService>();
 
-  /// <summary>A single-player battle is loading or running; the battle's state is reset when a new one starts.</summary>
+  /// <summary>A single-player battle (or a multiplayer one with [Multiplayer] Painter on) is loading or running; the
+  /// battle's state is reset when a new one starts.</summary>
   static bool InBattle()
   {
     var setup = SchemeExtras.BattleHook.CurrentSetup;
-    if (setup == null || !SchemeExtras.BattleHook.InBattle || SchemeExtras.BattleHook.Multiplayer
-      || (KingArt.BattleLib.Battle.Instance != null && KingArt.BattleLib.Battle.IsMultiplayerGame))
+    if (setup == null || !SchemeExtras.BattleHook.InBattle || SchemeExtras.BattleHook.Stock)
     {
       return false;
     }
@@ -1319,6 +1319,8 @@ public static class SquadLooks
       {
         try
         {
+          // Not a redeem: a redeem code still waiting (a failed one) mustn't lay its site extras on the look.
+          Studio.DecalShare.ForgetRedeem();
           vm.OnSchemeDownloaded(look);
         }
         catch (Exception e)

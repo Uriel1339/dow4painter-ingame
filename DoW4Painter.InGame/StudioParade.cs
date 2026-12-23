@@ -23,6 +23,8 @@ internal static partial class Studio
       public GameObject Root = null!;
       public float Size;
       public readonly List<Object> Owned = new();
+      /// <summary>The Armoury's meshes the copy draws as they are (ArmouryParade.Keep), given back when it goes.</summary>
+      public readonly List<Mesh> Kept = new();
       public string Archetype = "";
       public string SubModel = "";
       public string Unit = "";
@@ -151,7 +153,29 @@ internal static partial class Studio
       }
     }
 
-    internal static string Describe() => string.Join("\n", Statues.Select(s => $"{s.Unit} [{s.Archetype} / {s.SubModel}] pose {s.Pose ?? "default"} at {s.Root.transform.position} size {s.Size:0.0} parts {s.Root.transform.childCount}"));
+    internal static string Describe() => string.Join("\n", Statues.Select(s => $"{s.Unit} [{s.Archetype} / {s.SubModel}] pose {s.Pose ?? "default"} at {s.Root.transform.position} size {s.Size:0.0} parts {s.Root.transform.childCount}"
+      + (ArmouryOf(s) is { Length: > 0 } pieces ? $" Armoury [{pieces}]" : "")));
+
+    /// <summary>Dev: the Armoury pieces a copy draws, with the meshes it keeps ("kept 3").</summary>
+    static string ArmouryOf(Statue s)
+    {
+      if (s.Root == null || s.Root.WasCollected)
+      {
+        return "";
+      }
+      var names = new List<string>();
+      foreach (var c in s.Root.GetComponentsInChildren(Il2CppType.Of<Renderer>(), true))
+      {
+        var r = c.Cast<Renderer>();
+        var n = r.gameObject.name.Replace("(Clone)", "");
+        if (n.StartsWith("Armoury_", StringComparison.Ordinal) && r.enabled)
+        {
+          var mesh = r.TryCast<SkinnedMeshRenderer>()?.sharedMesh ?? r.GetComponent(Il2CppType.Of<MeshFilter>())?.Cast<MeshFilter>().sharedMesh;
+          names.Add(n.Substring("Armoury_".Length) + (mesh == null || mesh.WasCollected ? " (no mesh)" : ""));
+        }
+      }
+      return names.Count == 0 ? "" : string.Join(", ", names) + $"; kept {s.Kept.Count}";
+    }
 
     internal static void AddCopy()
     {
@@ -229,6 +253,12 @@ internal static partial class Studio
       {
         Object.Destroy(s.Root);
       }
+      // The Armoury's meshes the copy drew (its pieces, a body trimmed under a helmet): the Armoury's again.
+      foreach (var mesh in s.Kept)
+      {
+        ArmouryParade.Release(mesh);
+      }
+      s.Kept.Clear();
     }
 
     /// <summary>The Painter closes: copies and effects are saved as the autosave diorama and cleared, so the Painter opens
@@ -308,14 +338,21 @@ internal static partial class Studio
       s.Root.transform.SetPositionAndRotation(model.position, model.rotation);
       var bounds = new Bounds(model.position, Vector3.zero);
       var parts = 0;
+      // The model's own renderers and what the Armoury draws beside it (skinned pieces, stand-ins for trimmed skins).
+      var all = new List<Renderer>();
       foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<Renderer>(), false))
       {
-        var r = c.Cast<Renderer>();
+        all.Add(c.Cast<Renderer>());
+      }
+      all.AddRange(ArmouryParade.Beside());
+      foreach (var r in all)
+      {
         if (!r.enabled || !r.gameObject.activeInHierarchy)
         {
           continue;
         }
         Mesh? mesh = null;
+        var kept = false;
         var smr = r.TryCast<SkinnedMeshRenderer>();
         if (smr != null)
         {
@@ -333,15 +370,24 @@ internal static partial class Studio
           {
             continue;
           }
-          mesh = Object.Instantiate(mf.sharedMesh).Cast<Mesh>();
+          // An Armoury piece's mesh: drawn as it is, kept until the copy goes (the Armoury still reads it).
+          kept = ArmouryParade.Keep(mf.sharedMesh);
+          mesh = kept ? mf.sharedMesh : Object.Instantiate(mf.sharedMesh).Cast<Mesh>();
         }
         if (mesh == null)
         {
           continue;
         }
-        // The copy is only drawn, never read: its vertices live in graphics memory only.
-        mesh.UploadMeshData(true);
-        s.Owned.Add(mesh);
+        if (kept)
+        {
+          s.Kept.Add(mesh);
+        }
+        else
+        {
+          // The copy is only drawn, never read: its vertices live in graphics memory only.
+          mesh.UploadMeshData(true);
+          s.Owned.Add(mesh);
+        }
         var part = new GameObject(r.name);
         part.layer = r.gameObject.layer;
         part.transform.SetParent(s.Root.transform, false);
@@ -880,6 +926,23 @@ internal static partial class Studio
       yield return new WaitForSecondsRealtime(0.6f);
     }
 
+    /// <summary>Until the Armoury has put the pieces of the scheme on show on and painted them (ArmouryParade.Settled; at
+    /// once without the Armoury), at most 8 s.</summary>
+    static IEnumerator ArmouryOn()
+    {
+      var waited = 0f;
+      while (!ArmouryParade.Settled() && waited < 8f && !_cancel)
+      {
+        waited += 0.25f;
+        yield return new WaitForSecondsRealtime(0.25f);
+      }
+      if (waited > 0f)
+      {
+        // the pieces' first paint lands with the next frames
+        yield return new WaitForSecondsRealtime(0.3f);
+      }
+    }
+
     /// <summary>Squad looks' Preview squad: a copy per scheme id in turn (one per squad slot), in Block formation, then
     /// back to the scheme that was on show.</summary>
     internal static void Squad(List<string> schemes, string home)
@@ -922,6 +985,8 @@ internal static partial class Studio
             shown = id;
             yield return Loaded();
           }
+          // The look's own Armoury pieces (Andreas, Dec 22): on and painted before the copy is taken.
+          yield return ArmouryOn();
           AddCopy();
           done++;
         }

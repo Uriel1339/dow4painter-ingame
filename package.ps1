@@ -3,17 +3,17 @@
 # The build needs the BepInEx interop assemblies of an installed game, so releases are built on a PC, not in CI.
 #   .\package.ps1            version from the csproj
 #   .\package.ps1 -Notes changes.md   prepend a changelog to the release notes
-# Freehand painting (0.7.0) ships as its own DLL, verified in game and copied to dow4-mods\Freehand\release beforehand.
-# Run .\sync-freehand.ps1 first, so DoW4Painter.Freehand holds the source of that DLL.
+# Freehand painting (0.7.0) ships as its own DLL. Its source lives in DoW4Painter.Freehand (since Dec 12; the lab copy in
+# dow4-mods\Freehand is older): this script builds it the same way as the plugin. -Freehand <dll> ships a prebuilt one.
 # DoW4 Scheme Picker (0.9.3, the lobby's Scheme column) ships inside too, from dow4-mods\SchemePicker\release (its own
 # Nexus mod for players without DoW4 Painter; BepInEx loads one copy when both are installed).
 # 0.15.2: no auto-updater (Nexus Mods allows no files that connect to the internet unless the mod needs them; the
 # dow4painter.com connection is what the mod is for and stays). Installs of 0.4.0 to 0.15.1 still have one: it fetches
 # the next GitHub release once through the notes' SHA-256 line, then the plugin retires it (RetireUpdater.cs). Keep that
-# line. Freehand and Scheme Picker come prebuilt: build them with -p:DebugType=none -p:DebugSymbols=false too.
+# line. Scheme Picker comes prebuilt: build it with -p:DebugType=none -p:DebugSymbols=false too.
 param(
   [string]$Notes = "",
-  [string]$Freehand = (Join-Path $PSScriptRoot "..\..\dow4-mods\Freehand\release\DoW4Painter.Freehand.dll"),
+  [string]$Freehand = "",
   [string]$SchemePicker = (Join-Path $PSScriptRoot "..\..\dow4-mods\SchemePicker\release\DoW4.SchemePicker.dll")
 )
 $ErrorActionPreference = "Stop"
@@ -29,6 +29,11 @@ if ($plugin.Matches[0].Groups[1].Value -ne $version) {
 dotnet build $proj -c Release -p:SkipCopyToGame=true -p:DebugType=none -p:DebugSymbols=false --no-incremental | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 $out = Join-Path $root "DoW4Painter.InGame\bin\Release\net6.0"
+if (-not $Freehand) {
+  dotnet build (Join-Path $root "DoW4Painter.Freehand\DoW4Painter.Freehand.csproj") -c Release -p:SkipCopyToGame=true -p:DebugType=none -p:DebugSymbols=false --no-incremental | Out-Host
+  if ($LASTEXITCODE -ne 0) { throw "Freehand build failed" }
+  $Freehand = Join-Path $root "DoW4Painter.Freehand\bin\Release\net6.0\DoW4Painter.Freehand.dll"
+}
 
 $dist = Join-Path $root "dist"
 $stage = Join-Path $dist "stage"
@@ -36,7 +41,7 @@ $target = Join-Path $stage "BepInEx\plugins\DoW4Painter"
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item (Join-Path $out "DoW4Painter.InGame.dll"), (Join-Path $out "Microsoft.Web.WebView2.Core.dll"), (Join-Path $out "runtimes\win-x64\native\WebView2Loader.dll") $target
-if (-not (Test-Path $Freehand)) { throw "no Freehand DLL at $Freehand (copy the verified build to dow4-mods\Freehand\release first)" }
+if (-not (Test-Path $Freehand)) { throw "no Freehand DLL at $Freehand" }
 Write-Host "Freehand DLL: $((Get-Item $Freehand).LastWriteTime)"
 Copy-Item $Freehand $target
 if (-not (Test-Path $SchemePicker)) { throw "no Scheme Picker DLL at $SchemePicker (copy the verified build to dow4-mods\SchemePicker\release first)" }

@@ -19,6 +19,8 @@ internal class Driver : MonoBehaviour
   {
     Perf.Resolve();
     using var perf = Perf.Measure(Perf.FrameWork);
+    // First: the frame time measured now belongs to what the last frame did after this point (dev bridge "frames").
+    FrameLog.Tick();
     Guard(DevBridge.Tick);
     Guard(SelfTest.Tick);
     // Before the brush: whether the Text tool's box has the keyboard.

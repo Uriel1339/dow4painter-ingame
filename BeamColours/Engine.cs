@@ -33,6 +33,11 @@ internal static class Host
   /// <summary>The host's Necron glow switch (colours.json "necronGlow" must be on too).</summary>
   internal static Func<bool> NecronGlow = () => true;
 
+  /// <summary>The host's [Multiplayer] switch (its section of the shared Mods in multiplayer menu), asked only in a
+  /// multiplayer battle: true lets the colours run there too (on this PC only), false keeps them stock. Off by default;
+  /// the host turns it off for a session after a crash with it on.</summary>
+  internal static Func<bool> Multiplayer = () => false;
+
   /// <summary>The standalone plugin's file: when it is installed, DoW4 Painter leaves Beam Colours to it.</summary>
   internal static bool StandaloneInstalled =>
     File.Exists(Path.Combine(Paths.PluginPath, "DoW4.BeamColours", "DoW4.BeamColours.dll"))

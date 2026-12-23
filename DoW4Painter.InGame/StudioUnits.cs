@@ -349,7 +349,38 @@ internal static class Units
   {
     ("imp_sentinel", new[] { "imp_sentinel_multilas", "imp_sentinel_missile", "imp_sentinel_plasmacannon" }),
     ("imp_rogaldorntank", new[] { "imp_rogaldorntank_oppressor" }),
+    // Dec 22 (Andreas: the Imperial Guard mod's artillery, AstraFieldHQ's Astra Field Battery, a clone of this
+    // structure, was missing): the Field Ordnance Battery. The game has its Painter model data (imp_ordnance_LOD0, no
+    // part masks: AutoParts) but no Painter archetype; OrdnanceArchetype makes one.
+    (Ordnance, new[] { "bdg_imp_ordnance_bombast_s1" }),
   };
+
+  const string Ordnance = "imp_ordnance";
+
+  /// <summary>The Field Ordnance Battery's Painter archetype: a copy of the Scout Sentinel's (a Guard vehicle the Painter
+  /// paints through AutoParts), else the Drop Pod's (a structure), made once (as the scarabs').</summary>
+  static void OrdnanceArchetype(Dictionary<string, ArmyPainterArchetypeConfig> archetypes, List<string> lines)
+  {
+    if (archetypes.ContainsKey(Ordnance))
+    {
+      return;
+    }
+    var like = archetypes.GetValueOrDefault("imp_sentinel") ?? archetypes.GetValueOrDefault("spm_droppod");
+    if (like == null)
+    {
+      lines.Add("no archetype to copy for " + Ordnance);
+      return;
+    }
+    var cfg = UnityEngine.Object.Instantiate(like);
+    cfg.name = Ordnance;
+    cfg.Identifier = Ordnance;
+    cfg.Faction = Faction.ImperialGuard;
+    cfg.ShowInArmyPainter = true;
+    cfg.hideFlags = HideFlags.DontUnloadUnusedAsset;
+    cfg.LocalizationKeyOverride = NameKeys[Ordnance];
+    archetypes[Ordnance] = cfg;
+    lines.Add($"archetype {Ordnance} made from {like.Identifier}'s");
+  }
 
   /// <summary>The Guard's units in the Painter: infantry, and the vehicles when GuardVehicles is on.</summary>
   static IEnumerable<(string Archetype, string[] Data)> GuardList() =>
@@ -365,6 +396,8 @@ internal static class Units
     ["imp_commander"] = "unit_imp_commander_default_name",
     ["imp_sentinel"] = "unit_imp_sentinel_multilas_default_name",
     ["imp_rogaldorntank"] = "unit_imp_rogaldorntank_oppressor_default_name",
+    // "Field Ordnance Battery"
+    [Ordnance] = "bdg_imp_ordnance_bombast_s1_name",
     ["nec_scarabs"] = "unit_nec_scarabs_standard_default_name",
     // "Nulpherus-1" (the unit's name).
     ["adm_tchpriestuniq"] = "unit_adm_tchpriestuniq_default_name",
@@ -812,6 +845,7 @@ internal static class Units
     }
 
     var archetypes = Archetypes();
+    OrdnanceArchetype(archetypes, lines);
     foreach (var (arche, _) in GuardUnits)
     {
       if (archetypes.TryGetValue(arche, out var named))

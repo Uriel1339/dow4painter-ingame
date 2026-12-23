@@ -18,7 +18,16 @@ namespace DoW4Painter.Freehand;
 /// text on|off | text set STRING (\n: a new line; spaces kept) | text font ID|NAME|next|prev|group [prev] | text fonts | text size PX | text rot DEG |
 /// text stamp X Y (the letters' middle there, as a click with the Text tool) | text focus on|off (the box takes or lets go
 /// of the keyboard) | text keys on|off (the game's keyboard switched off while typing) | text png (the letters as PNGs in
-/// the Freehand folder) | text status
+/// the Freehand folder) | text status |
+/// stencil on|off | stencil shapes | stencil shape ID|next|prev | stencil size PX | stencil rot DEG | stencil stretch X Y |
+/// stencil count N | stencil zone unit|part|colour | stencil mode stamp|fill|edit | stencil stamp X Y | stencil row X1 Y1 X2 Y2 |
+/// stencil repeat off|around|along|band [COPIES [even|PERCENT]] | stencil repeat X Y (a click with Repeat there) |
+/// stencil cell CM | stencil offset X Y | stencil second #hex|NAME|current|none | stencil laid surface|flat|box |
+/// stencil fill X Y (a click in Fill mode) | stencil curl|vary F | stencil seed N | stencil height F (flame band) |
+/// stencil inner NAME|current|none | stencil decal NAME|next|prev|list [TEXT]|groups|ui open|close|tab N|group N|page N|search TEXT|pick N|info|probe [NAME]|source auto|sprite|raw (the Game decal shape and its list) | stencil colour2 NAME|current|none, colour3 (a decal's second and third colour zones) | stencil select X Y (Edit's click) | stencil drag X1 Y1 X2 Y2 (Edit: move a stamp) |
+/// stencil deselect | stencil records | stencil delete|forward|back|recolour (the selected one) | stencil layout [dump] |
+/// stencil hash [ID] (checksums of a stamp's or fill's paint) | stencil cursor X Y|off (the preview held there) |
+/// stencil sheet (every shape as stencils.png) | stencil status | layers (each model's colours with their coverage)
 /// </summary>
 internal static class DevBridge
 {
@@ -29,9 +38,25 @@ internal static class DevBridge
   static float _waitUntil;
   static readonly Queue<string> Pending = new();
 
+  // A held stroke's cursor points, one per frame (hstroke).
+  static readonly Queue<Vector2> HeldPath = new();
+
   internal static void Tick()
   {
-    if (!Plugin.Cfg.DevBridge.Value || Time.unscaledTime < _next)
+    if (!Plugin.Cfg.DevBridge.Value)
+    {
+      return;
+    }
+    if (HeldPath.Count > 0)
+    {
+      Brush.MoveCursor(HeldPath.Dequeue());
+      if (HeldPath.Count == 0)
+      {
+        Brush.BridgeHeld = false;
+        Brush.Release();
+      }
+    }
+    if (Time.unscaledTime < _next)
     {
       return;
     }
@@ -47,7 +72,7 @@ internal static class DevBridge
       }
       File.Delete(CmdPath);
     }
-    while (Pending.Count > 0 && Time.unscaledTime >= _waitUntil)
+    while (Pending.Count > 0 && Time.unscaledTime >= _waitUntil && HeldPath.Count == 0)
     {
       var cmd = Pending.Dequeue();
       string result;
@@ -80,12 +105,35 @@ internal static class DevBridge
     return new(F(x), Screen.height - F(y));
   }
 
-  /// <summary>The model's bounds projected on screen (Unity pixels, origin bottom left).</summary>
+  /// <summary>The model's drawn box projected on screen (Unity pixels, origin bottom left): the boxes of the meshes
+  /// Unity draws, so a model a mod scaled after loading (God Machines' Titan at 0.25) is measured as it shows. The
+  /// model instance's own bounds were the unscaled size there: every "NN%" point fell on the same spot.</summary>
   static (Vector2 Min, Vector2 Max) ModelBox()
   {
     var cam = Game.Cam ?? throw new InvalidOperationException("no camera");
-    var m = Game.ModelInstance ?? throw new InvalidOperationException("no model");
-    var b = KingArt.Dow.Pool.ModelInstance.GetBounds(m);
+    var model = Game.Model ?? throw new InvalidOperationException("no model");
+    Bounds b = default;
+    var any = false;
+    foreach (var r in Mesh3D.Surfaces(model))
+    {
+      if (!r.enabled || !r.gameObject.activeInHierarchy || r.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly)
+      {
+        continue;
+      }
+      if (any)
+      {
+        b.Encapsulate(r.bounds);
+      }
+      else
+      {
+        b = r.bounds;
+        any = true;
+      }
+    }
+    if (!any)
+    {
+      throw new InvalidOperationException("no drawn mesh");
+    }
     var min = new Vector2(float.MaxValue, float.MaxValue);
     var max = new Vector2(float.MinValue, float.MinValue);
     for (var i = 0; i < 8; i++)
@@ -145,6 +193,25 @@ internal static class DevBridge
         return "brush " + (Brush.On ? "on" : "off");
       case "text":
         return TextCommand(cmd, a);
+      case "stencil":
+        return StencilCommand(a);
+      case "layers":
+        return Layers();
+      case "nativestyle":
+      {
+        // Dev, comparisons only: a style from its description (JSON as the painter mod's palette entries, e.g. the game's
+        // own Pattern) into the open scheme's Custom Styles and onto the parts selected in the Painter, through the
+        // painter mod's palette (reflection: Freehand doesn't reference it).
+        var type = AppDomain.CurrentDomain.GetAssemblies().Select(x => x.GetType("DoW4Painter.InGame.Palette")).FirstOrDefault(t => t != null);
+        var add = type?.GetMethod("AddBuilt", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+        if (add == null)
+        {
+          return "no painter mod palette";
+        }
+        using var doc = System.Text.Json.JsonDocument.Parse(string.Join(" ", a));
+        add.Invoke(null, new object[] { "Native pattern test", doc.RootElement.Clone() });
+        return "style sent to the painter mod's palette";
+      }
       case "color":
         return Brush.PickColor(string.Join(" ", a));
       case "size":
@@ -466,6 +533,11 @@ internal static class DevBridge
       }
       case "stats":
         return Stats();
+      case "painthash":
+        return PaintHash();
+      case "undotrim":
+        ModelPaint.TrimUndo = a.Length == 0 ? !ModelPaint.TrimUndo : a[0] == "on";
+        return ModelPaint.TrimUndo ? "undo copies keep only the changed rows" : "undo copies are whole (as before Dec 23)";
       case "overlap":
         return Overlap(int.Parse(a[0]), int.Parse(a[1]));
       case "battle":
@@ -590,6 +662,63 @@ internal static class DevBridge
       case "partbakes":
         Plugin.Cfg.PartBakes.Value = a.Length == 0 || a[0] != "off";
         return "part bakes " + Plugin.Cfg.PartBakes.Value;
+      case "endbake":
+        // endbake parts|whole: what bakes when a stroke ends on a unit of many parts (whole: as before 0.8.0)
+        Brush.EndBakeParts = a.Length == 0 || a[0] != "whole";
+        return "end of stroke bakes " + (Brush.EndBakeParts ? "the painted parts" : "the whole unit");
+      case "frames":
+        // frames S: measure frame times for S seconds; frames: the result, with what Freehand did in the slow frames
+        if (a.Length > 0)
+        {
+          FrameLog.Start(F(a[0]));
+          return "measuring " + a[0] + " s";
+        }
+        return FrameLog.Report();
+      case "hstroke":
+      {
+        // hstroke X1 Y1 X2 Y2 [FRAMES]: a held stroke, one cursor step per frame (as a hand moves a mouse), released
+        // at the end; the next commands wait for it.
+        var p0 = Screen2(a[0], a[1]);
+        var p1 = Screen2(a[2], a[3]);
+        var frames = a.Length > 4 ? int.Parse(a[4]) : 30;
+        Brush.BridgeHeld = true;
+        var said = Brush.Press(p0, false, false);
+        for (var i = 1; i <= frames; i++)
+        {
+          HeldPath.Enqueue(Vector2.Lerp(p0, p1, (float)i / frames));
+        }
+        return said;
+      }
+      case "copyscale":
+        // copyscale auto|parents|none|lossy: how a skinned mesh's copy is scaled (auto: the way that fits the drawn box)
+        Mesh3D.ScaleMode = a.Length > 0 ? a[0] : "auto";
+        Mesh3D.ForgetCopy();
+        Mesh3D.Build();
+        return "copy scale " + Mesh3D.ScaleMode + "\n" + Mesh3D.Boxes();
+      case "matinfo":
+        return Mesh3D.MatInfo();
+      case "seen":
+        // seen on|off: dabs paint only what the brush sees (on), or every surface in its ball (off, as before 0.8.0)
+        Mesh3D.SeenOn = a.Length == 0 || a[0] != "off";
+        return "dabs paint " + (Mesh3D.SeenOn ? "only the surface the brush sees" : "every surface in the brush ball");
+      case "uvoverlap":
+        return Mesh3D.UvOverlap(a.Length > 0 ? int.Parse(a[0]) : 512);
+      case "screen":
+      {
+        // screen X Y: the hit there, and where its surface point is drawn on screen (from the top left)
+        Mesh3D.Build();
+        var cam = Game.Cam ?? throw new InvalidOperationException("no camera");
+        var at = Screen2(a[0], a[1]);
+        var ray = cam.ScreenPointToRay(new Vector3(at.x, at.y, 0));
+        var h = Mesh3D.Raycast(new System.Numerics.Vector3(ray.origin.x, ray.origin.y, ray.origin.z),
+          System.Numerics.Vector3.Normalize(new System.Numerics.Vector3(ray.direction.x, ray.direction.y, ray.direction.z)));
+        if (h is not { } x)
+        {
+          return $"miss at {at.x:0},{Screen.height - at.y:0}";
+        }
+        var back = cam.WorldToScreenPoint(new Vector3(x.Pos.X, x.Pos.Y, x.Pos.Z));
+        return $"at {at.x:0},{Screen.height - at.y:0}: {x.Part.Name} (baker {(x.Part.Key == "" ? "none" : x.Part.Key[..Math.Min(8, x.Part.Key.Length)])}) tri {x.Tri} uv {x.Uv.X:0.0000},{x.Uv.Y:0.0000} dist {x.Dist:0.00} m; the point is drawn at {back.x:0},{Screen.height - back.y:0}";
+      }
       case "time":
         if (a.Length > 0 && a[0] == "reset")
         {
@@ -654,6 +783,299 @@ internal static class DevBridge
         return TextTool.Status();
     }
     return "text: on|off | set STRING | font ID | fonts | size PX | rot DEG | stamp X Y | zone unit|part|colour | clip X Y | focus on|off | keys on|off | png | status";
+  }
+
+  /// <summary>The Stencil tool without a keyboard or mouse (see the list at the top).</summary>
+  static string StencilCommand(string[] a)
+  {
+    switch (a.Length > 0 ? a[0] : "status")
+    {
+      case "on":
+      case "off":
+        Stencil.SetOn(a[0] == "on");
+        return Stencil.Status();
+      case "shapes":
+        return Stencil.ShapeList();
+      case "shape":
+        return a.Length < 2 ? Stencil.Status() : a[1] == "next" ? Stencil.StepShape(1) : a[1] == "prev" ? Stencil.StepShape(-1) : Stencil.SetShape(string.Join(" ", a.Skip(1)));
+      case "size":
+        Stencil.SetSize(F(a[1]));
+        return Stencil.Status();
+      case "rot":
+      case "angle":
+        Stencil.SetRotation(F(a[1]));
+        return Stencil.Status();
+      case "stretch":
+        Stencil.SetStretch(F(a[1]), a.Length > 2 ? F(a[2]) : Stencil.StretchY);
+        return Stencil.Status();
+      case "count":
+        Stencil.SetCount(int.Parse(a[1]));
+        return Stencil.Status();
+      case "zone":
+        return a.Length < 2 ? Stencil.StepZone()
+          : Stencil.SetZone(a[1].StartsWith("u") ? TextTool.TextZone.Unit : a[1].StartsWith("c") ? TextTool.TextZone.Colour : TextTool.TextZone.Part);
+      case "mode":
+        return Stencil.SetMode(a.Length < 2 ? Stencil.ToolMode.Stamp : a[1] == "fill" ? Stencil.ToolMode.Fill : a[1] == "edit" ? Stencil.ToolMode.Edit : Stencil.ToolMode.Stamp);
+      case "select":
+        // select X Y: Edit's click there
+        Stencil.SetMode(Stencil.ToolMode.Edit);
+        var picked = Stencil.Pick(Screen2(a[1], a[2]));
+        Stencil.Release();
+        return picked;
+      case "drag":
+        // drag X1 Y1 X2 Y2: Edit's press on a stamp, a drag in 8 steps, let go
+      {
+        Stencil.SetMode(Stencil.ToolMode.Edit);
+        var from = Screen2(a[1], a[2]);
+        var to = Screen2(a[3], a[4]);
+        var said = Stencil.Pick(from);
+        for (var i = 1; i <= 8; i++)
+        {
+          Stencil.DragNow(Vector2.Lerp(from, to, i / 8f));
+        }
+        return said + " | " + Stencil.Release();
+      }
+      case "deselect":
+        return Stencil.Deselect();
+      case "records":
+        return RecordsText();
+      case "delete":
+        return Stencil.DeleteSelected();
+      case "forward":
+        return Stencil.ReorderSelected(1);
+      case "back":
+        return Stencil.ReorderSelected(-1);
+      case "recolour":
+      case "recolor":
+        return Stencil.BrushOnSelected();
+      case "decal":
+      {
+        // decal NAME|next|prev|list [TEXT]|info: the Game decal shape's decal
+        var what = a.Length > 1 ? string.Join(" ", a.Skip(1)) : "next";
+        if (what.StartsWith("list"))
+        {
+          var filter = what.Length > 4 ? what[4..].Trim() : "";
+          return string.Join("\n", GameDecals.List().Where(x => filter == "" || x.Pattern.Contains(filter, StringComparison.OrdinalIgnoreCase)).Select(x => $"{x.Pattern} | {x.Name}"));
+        }
+        if (what.StartsWith("ui"))
+        {
+          // decal ui open|close|tab N|group N|page N|search TEXT|pick N|state: the decal list on the Stencil panel
+          return Hud.DecalListDev(what.Length > 2 ? what[2..].Trim() : "state");
+        }
+        if (what == "groups")
+        {
+          return string.Join("\n", GameDecals.Tabs.Select((t, i) => $"{t}: " + string.Join(", ", GameDecals.Groups(i).Select(g => $"{g.Name} {g.Patterns.Count}"))));
+        }
+        if (what == "info")
+        {
+          return Stencil.DecalPattern == "" ? "no decal picked" : GameDecals.Describe(Stencil.DecalPattern);
+        }
+        if (what.StartsWith("probe"))
+        {
+          // decal probe [NAME]: the decal bake's texture slots, what each decal on the Painter's models has bound, and
+          // every copy of the picture
+          return GameDecals.Probe(what.Length > 5 ? what[5..].Trim() : Stencil.DecalPattern);
+        }
+        if (what.StartsWith("source"))
+        {
+          // decal source auto|sprite|raw: the largest copy of the picture, or the UI sprite (raw: unsharpened; comparisons)
+          GameDecals.SourceMode = what.EndsWith("sprite") ? "sprite" : what.EndsWith("raw") ? "raw" : "auto";
+          return "decal pictures from: " + GameDecals.SourceMode;
+        }
+        return what == "next" ? Stencil.StepDecal(1) : what == "prev" ? Stencil.StepDecal(-1) : Stencil.SetDecal(what);
+      }
+      case "curl":
+        Stencil.SetFlame(curl: F(a[1]));
+        return Stencil.Status();
+      case "vary":
+        Stencil.SetFlame(variation: F(a[1]));
+        return Stencil.Status();
+      case "seed":
+        Stencil.SetFlame(seed: int.Parse(a[1]));
+        return Stencil.Status();
+      case "height":
+        Stencil.SetFlame(height: F(a[1]));
+        return Stencil.Status();
+      case "inner":
+        return Stencil.SetInner(a.Length < 2 ? "none" : string.Join(" ", a.Skip(1)));
+      case "colour2":
+      case "color2":
+        // colour2 NAME|#hex|current|none: a game decal's second colour zone (none: as colour 1)
+        return Stencil.SetZoneColour(2, a.Length < 2 ? "none" : string.Join(" ", a.Skip(1)));
+      case "colour3":
+      case "color3":
+        return Stencil.SetZoneColour(3, a.Length < 2 ? "none" : string.Join(" ", a.Skip(1)));
+      case "laid":
+        return Stencil.SetLaid(a.Length < 2 ? Stencil.LaidKind.Surface : a[1] == "flat" ? Stencil.LaidKind.Flat : a[1] == "box" ? Stencil.LaidKind.Box : Stencil.LaidKind.Surface);
+      case "layout":
+        return StampRecords.Selected is { } ls && StampRecords.SelPaint is { } lm ? a.Length > 1 && a[1] == "dump" ? StampRecords.LayoutDump(lm, ls) : StampRecords.LayoutInfo(lm, ls) : "select a stamp or fill first";
+      case "hash":
+        return RecordHash(a.Length > 1 ? int.Parse(a[1]) : 0);
+      case "stamp":
+        return Stencil.StampAt(Screen2(a[1], a[2]));
+      case "row":
+        return Stencil.StampRow(Screen2(a[1], a[2]), Screen2(a[3], a[4]));
+      case "repeat":
+        // repeat off|around|along [COPIES [even|PERCENT]]: the panel's Repeat; repeat X Y: a click with it there
+        if (a.Length >= 3 && float.TryParse(a[1], System.Globalization.NumberStyles.Float, CultureInfo.InvariantCulture, out _) && float.TryParse(a[2], System.Globalization.NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+        {
+          return Stencil.StampRepeat(Screen2(a[1], a[2]));
+        }
+        Stencil.Repeat = a.Length < 2 ? Stencil.Repeat : a[1].StartsWith("ar") ? Stencil.RepeatKind.Around : a[1].StartsWith("al") ? Stencil.RepeatKind.Along : a[1].StartsWith("b") && Stencil.Shape.Flame ? Stencil.RepeatKind.Band : Stencil.RepeatKind.Off;
+        if (a.Length > 2)
+        {
+          Stencil.SetCopies(int.Parse(a[2]));
+        }
+        if (a.Length > 3)
+        {
+          Stencil.SetSpacing(a[3] == "even" ? null : F(a[3].TrimEnd('%')) / 100f);
+        }
+        return Stencil.Status();
+      case "cell":
+        Stencil.SetCell(F(a[1]));
+        return Stencil.Status();
+      case "offset":
+        Stencil.SetOffset(F(a[1]), a.Length > 2 ? F(a[2]) : Stencil.OffsetY);
+        return Stencil.Status();
+      case "second":
+        return Stencil.SetSecond(a.Length < 2 ? "none" : string.Join(" ", a.Skip(1)));
+      case "proj":
+        return Stencil.SetLaid(a.Length > 1 && a[1] == "box" ? Stencil.LaidKind.Box : a.Length > 1 && a[1] == "flat" ? Stencil.LaidKind.Flat : Stencil.LaidKind.Surface);
+      case "fill":
+        return Stencil.Fill(Screen2(a[1], a[2]));
+      case "cursor":
+        Stencil.DevCursor = a.Length < 3 || a[1] == "off" ? null : Screen2(a[1], a[2]);
+        return "preview at " + (Stencil.DevCursor is { } c ? $"{c.x:0},{Screen.height - c.y:0} from the top left" : "the mouse");
+      case "sheet":
+        return Stencil.SaveSheet();
+      case "status":
+        return Stencil.Status();
+    }
+    return "stencil: on|off | shapes | shape ID|next|prev | size PX | rot DEG | stretch X Y | count N | zone unit|part|colour | mode stamp|fill|edit | stamp X Y | row X1 Y1 X2 Y2 | repeat off|around|along|band [COPIES [even|PCT]] | repeat X Y | cell CM | offset X Y | second #hex|NAME|current|none | laid surface|flat|box | fill X Y | curl V | vary V | seed N | height V | inner NAME|current|none | colour2 NAME|none | colour3 NAME|none | decal NAME|ui ...|groups | select X Y | drag X1 Y1 X2 Y2 | deselect | records | delete | forward | back | recolour | layout | hash [ID] | cursor X Y|off | sheet | status";
+  }
+
+  /// <summary>One hash of the paint of the scheme on show (each model's colours that hold paint, their coverage, its
+  /// stamps and fills), to check that undo all puts the paint back; colours left empty are not counted. Also the undo
+  /// and redo steps and the memory the undo copies take.</summary>
+  static string PaintHash()
+  {
+    using var sha = System.Security.Cryptography.SHA256.Create();
+    var models = 0;
+    long texels = 0;
+    void Add(string t)
+    {
+      var b = System.Text.Encoding.UTF8.GetBytes(t + "\n");
+      sha.TransformBlock(b, 0, b.Length, null, 0);
+    }
+    var lines = new List<string>();
+    foreach (var mp in Store.InMemory.Where(m => m.Scheme == Game.SchemeId).OrderBy(m => m.Model, StringComparer.Ordinal))
+    {
+      var layers = mp.Layers.Where(l => Store.AnyPaint(l.Cov)).ToList();
+      if (layers.Count == 0 && mp.Records.Count == 0)
+      {
+        continue;
+      }
+      models++;
+      Add($"{mp.Model} {mp.Size} {mp.Records.Count}");
+      long n = 0;
+      foreach (var l in layers)
+      {
+        Add($"{l.R},{l.G},{l.B} {l.Metal} {l.Kind} {l.Record}");
+        sha.TransformBlock(l.Cov, 0, l.Cov.Length, null, 0);
+        foreach (var v in l.Cov)
+        {
+          if (v != 0)
+          {
+            n++;
+          }
+        }
+      }
+      texels += n;
+      lines.Add($"  {mp.ModelName}: {layers.Count} colour(s) with paint, {n} texels, {mp.Records.Count} stamp(s)/fill(s), size {mp.Size}");
+    }
+    sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+    var hex = string.Concat(sha.Hash!.Take(8).Select(x => x.ToString("x2")));
+    lines.Insert(0, $"paint hash {(models == 0 ? "none" : hex)}: {models} model(s) with paint, {texels} texels; undo {Store.UndoCount} steps ({Store.UndoBytes / 1048576.0:0.0} MB), redo {Store.RedoCount}, let go {Store.LetGo}");
+    return string.Join("\n", lines);
+  }
+
+  /// <summary>The stamps and fills of every model on show: id, what, colours, zone and layers (* eroded by the brush).</summary>
+  static string RecordsText()
+  {
+    var lines = new List<string>();
+    foreach (var mp in Store.InMemory.Where(m => m.Scheme == Game.SchemeId && m.Records.Count > 0))
+    {
+      lines.Add($"{mp.ModelName} ({mp.Model}), size {mp.Size}, {mp.Layers.Count} layers:");
+      lines.Add(StampRecords.Describe(mp));
+    }
+    return lines.Count == 0 ? "no stamps or fills in this scheme" : string.Join("\n", lines);
+  }
+
+  /// <summary>A checksum of a record's paint (the selected one, or #ID on the selected model or the last placed one's
+  /// model): the same fill made from other camera angles must give the same numbers.</summary>
+  static string RecordHash(int id)
+  {
+    var mp = StampRecords.SelPaint ?? StampRecords.LastPlaced.Mp;
+    if (mp == null)
+    {
+      return "no model: select or place a stamp or fill first";
+    }
+    // After a load or Discard the model's paint is a new object: the live one by its scheme and model.
+    mp = Store.Get(mp.Scheme, mp.Model, false) ?? mp;
+    if (id == 0)
+    {
+      id = StampRecords.Selected?.Id ?? StampRecords.LastPlaced.Id;
+    }
+    var lines = new List<string>();
+    foreach (var l in mp.Layers.Where(l => l.Record == id))
+    {
+      ulong h = 1469598103934665603;
+      long sum = 0;
+      var n = 0;
+      foreach (var v in l.Cov)
+      {
+        h = (h ^ v) * 1099511628211;
+        if (v > 0)
+        {
+          n++;
+          sum += v;
+        }
+      }
+      lines.Add($"#{id} part {l.RecordPart} {l.Hex}: hash {h:X16}, {n} texels, mean {(n > 0 ? sum / (double)n : 0):0.0}");
+    }
+    return lines.Count == 0 ? $"no layers of #{id} on {mp.ModelName}" : string.Join("\n", lines);
+  }
+
+  /// <summary>Per model on show: its colours in layer order, with kind, metal, techniques and the texels each covers.</summary>
+  static string Layers()
+  {
+    var lines = new List<string>();
+    foreach (var b in Game.Bakers())
+    {
+      var mp = Store.Get(Game.SchemeId, b.AssetGUID ?? "", false);
+      if (mp == null)
+      {
+        lines.Add($"{b._modelData?.name}: no paint");
+        continue;
+      }
+      lines.Add($"{b._modelData?.name}: size {mp.Size}, {mp.Layers.Count} colours{(mp.Unsaved ? ", unsaved" : "")}");
+      for (var k = 0; k < mp.Layers.Count; k++)
+      {
+        var l = mp.Layers[k];
+        long sum = 0;
+        var n = 0;
+        foreach (var v in l.Cov)
+        {
+          if (v > 0)
+          {
+            n++;
+            sum += v;
+          }
+        }
+        lines.Add($"  [{k}] {l.Hex} {l.Kind.ToString().ToLowerInvariant()}{(l.Metal ? " metal" : "")} '{l.Name}' ({l.Techniques}): {n} texels, coverage sum {sum / 255}");
+      }
+    }
+    return string.Join("\n", lines);
   }
 
   static string Status()

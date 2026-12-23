@@ -489,26 +489,21 @@ internal static partial class Studio
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeManagerViewModel), nameof(ArmyPainterSchemeManagerViewModel.DeleteScheme))]
     static void ListDelete(string __0) => Deleted(__0, "scheme list");
 
-    // The three below read the game's scheme view models, and only while the Painter is open (a delete is a click
-    // there). Loading a battle, the game clears its scheme list through DeleteThisScheme with view models whose
-    // scheme data pointer is already invalid: reading it was an access violation in .NET code, which ends the game
-    // (0.9.5-0.10.0: campaign and multiplayer battles crashed at the start; GreyMagno and Andreas, Dec 14; the
-    // runtime's last words named CollectionDelete -> get__schemeData -> il2cpp_object_get_class).
+    // The two below read the game's scheme view models, and only while the Painter is open (a delete is a click
+    // there). Loading a battle, the game clears its scheme list through ArmyPainterSchemesCollection.DeleteThisScheme
+    // with view models whose scheme data pointer is already invalid: reading it was an access violation in .NET code,
+    // which ends the game (0.9.5-0.10.0: campaign and multiplayer battles crashed at the start; GreyMagno and Andreas,
+    // Dec 14; the runtime's last words named CollectionDelete -> get__schemeData -> il2cpp_object_get_class).
+    // No hook on DeleteThisScheme any more (Dec 23): its native code is shared with UIElements.BaseListViewController.
+    // RaiseItemsAdded and ParticleEffectPoolVFX.<CreateNewInstanceHandler>b__19_0 (GameAssembly 0x644dc0, a bare
+    // delegate call), so the prefix also ran for list adds and pooled effects with other objects as its argument, the
+    // same junk read. Deletes are caught by ListDelete (the only hook the logs ever saw catch one) and the two below.
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeManagerViewModel), nameof(ArmyPainterSchemeManagerViewModel.OnDeleteScheme))]
     static void TileDelete(Assets.Code.UI.com.kingart.dow.ui.ArmyPainter.ArmyPainterSchemeViewModel __0)
     {
       if (Driver.PainterOpen)
       {
         Deleted(__0?._schemeData?.Identifier, "scheme tile");
-      }
-    }
-
-    [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemesCollection), nameof(ArmyPainterSchemesCollection.DeleteThisScheme))]
-    static void CollectionDelete(Assets.Code.UI.com.kingart.dow.ui.ArmyPainter.ArmyPainterSchemeViewModel __0)
-    {
-      if (Driver.PainterOpen)
-      {
-        Deleted(__0?._schemeData?.Identifier, "scheme collection");
       }
     }
 
@@ -592,6 +587,22 @@ internal static partial class Studio
           Plugin.Logger.LogInfo($"Decals: {id} still there 2 minutes after its delete was asked for (not confirmed?); its record stays (dropped at the next start if its file is gone)");
         }
       }
+    }
+
+    /// <summary>Neither on the game's list nor saved on disk: deleted (or never saved). EditWatch asks before it puts
+    /// an unsaved edit back.</summary>
+    internal static bool SchemeGone(string id) =>
+      Painter?.ArmyPainterSchemeService?.GetCustomScheme(id) == null && !SchemeFileExists(id);
+
+    /// <summary>A scheme deleted while it was being edited: its record goes now (it may be gone already).</summary>
+    internal static void DropDeleted(string id)
+    {
+      lock (Gone)
+      {
+        Gone.Remove(id);
+        Deleting.Remove(id);
+      }
+      Drop(id);
     }
 
     static void Drop(string id)
@@ -1400,19 +1411,21 @@ internal static partial class Studio
     // Multiplayer (Andreas, Dec 12: rumours of bans for custom decals in multiplayer): the mod's decal changes never reach
     // other players or multiplayer battles. A scheme the game packs for the lobby is packed again without them (Packed);
     // schemes unpacked from the lobby or for a multiplayer battle get none laid (_foreign); a multiplayer battle builds
-    // its units' decals without them (Building, DecalFinish.Built).
+    // its units' decals without them (Building, DecalFinish.Built). Dec 22: [Multiplayer] Painter on (the Mods in
+    // multiplayer menu) lets the battle build them on this PC; packing and unpacking for other players stay as they are.
     static int _foreign;
     static bool _packing;
     static bool _toldMultiplayer;
 
-    /// <summary>No decal changes now: a multiplayer battle, or a scheme being packed or unpacked for other players.</summary>
+    /// <summary>No decal changes now: a multiplayer battle (unless [Multiplayer] Painter is on), or a scheme being packed
+    /// or unpacked for other players (always).</summary>
     internal static bool Off()
     {
       if (_foreign > 0 || _packing)
       {
         return true;
       }
-      if (!SchemeExtras.BattleHook.Multiplayer)
+      if (!SchemeExtras.BattleHook.Stock)
       {
         return false;
       }

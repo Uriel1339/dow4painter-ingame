@@ -46,6 +46,7 @@ internal sealed class ModelMaps
     {
       return m;
     }
+    var watch = System.Diagnostics.Stopwatch.StartNew();
     try
     {
       m = new ModelMaps { Size = size };
@@ -69,6 +70,7 @@ internal sealed class ModelMaps
         }
       }
       Cache[guid] = m;
+      FrameLog.Add("masks read", watch.Elapsed.TotalMilliseconds);
       Plugin.Logger.LogInfo($"Freehand: masks of {md.name} read ({size} px; region {(region != null)}, effect {(effect != null)})");
       return m;
     }

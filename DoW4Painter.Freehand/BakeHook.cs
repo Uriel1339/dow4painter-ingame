@@ -148,6 +148,7 @@ internal static class BakeHook
       {
         LastMs = (Stopwatch.GetTimestamp() - _start) * 1000.0 / Stopwatch.Frequency;
         MaxMs = Math.Max(MaxMs, LastMs);
+        FrameLog.Add("baker drawn", LastMs);
       }
     });
   }
@@ -438,6 +439,25 @@ internal static class BakeHook
     }
     // The marker itself never draws.
     return false;
+  }
+
+  /// <summary>A decal just set up its draw: what it bound (the game's own copy of its picture, for Game decal stamps).</summary>
+  [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterBrushDecal), nameof(ArmyPainterBrushDecal.Render))]
+  static void DecalRendered(ArmyPainterBrushDecal __instance)
+  {
+    // Dev only (the probe for a bigger copy than the Painter's sprite found none, Dec 22): nothing per draw otherwise.
+    if (!Plugin.Cfg.DevBridge.Value)
+    {
+      return;
+    }
+    try
+    {
+      GameDecals.Rendered(__instance);
+    }
+    catch
+    {
+      // Only a record for the stencil tool: never in the bake's way.
+    }
   }
 
   static int Remove(Il2CppSystem.Collections.Generic.List<IModelTextureModifier<ArmyPainterModelBaker>>? stack)

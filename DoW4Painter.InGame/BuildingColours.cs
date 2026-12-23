@@ -98,9 +98,8 @@ internal static class BuildingColours
 
   static bool On => Plugin.Cfg.BuildingColours.Value;
 
-  /// <summary>Multiplayer battles keep every building as the game draws it (as RollCage).</summary>
-  static bool Blocked =>
-    SchemeExtras.BattleHook.Multiplayer || KingArt.BattleLib.Battle.Instance != null && KingArt.BattleLib.Battle.IsMultiplayerGame;
+  /// <summary>Multiplayer battles keep every building as the game draws it (as RollCage), unless [Multiplayer] Painter is on.</summary>
+  static bool Blocked => SchemeExtras.BattleHook.Stock;
 
   static string Key(int part, int slot) => Prefix + PartKeys[part] + "." + SlotKeys[slot];
 

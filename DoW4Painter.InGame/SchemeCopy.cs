@@ -213,6 +213,8 @@ internal static class SchemeCopy
     _pending = null;
     try
     {
+      // Not a redeem: a redeem code still waiting (a failed one) mustn't lay its site extras on the copy.
+      Studio.DecalShare.ForgetRedeem();
       vm!.OnSchemeDownloaded(p.Copy);
       var units = Studio.DecalStore.Copy(p.From, to);
       SchemeExtras.Copy(p.From, to);

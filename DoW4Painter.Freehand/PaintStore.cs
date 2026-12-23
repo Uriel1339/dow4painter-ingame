@@ -28,6 +28,14 @@ internal sealed class PaintLayer
   public Texture2D? Tex;
   public string TexFormat = "";
   public bool Dirty = true;
+  /// <summary>The stamp or fill (StampRecord.Id) this layer draws, 0 for brush paint. A record's layers are made again
+  /// from it when it changes; brush strokes never paint into them (FindOrAdd skips them).</summary>
+  public int Record;
+  /// <summary>Which of its record's colours: 0 the first, 1 the second.</summary>
+  public int RecordPart;
+  /// <summary>A brush stroke or the eraser covered part of this record layer since it was made (kept when the record
+  /// is made again: StampRecords).</summary>
+  public bool Eroded;
 
   public PaintLayer(byte r, byte g, byte b, int size)
   {
@@ -72,6 +80,11 @@ internal sealed class StrokeStyle
   public bool Protect;
   /// <summary>A decal's colour zone (0..255 per texel) the stroke keeps to; null: no decal limit.</summary>
   public byte[]? Zone;
+  /// <summary>The model Zone belongs to ("": any; a selected stamp's area keeps to its own model).</summary>
+  public string ZoneModel = "";
+  /// <summary>A record (stamp or fill) whose layers Protect leaves open (the selected stamp the brush paints inside), 0:
+  /// none.</summary>
+  public int SpareRecord;
   /// <summary>The stroke paints on the decals (its layers are drawn after them) and leaves the paint under them alone.</summary>
   public bool OnDecal;
   /// <summary>What the stroke lays down: paint, a transparent tint or varnish.</summary>
@@ -83,6 +96,9 @@ internal sealed class StrokeStyle
   /// <summary>The technique and the colour's name (paints-used list).</summary>
   public string Technique = "";
   public string ColourName = "";
+
+  /// <summary>A copy (Fill with pattern paints its two colours with one style).</summary>
+  public StrokeStyle Copy() => (StrokeStyle)MemberwiseClone();
 }
 
 /// <summary>The paint of one model asset in one scheme: its colours in painting order (later ones on top).</summary>
@@ -104,6 +120,9 @@ internal sealed class ModelPaint
   internal Texture2D? PrimerTex;
   internal bool PrimerDirty = true;
   public readonly List<PaintLayer> Layers = new();
+  /// <summary>Stamps and fills kept as objects (StampRecords): what they are and where; their paint is in the layers
+  /// with their Id.</summary>
+  public readonly List<StampRecord> Records = new();
   public bool Unsaved;
   internal Stroke? Current;
   /// <summary>The model's part and effect masks, when known (needed for part limits and technique masks).</summary>
@@ -123,6 +142,8 @@ internal sealed class ModelPaint
     public int LayersBefore;
     public int Target;
     public StrokeStyle Style = new();
+    /// <summary>Per layer: Protect leaves it open (the selected stamp's layers); null: none.</summary>
+    public bool[]? Spare;
   }
 
   public int FindOrAdd(byte r, byte g, byte b) => FindOrAdd(r, g, b, LayerKind.Paint, false);
@@ -135,18 +156,19 @@ internal sealed class ModelPaint
   /// Tint and varnish go over everything painted so far: the last layer if it is the same, else a new one on top.</summary>
   public int FindOrAdd(byte r, byte g, byte b, LayerKind kind, bool onDecal, bool metal, float smooth)
   {
+    // A stamp's or fill's own layers (Record) never take brush paint.
     if (kind == LayerKind.Paint)
     {
       for (var i = 0; i < Layers.Count; i++)
       {
         var l = Layers[i];
-        if (l.Kind == LayerKind.Paint && l.OnDecal == onDecal && l.R == r && l.G == g && l.B == b && l.Metal == metal && SameSheen(l.Smooth, smooth))
+        if (l.Record == 0 && l.Kind == LayerKind.Paint && l.OnDecal == onDecal && l.R == r && l.G == g && l.B == b && l.Metal == metal && SameSheen(l.Smooth, smooth))
         {
           return i;
         }
       }
     }
-    else if (Layers.Count > 0 && Layers[^1] is var last && last.Kind == kind && last.OnDecal == onDecal
+    else if (Layers.Count > 0 && Layers[^1] is var last && last.Record == 0 && last.Kind == kind && last.OnDecal == onDecal
       && (kind == LayerKind.Gloss ? SameSheen(last.Smooth, smooth) : last.R == r && last.G == g && last.B == b))
     {
       return Layers.Count - 1;
@@ -179,6 +201,11 @@ internal sealed class ModelPaint
     {
       pre[k] = k < before ? (byte[])Layers[k].Cov.Clone() : null;
     }
+    bool[]? spare = null;
+    if (style.SpareRecord != 0 && Layers.Any(l => l.Record == style.SpareRecord))
+    {
+      spare = Layers.Select(l => l.Record == style.SpareRecord).ToArray();
+    }
     Current = new Stroke
     {
       W = new byte[Size * Size],
@@ -187,6 +214,7 @@ internal sealed class ModelPaint
       LayersBefore = before,
       Target = target,
       Style = style,
+      Spare = spare,
     };
   }
 
@@ -196,7 +224,7 @@ internal sealed class ModelPaint
     return t * t * (3 - 2 * t);
   }
 
-  static float Hash(int x, int y, int seed)
+  internal static float Hash(int x, int y, int seed)
   {
     unchecked
     {
@@ -231,15 +259,28 @@ internal sealed class ModelPaint
     {
       return 1;
     }
-    if (st.Zone != null && (i >= st.Zone.Length || st.Zone[i] == 0))
+    if (st.Zone != null && (i >= st.Zone.Length || st.Zone[i] == 0 || (st.ZoneModel != "" && st.ZoneModel != Model)))
     {
       return 2;
     }
     if (st.Protect && s.Target >= 0)
     {
-      for (var k = 0; k < s.Pre.Length; k++)
+      var spare = s.Spare;
+      // Inside the selected stamp: what lies under it is hidden by it there; only paint over it protects.
+      var from = 0;
+      if (spare != null)
       {
-        if (k != s.Target && s.Pre[k] is { } p && p[i] > 40)
+        for (var k = 0; k < spare.Length && k < s.Pre.Length; k++)
+        {
+          if (spare[k] && s.Pre[k] is { } sp && sp[i] > 40)
+          {
+            from = Math.Max(from, k + 1);
+          }
+        }
+      }
+      for (var k = from; k < s.Pre.Length; k++)
+      {
+        if (k != s.Target && (spare == null || k >= spare.Length || !spare[k]) && s.Pre[k] is { } p && p[i] > 40)
         {
           return 2;
         }
@@ -317,7 +358,13 @@ internal sealed class ModelPaint
       {
         continue;
       }
-      Layers[k].Cov[i] = (byte)(v + 0.5f);
+      var nv = (byte)(v + 0.5f);
+      var lk = Layers[k];
+      if (lk.Record != 0 && k != s.Target && nv != lk.Cov[i])
+      {
+        lk.Eroded = true;
+      }
+      lk.Cov[i] = nv;
     }
     return 0;
   }
@@ -402,7 +449,55 @@ internal sealed class ModelPaint
   {
     var s = Current;
     Current = null;
-    return s == null ? null : new Store.UndoPart(this, s.Pre, s.LayersBefore);
+    if (s == null)
+    {
+      return null;
+    }
+    // The undo copy keeps only what the stroke changed: nothing of a colour it left as it was, and of the others the
+    // rows from the first changed one to the last. A whole copy of every colour of every model a stroke reached filled
+    // the 192 MB budget in about 5 strokes on God Machines' Titan (Dec 23), and undo then lost the oldest strokes.
+    var from = new int[s.Pre.Length];
+    for (var k = 0; TrimUndo && k < s.Pre.Length && k < Layers.Count; k++)
+    {
+      if (s.Pre[k] is not { } pre || pre.Length != Size * Size || Layers[k].Cov.Length != pre.Length)
+      {
+        continue;
+      }
+      var (y0, y1) = ChangedRows(pre, Layers[k].Cov, Size);
+      if (y0 < 0)
+      {
+        s.Pre[k] = null;
+      }
+      else if (y1 - y0 + 1 < Size)
+      {
+        s.Pre[k] = pre.AsSpan(y0 * Size, (y1 - y0 + 1) * Size).ToArray();
+        from[k] = y0;
+      }
+    }
+    return new Store.UndoPart(this, s.Pre, s.LayersBefore, null, from);
+  }
+
+  /// <summary>Undo copies keep only the changed rows (dev bridge "undotrim off": whole copies, as before Dec 23).</summary>
+  internal static bool TrimUndo = true;
+
+  /// <summary>The first and last rows where two square maps differ; (-1, -1) when they are the same.</summary>
+  static (int, int) ChangedRows(byte[] a, byte[] b, int size)
+  {
+    var y0 = 0;
+    while (y0 < size && a.AsSpan(y0 * size, size).SequenceEqual(b.AsSpan(y0 * size, size)))
+    {
+      y0++;
+    }
+    if (y0 == size)
+    {
+      return (-1, -1);
+    }
+    var y1 = size - 1;
+    while (y1 > y0 && a.AsSpan(y1 * size, size).SequenceEqual(b.AsSpan(y1 * size, size)))
+    {
+      y1--;
+    }
+    return (y0, y1);
   }
 
   public void Clear()
@@ -412,6 +507,7 @@ internal sealed class ModelPaint
       l.Dispose();
     }
     Layers.Clear();
+    Records.Clear();
     Unsaved = true;
   }
 }
@@ -531,6 +627,8 @@ internal static class Store
     /// <summary>grey (also when missing), black, white, zenithal, slapchop.</summary>
     public string PrimerKind { get; set; } = "grey";
     public List<LayerData> Layers { get; set; } = new();
+    /// <summary>Stamps and fills kept as objects (absent in older saves; older Freehand reads their layers as paint).</summary>
+    public List<StampRecord>? Records { get; set; }
   }
 
   sealed class LayerData
@@ -546,6 +644,10 @@ internal static class Store
     public bool OnDecal { get; set; }
     /// <summary>Sheen 0..1 (varnish: gloss, satin, matte; paint: the brush's sheen); absent: the coat's own.</summary>
     public float? Smooth { get; set; }
+    /// <summary>The stamp or fill this layer draws (StampRecord.Id); absent or 0: brush paint.</summary>
+    public int Record { get; set; }
+    public int RecordPart { get; set; }
+    public bool Eroded { get; set; }
   }
 
   static ModelPaint? Load(string scheme, string model)
@@ -582,7 +684,7 @@ internal static class Store
           continue;
         }
         var c = ParseHex(l.Color);
-        var layer = new PaintLayer(c.r, c.g, c.b, d.Size) { Metal = l.Metal, Kind = l.Kind == "tint" ? LayerKind.Tint : l.Kind == "gloss" ? LayerKind.Gloss : LayerKind.Paint, Name = l.Name ?? "", Techniques = l.Techniques ?? "", OnDecal = l.OnDecal, Smooth = l.Smooth ?? -1 };
+        var layer = new PaintLayer(c.r, c.g, c.b, d.Size) { Metal = l.Metal, Kind = l.Kind == "tint" ? LayerKind.Tint : l.Kind == "gloss" ? LayerKind.Gloss : LayerKind.Paint, Name = l.Name ?? "", Techniques = l.Techniques ?? "", OnDecal = l.OnDecal, Smooth = l.Smooth ?? -1, Record = l.Record, RecordPart = l.RecordPart, Eroded = l.Eroded };
         // The file shows the UV layout the usual way up (v grows upwards).
         for (var y = 0; y < h; y++)
         {
@@ -590,7 +692,17 @@ internal static class Store
         }
         mp.Layers.Add(layer);
       }
-      Plugin.Logger.LogInfo($"Freehand: loaded {mp.Layers.Count} colours for {mp.ModelName} ({model}) in scheme {scheme}");
+      if (d.Records != null)
+      {
+        mp.Records.AddRange(d.Records);
+      }
+      // A record without layers (a damaged save) is dropped; layers of a record not listed are plain paint.
+      mp.Records.RemoveAll(r => mp.Layers.All(l => l.Record != r.Id));
+      foreach (var l in mp.Layers.Where(l => l.Record != 0 && mp.Records.All(r => r.Id != l.Record)))
+      {
+        l.Record = 0;
+      }
+      Plugin.Logger.LogInfo($"Freehand: loaded {mp.Layers.Count} colours{(mp.Records.Count > 0 ? $" ({mp.Records.Count} stamps and fills)" : "")} for {mp.ModelName} ({model}) in scheme {scheme}");
       return mp;
     }
     catch (Exception e)
@@ -608,16 +720,40 @@ internal static class Store
   internal static int Saving => _saving;
 
   /// <summary>Copies the paint now and writes it on a worker thread, one save at a time, each file replaced whole.</summary>
+  /// <summary>Any texel painted: 8 at a time (a LINQ Any over a 4096 layer took tens of milliseconds at each stroke's
+  /// end on the Titan's many layers).</summary>
+  internal static bool AnyPaint(byte[] cov)
+  {
+    var words = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>(cov.AsSpan());
+    foreach (var w in words)
+    {
+      if (w != 0)
+      {
+        return true;
+      }
+    }
+    for (var i = words.Length * 8; i < cov.Length; i++)
+    {
+      if (cov[i] != 0)
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+
   internal static void Save(ModelPaint mp)
   {
     var dir = Dir(mp.Scheme, mp.Model);
-    // Blank colours (cleared or erased) aren't written.
-    var kept = mp.Layers.Where(l => l.Cov.Any(b => b != 0)).Select(l => (l.Hex, l.Metal, Kind: l.Kind.ToString().ToLowerInvariant(), l.Name, l.Techniques, l.OnDecal, l.Smooth, Cov: (byte[])l.Cov.Clone())).ToList();
-    var d = new FileData { Scheme = mp.Scheme, Model = mp.Model, ModelName = mp.ModelName, VertexCount = mp.VertexCount, UvChannel = Plugin.Cfg.UvChannel.Value, Size = mp.Size, Primer = mp.Primer, PrimerKind = mp.PrimerKind };
+    // Blank colours (cleared or erased) aren't written; a stamp's or fill's are (they keep its place in the order).
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    var kept = mp.Layers.Where(l => l.Record != 0 || AnyPaint(l.Cov)).Select(l => (l.Hex, l.Metal, Kind: l.Kind.ToString().ToLowerInvariant(), l.Name, l.Techniques, l.OnDecal, l.Smooth, Cov: (byte[])l.Cov.Clone(), l.Record, l.RecordPart, l.Eroded)).ToList();
+    var d = new FileData { Scheme = mp.Scheme, Model = mp.Model, ModelName = mp.ModelName, VertexCount = mp.VertexCount, UvChannel = Plugin.Cfg.UvChannel.Value, Size = mp.Size, Primer = mp.Primer, PrimerKind = mp.PrimerKind, Records = mp.Records.Count > 0 ? mp.Records.Select(r => r.Clone()).ToList() : null };
     var primerCov = mp.Primer && mp.PrimerCov != null ? (byte[])mp.PrimerCov.Clone() : null;
     var size = mp.Size;
     mp.Unsaved = false;
     NameIndex.Remove(mp.Scheme);
+    FrameLog.Add("save copy", watch.Elapsed.TotalMilliseconds);
     Interlocked.Increment(ref _saving);
     Task.Run(() =>
     {
@@ -639,7 +775,7 @@ internal static class Store
     });
   }
 
-  static void Write(string dir, FileData d, List<(string Hex, bool Metal, string Kind, string Name, string Techniques, bool OnDecal, float Smooth, byte[] Cov)> kept, int size, byte[]? primerCov)
+  static void Write(string dir, FileData d, List<(string Hex, bool Metal, string Kind, string Name, string Techniques, bool OnDecal, float Smooth, byte[] Cov, int Record, int RecordPart, bool Eroded)> kept, int size, byte[]? primerCov)
   {
     if (kept.Count == 0 && !d.Primer)
     {
@@ -661,7 +797,7 @@ internal static class Store
       var file = $"layer{i}.png";
       Png.WriteGray(Path.Combine(dir, file + ".tmp"), flipped, size, size);
       File.Move(Path.Combine(dir, file + ".tmp"), Path.Combine(dir, file), true);
-      d.Layers.Add(new LayerData { Color = kept[i].Hex, Metal = kept[i].Metal, Kind = kept[i].Kind, Name = kept[i].Name, Techniques = kept[i].Techniques, OnDecal = kept[i].OnDecal, Smooth = kept[i].Smooth >= 0 ? kept[i].Smooth : null, File = file });
+      d.Layers.Add(new LayerData { Color = kept[i].Hex, Metal = kept[i].Metal, Kind = kept[i].Kind, Name = kept[i].Name, Techniques = kept[i].Techniques, OnDecal = kept[i].OnDecal, Smooth = kept[i].Smooth >= 0 ? kept[i].Smooth : null, File = file, Record = kept[i].Record, RecordPart = kept[i].RecordPart, Eroded = kept[i].Eroded });
     }
     var primerPng = Path.Combine(dir, "primer.png");
     if (primerCov != null)
@@ -737,7 +873,45 @@ internal static class Store
 
   // --- Undo ---
 
-  internal sealed record UndoPart(ModelPaint Paint, byte[]?[] Pre, int LayersBefore);
+  /// <summary>One model's paint before a change. Pre: per colour its coverage before (null: the change left it as it
+  /// was), whole or, from a stroke, only rows From[k] onward (shorter than the whole map; the rest was not changed).</summary>
+  internal sealed record UndoPart(ModelPaint Paint, byte[]?[] Pre, int LayersBefore, RecordStep? Rec = null, int[]? From = null);
+
+  /// <summary>A stamp's or fill's change (placed, edited, moved, deleted, reordered, cleared) as a copy of how one
+  /// model's paint was: its layers in order, the arrays and colours of the layers the change touches, and its records.
+  /// Record changes never write into arrays (they put new ones in), so the arrays kept here stay as they were.</summary>
+  internal sealed class RecordStep
+  {
+    public List<PaintLayer> Order = new();
+    public List<(PaintLayer L, byte[] Cov, byte R, byte G, byte B, bool Metal, string Name, string Techniques, LayerKind Kind, float Smooth, int Record, int RecordPart, bool Eroded)> Own = new();
+    public List<StampRecord> Records = new();
+
+    public long Bytes => Own.Sum(o => (long)o.Cov.Length);
+  }
+
+  /// <summary>How a model's paint is now, for a record change: its order, records, and the layers given.</summary>
+  internal static RecordStep Capture(ModelPaint mp, IEnumerable<PaintLayer> touched) => new()
+  {
+    Order = mp.Layers.ToList(),
+    Own = touched.Distinct().Select(l => (l, l.Cov, l.R, l.G, l.B, l.Metal, l.Name, l.Techniques, l.Kind, l.Smooth, l.Record, l.RecordPart, l.Eroded)).ToList(),
+    Records = mp.Records.Select(r => r.Clone()).ToList(),
+  };
+
+  static void Restore(ModelPaint mp, RecordStep st)
+  {
+    mp.Layers.Clear();
+    mp.Layers.AddRange(st.Order);
+    foreach (var o in st.Own)
+    {
+      var l = o.L;
+      l.Cov = o.Cov;
+      (l.R, l.G, l.B, l.Metal, l.Name, l.Techniques, l.Kind, l.Smooth, l.Record, l.RecordPart, l.Eroded) = (o.R, o.G, o.B, o.Metal, o.Name, o.Techniques, o.Kind, o.Smooth, o.Record, o.RecordPart, o.Eroded);
+      l.Dirty = true;
+    }
+    mp.Records.Clear();
+    mp.Records.AddRange(st.Records.Select(r => r.Clone()));
+    mp.MarkDirty();
+  }
 
   static readonly List<List<UndoPart>> Undo = new();
   const long UndoBudget = 192L * 1024 * 1024;
@@ -752,11 +926,19 @@ internal static class Store
     Redo.Clear();
     Undo.Add(parts);
     // Oldest strokes go first once the copies pass the budget (the last stroke always stays).
-    while (Undo.Count > 1 && Undo.Sum(u => u.Sum(p => p.Pre.Sum(a => (long)(a?.Length ?? 0)))) > UndoBudget)
+    while (Undo.Count > 1 && UndoBytes > UndoBudget)
     {
       Undo.RemoveAt(0);
+      LetGo++;
     }
   }
+
+  /// <summary>Memory the undo copies take.</summary>
+  internal static long UndoBytes => Undo.Sum(u => u.Sum(p => p.Pre.Sum(a => (long)(a?.Length ?? 0)) + (p.Rec?.Bytes ?? 0)));
+
+  /// <summary>Undo steps let go (the memory budget, or paint made finer) since the scheme's edit began; Undo says so
+  /// when it runs out.</summary>
+  internal static int LetGo;
 
   internal static int UndoCount => Undo.Count;
   internal static int RedoCount => Redo.Count;
@@ -764,13 +946,14 @@ internal static class Store
   /// <summary>Undo and redo steps on one model's paint gone (its paint changed size: ModelPaint.Resize).</summary>
   internal static void DropHistory(ModelPaint mp)
   {
-    Undo.RemoveAll(u => u.Any(p => p.Paint == mp));
+    LetGo += Undo.RemoveAll(u => u.Any(p => p.Paint == mp));
     Redo.RemoveAll(r => r.Undo.Any(p => p.Paint == mp) || r.Redo.Any(p => p.Paint == mp));
   }
 
   /// <summary>Undo and redo steps on a scheme's paint gone (its paint was put back as an edit found it, EditGuard).</summary>
   internal static void DropHistory(string scheme)
   {
+    LetGo = 0;
     Undo.RemoveAll(u => u.Any(p => p.Paint.Scheme == scheme));
     Redo.RemoveAll(r => r.Undo.Any(p => p.Paint.Scheme == scheme) || r.Redo.Any(p => p.Paint.Scheme == scheme));
   }
@@ -778,11 +961,14 @@ internal static class Store
   /// <summary>What undo took back, to put it again (redo): per model the coverage after the stroke of the colours that
   /// existed before it, and the colours the stroke added. Undo only swaps arrays, so these are the stroke's own arrays,
   /// no copies.</summary>
-  internal sealed record RedoPart(ModelPaint Paint, List<(int Layer, byte[] Cov)> After, List<PaintLayer> Added);
+  internal sealed record RedoPart(ModelPaint Paint, List<(int Layer, byte[] Cov)> After, List<PaintLayer> Added, RecordStep? Rec = null);
 
   static readonly List<(List<UndoPart> Undo, List<RedoPart> Redo)> Redo = new();
 
   /// <summary>Puts the models back as they were before the last stroke (or clear).</summary>
+  /// <summary>The models the last undo or redo changed (asset GUIDs), for a bake of those only.</summary>
+  internal static readonly List<string> LastModels = new();
+
   internal static bool UndoLast()
   {
     if (Undo.Count == 0)
@@ -790,18 +976,41 @@ internal static class Store
       return false;
     }
     var parts = Undo[^1];
+    LastModels.Clear();
+    LastModels.AddRange(parts.Select(p => p.Paint.Model).Distinct());
     Undo.RemoveAt(Undo.Count - 1);
     var redo = new List<RedoPart>();
     foreach (var p in parts)
     {
       var mp = p.Paint;
+      if (p.Rec != null)
+      {
+        // A record change: as the model was before it (what it is now kept for redo).
+        var now = Capture(mp, p.Rec.Own.Select(o => o.L).Concat(mp.Layers.Where(l => !p.Rec.Order.Contains(l))));
+        Restore(mp, p.Rec);
+        redo.Add(new RedoPart(mp, new(), new(), now));
+        continue;
+      }
       var after = new List<(int, byte[])>();
       for (var k = 0; k < p.Pre.Length && k < mp.Layers.Count; k++)
       {
         if (p.Pre[k] is { } pre)
         {
-          after.Add((k, mp.Layers[k].Cov));
-          mp.Layers[k].Cov = pre;
+          var now = mp.Layers[k].Cov;
+          after.Add((k, now));
+          if (pre.Length == now.Length)
+          {
+            mp.Layers[k].Cov = pre;
+            continue;
+          }
+          // Only the changed rows were kept: the rest is as the stroke left it (later steps are undone already).
+          var whole = (byte[])now.Clone();
+          var at = (p.From is { } f && k < f.Length ? f[k] : 0) * mp.Size;
+          if (at + pre.Length <= whole.Length)
+          {
+            Buffer.BlockCopy(pre, 0, whole, at, pre.Length);
+          }
+          mp.Layers[k].Cov = whole;
         }
       }
       var added = new List<PaintLayer>();
@@ -827,9 +1036,16 @@ internal static class Store
     }
     var (undo, redo) = Redo[^1];
     Redo.RemoveAt(Redo.Count - 1);
+    LastModels.Clear();
+    LastModels.AddRange(redo.Select(r => r.Paint.Model).Distinct());
     foreach (var r in redo)
     {
       var mp = r.Paint;
+      if (r.Rec != null)
+      {
+        Restore(mp, r.Rec);
+        continue;
+      }
       foreach (var (k, cov) in r.After)
       {
         if (k < mp.Layers.Count)
@@ -859,6 +1075,11 @@ internal static class Store
       {
         continue;
       }
+      if (mp.Records.Count > 0)
+      {
+        parts.Add(ClearWithRecords(mp));
+        continue;
+      }
       var pre = mp.Layers.Select(l => (byte[]?)l.Cov).ToArray();
       foreach (var l in mp.Layers)
       {
@@ -872,8 +1093,29 @@ internal static class Store
   }
 
   /// <summary>Clearing is undoable: the colours stay (empty) and the undo copy keeps their coverage.</summary>
+  /// <summary>A model with stamps or fills cleared: every colour blank, the records and their layers gone; one record
+  /// step (undo puts all of it back).</summary>
+  static UndoPart ClearWithRecords(ModelPaint mp)
+  {
+    var before = Capture(mp, mp.Layers);
+    foreach (var l in mp.Layers)
+    {
+      l.Cov = new byte[mp.Size * mp.Size];
+    }
+    mp.Layers.RemoveAll(l => l.Record != 0);
+    mp.Records.Clear();
+    StampRecords.Forget(mp);
+    mp.MarkDirty();
+    return new UndoPart(mp, Array.Empty<byte[]?>(), mp.Layers.Count, before);
+  }
+
   internal static void ClearUndoable(ModelPaint mp)
   {
+    if (mp.Records.Count > 0)
+    {
+      PushUndo(new List<UndoPart> { ClearWithRecords(mp) });
+      return;
+    }
     var pre = mp.Layers.Select(l => (byte[]?)l.Cov).ToArray();
     foreach (var l in mp.Layers)
     {

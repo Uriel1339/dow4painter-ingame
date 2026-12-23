@@ -19,7 +19,7 @@ namespace DoW4Painter.Freehand;
 /// that slot. For the local player's slot (and, with [Battle] AiArmies, AI slots using a painted scheme of this PC) the
 /// list gets one extra entry: a marker layer that names the scheme. The bake hook (BakeHook) takes the marker out before
 /// the stack draws and paints the scheme's paint over the bake at the end, as in the Painter. Presentation only: the
-/// simulation never sees any of it. Multiplayer battles get nothing.
+/// simulation never sees any of it. Multiplayer battles get nothing unless DoW4 Painter's [Multiplayer] Painter is on.
 /// </summary>
 [HarmonyPatch]
 internal static class BattlePaint
@@ -97,9 +97,12 @@ internal static class BattlePaint
     }
   }
 
-  /// <summary>The slots of the battle being started or played, when it is single player; null otherwise.</summary>
-  static List<BattleSetup.Slot>? SingleSlots(out string why)
+  /// <summary>The slots of the battle being started or played, when it is single player, or multiplayer (online; the dev
+  /// "pretend" counts) with DoW4 Painter's [Multiplayer] Painter switch on (the shared Mods in multiplayer menu); null
+  /// otherwise.</summary>
+  static List<BattleSetup.Slot>? SingleSlots(out string why, out bool online)
   {
+    online = false;
     var lm = _lm != null && !_lm.WasCollected ? _lm : null;
     var setup = lm?._currentBattleSetup;
     if (setup == null)
@@ -108,7 +111,13 @@ internal static class BattlePaint
       return null;
     }
     var modes = setup.ScenarioModes;
-    if ((modes & ScenarioModes.Multiplayer) != 0 || (modes & ScenarioModes.Singleplayer) == 0)
+    online = (modes & ScenarioModes.Multiplayer) != 0 || DoW4.Shared.MultiplayerMenu.Pretend;
+    if (online && !DoW4.Shared.MultiplayerMenu.On("painter"))
+    {
+      why = "multiplayer battle, Mods in multiplayer: Painter off (" + modes + ")";
+      return null;
+    }
+    if (!online && (modes & ScenarioModes.Singleplayer) == 0)
     {
       why = "not a single-player battle (" + modes + ")";
       return null;
@@ -138,12 +147,13 @@ internal static class BattlePaint
       why = "no scheme service";
       return null;
     }
-    var setup = SingleSlots(out why);
+    var setup = SingleSlots(out why, out var online);
     if (setup == null)
     {
       return null;
     }
-    if (!LocalSinglePlayer(game, out why) || (svc._multiplayerBattleSchemes?.Count ?? 0) > 0)
+    // Multiplayer let through by the switch above: the single-player checks don't apply.
+    if (!online && (!LocalSinglePlayer(game, out why) || (svc._multiplayerBattleSchemes?.Count ?? 0) > 0))
     {
       why = why == "" ? "multiplayer battle schemes" : why;
       return null;

@@ -58,6 +58,17 @@ internal static class Hud
   static int _textMissing;
   static string _textMissingChars = "";
   const float TextH = 72;
+  // The Stencil tool's panel (as low as the Text panel, in its place: one of the two is open at a time) and its preview
+  // at the cursor: the shape, or in Fill a disc of the pattern at the size its squares take on the surface there.
+  static RectTransform? _stencilPanel, _stencilPreview;
+  static RawImage? _stencilPreviewImg;
+  static Image? _stencilSecond;
+  static TextMeshProUGUI? _stencilHint;
+  static readonly List<GameObject> StampOnly = new(), FillOnly = new(), RepeatOnly = new(), FlameOnly = new(), InnerOnly = new(), BandOnly = new(), EditOnly = new(), DecalOnly = new(), Zone2Only = new(), Zone3Only = new();
+  static Image? _stencilCol2, _stencilCol3;
+  // The Stencil panel's height: two rows, three with flames or Edit.
+  const float StencilH2 = 72, StencilH3 = 104;
+  static string _stencilSaid = "";
   // The fold button above the bar's right corner (above the Text panel while that is open).
   static RectTransform? _fold;
   // The Move tabs above the bar's left corner (above the Text panel while that is open) and above the picker and the
@@ -99,6 +110,11 @@ internal static class Hud
       _textPanel.localScale = _picker.localScale;
       _textPanel.anchoredPosition = new Vector2(x, y + (_barHeight + 6) * scale);
     }
+    if (_stencilPanel != null)
+    {
+      _stencilPanel.localScale = _picker.localScale;
+      _stencilPanel.anchoredPosition = new Vector2(x, y + (_barHeight + 6) * scale);
+    }
     // The fold button and the Move tab, in the bar's own units, so above the Text panel when that is open.
     var tabs = Tab + up / Math.Max(0.01f, scale);
     if (_fold != null)
@@ -130,10 +146,19 @@ internal static class Hud
       _paints.localScale = _picker.localScale;
       _paints.anchoredPosition = _picker.anchoredPosition;
     }
+    // The decal list opens where the picker does (over the Painter's menus on a wide screen), kept on screen.
+    if (_decals != null)
+    {
+      _decals.localScale = _picker.localScale;
+      var at = _picker.anchoredPosition;
+      _decals.anchoredPosition = new Vector2(at.x, Math.Max(0, Math.Min(at.y, 1440f - (DecalsH + 8) * scale)));
+    }
   }
 
   /// <summary>How much higher the Text tool's panel, while it's open, puts what sits above the bar (canvas units).</summary>
-  static float TextUp(float scale) => _textPanel != null && _textPanel.gameObject.activeSelf ? (TextH + 6) * scale : 0f;
+  static float TextUp(float scale) =>
+    _textPanel != null && _textPanel.gameObject.activeSelf ? (TextH + 6) * scale
+    : _stencilPanel != null && _stencilPanel.gameObject.activeSelf ? (_stencilPanel.sizeDelta.y + 6) * scale : 0f;
 
   /// <summary>A place (HudPlaces) as the anchored position (bottom middle) of a panel <paramref name="w"/> wide whose
   /// top, tabs included, is <paramref name="h"/> above its bottom, kept on screen. Canvas units: the canvas is 1440
@@ -287,7 +312,9 @@ internal static class Hud
       || Shown(_barGrip, at) || Shown(_pickerGrip, at) || Shown(_paintsGrip, at)
       || (_picker != null && _picker.gameObject.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_picker, at, null))
       || (_textPanel != null && _textPanel.gameObject.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_textPanel, at, null))
-      || (_paints != null && _paints.gameObject.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_paints, at, null));
+      || (_stencilPanel != null && _stencilPanel.gameObject.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_stencilPanel, at, null))
+      || (_paints != null && _paints.gameObject.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_paints, at, null))
+      || (_decals != null && _decals.gameObject.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_decals, at, null));
   }
 
   internal static bool PickerOpen => _picker != null && !_picker.WasCollected && _picker.gameObject.activeSelf;
@@ -306,7 +333,7 @@ internal static class Hud
     Plugin.Cfg.HudMode.Value = advanced ? "Advanced" : "Basic";
     return advanced
       ? "bar: Advanced (colours; techniques; finishes; size, hardness, opacity, flow; part, protect, primer, decals, steady, mirror, paints)"
-      : "bar: Basic (colours, Pick, Eraser, Fill, Text, Undo, Redo; size, opacity, Stay in part, Mirror); every key still works";
+      : "bar: Basic (colours, Pick, Eraser, Fill, Text, Stencil, Undo, Redo; size, opacity, Stay in part, Mirror); every key still works";
   }
 
   /// <summary>A child at (x, y) from its parent's top left, w x h.</summary>
@@ -418,25 +445,27 @@ internal static class Hud
     float x = Gap, y = Gap;
     Btn(_bar, "brush", x, y, 140, "Brush off (F10)", () => Brush.SetOn(!Brush.On));
     x += 140 + Gap;
-    var cur = Btn(_bar, "colour", x, y, 110, "", () => TogglePicker());
-    var inner = Box("Swatch", cur.transform, 3, 3, 104, Row - 6);
+    // Colour and swatches a little narrower since the Stencil tool came (Dec 22), so seven tools fit beside them.
+    const float colourW = 100, swatchW = 36;
+    var cur = Btn(_bar, "colour", x, y, colourW, "", () => TogglePicker());
+    var inner = Box("Swatch", cur.transform, 3, 3, colourW - 6, Row - 6);
     _current = Add<Image>(inner.gameObject);
     _current.raycastTarget = false;
-    _currentText = Text(Box("Hex", cur.transform, 0, 0, 110, Row), "", 15);
-    x += 110 + Gap;
+    _currentText = Text(Box("Hex", cur.transform, 0, 0, colourW, Row), "", 15);
+    x += colourW + Gap;
     for (var i = 0; i < 8; i++)
     {
       var index = i;
-      var frame = Btn(_bar, "recent" + i, x, y, Row - 2, "", () => Brush.PickColor((index + 1).ToString()));
-      var sw = Box("Swatch", frame.transform, 3, 3, Row - 8, Row - 6);
+      var frame = Btn(_bar, "recent" + i, x, y, swatchW, "", () => Brush.PickColor((index + 1).ToString()));
+      var sw = Box("Swatch", frame.transform, 3, 3, swatchW - 6, Row - 6);
       var img = Add<Image>(sw.gameObject);
       img.raycastTarget = false;
       RecentImgs.Add(img);
-      x += Row - 2 + 3;
+      x += swatchW + 3;
     }
     x += Gap;
-    // Pick, Eraser, Fill, Text, Undo, Redo share what is left of the row (their keys are on the status line).
-    var bw = (W - x - Gap - 5 * 4) / 6;
+    // Pick, Eraser, Fill, Text, Stencil, Undo, Redo share what is left of the row (their keys are on the status line).
+    var bw = (W - x - Gap - 6 * 4) / 7;
     Btn(_bar, "pick", x, y, bw, "Pick", () => { Brush.Picking = !Brush.Picking; Brush.Filling = false; });
     x += bw + 4;
     Btn(_bar, "eraser", x, y, bw, "Eraser (X)", () => Brush.Eraser = !Brush.Eraser);
@@ -444,6 +473,8 @@ internal static class Hud
     Btn(_bar, "fill", x, y, bw, "Fill", () => { Brush.Filling = !Brush.Filling; Brush.Picking = false; });
     x += bw + 4;
     Btn(_bar, "text", x, y, bw, "Text", () => TextTool.SetOn(!TextTool.On));
+    x += bw + 4;
+    Btn(_bar, "stencil", x, y, bw, "Stencil", () => Stencil.SetOn(!Stencil.On));
     x += bw + 4;
     Btn(_bar, "undo", x, y, bw, "Undo", () => _styleSaid = Brush.Undo());
     x += bw + 4;
@@ -545,6 +576,8 @@ internal static class Hud
     BuildPicker(height);
     BuildPaints();
     BuildText();
+    BuildStencil();
+    BuildDecals();
 
     _ring = Box("Ring", _root.transform, 0, 0, 10, 10);
     _ring.anchorMin = _ring.anchorMax = Vector2.zero;
@@ -562,6 +595,313 @@ internal static class Hud
     _textPreviewImg.raycastTarget = false;
     _textPreviewImg.color = new Color(1f, 1f, 1f, 0.85f);
     _textPreview.gameObject.SetActive(false);
+
+    // The stencil (or the pattern's disc) at the cursor; no raycasts either.
+    _stencilPreview = Box("Stencil preview", _root.transform, 0, 0, 10, 10);
+    _stencilPreview.anchorMin = _stencilPreview.anchorMax = Vector2.zero;
+    _stencilPreviewImg = Add<RawImage>(_stencilPreview.gameObject);
+    _stencilPreviewImg.raycastTarget = false;
+    _stencilPreviewImg.color = new Color(1f, 1f, 1f, 0.8f);
+    _stencilPreview.gameObject.SetActive(false);
+  }
+
+  /// <summary>The Stencil tool's panel, one low strip over the bar like the Text panel. Row 1: the shape (arrows; a click
+  /// on its name: the next one, Shift: the one before), its size, turn, width and height; in Fill the squares' size, the
+  /// pattern's angle and its shift across and up. Row 2: Stamp or Fill, the zone, the count (stamp: tongues, stripes,
+  /// squares across...), in Fill the second colour (click: the brush's colour now; Shift+click: none) and how the
+  /// pattern is laid (flat from the camera, or box: also from the sides and above); Close.</summary>
+  static void BuildStencil()
+  {
+    _stencilPanel = Box("Stencil", _root!.transform, 0, 0, W, TextH);
+    _stencilPanel.anchorMin = _stencilPanel.anchorMax = new Vector2(0.5f, 0);
+    _stencilPanel.pivot = new Vector2(0.5f, 0);
+    Add<Image>(_stencilPanel.gameObject).color = Panel;
+    StampOnly.Clear();
+    FillOnly.Clear();
+    RepeatOnly.Clear();
+    FlameOnly.Clear();
+    InnerOnly.Clear();
+    BandOnly.Clear();
+    EditOnly.Clear();
+    DecalOnly.Clear();
+    _stencilSaid = Stencil.LastResult;
+    const float h = 28, arrow = 30, small = 28, nameW = 200;
+    var shift = () => Native.KeyHeld(0x10);
+    float x = Gap, y = Gap;
+    var panel = _stencilPanel;
+    Btn(panel, "sshape-", x, y, arrow, "<", () => Stencil.StepShape(-1), h);
+    Btn(panel, "sshape", x + arrow + 4, y, nameW, "Shape", () => Stencil.StepShape(shift() ? -1 : 1), h);
+    Btn(panel, "sshape+", x + arrow + 8 + nameW, y, arrow, ">", () => Stencil.StepShape(1), h);
+    x += 2 * arrow + nameW + 8 + 10;
+    // A setting: -, its value (a click on it puts it back), +.
+    List<GameObject> Setting(string key, float lw, Action down, Action up, Action reset)
+    {
+      var made = new List<GameObject>
+      {
+        Btn(panel, key + "-", x, y, small, "-", down, h).gameObject,
+        Btn(panel, key, x + small + 2, y, lw, " ", reset, h).gameObject,
+        Btn(panel, key + "+", x + small + 4 + lw, y, small, "+", up, h).gameObject,
+      };
+      x += 2 * small + 4 + lw + 8;
+      return made;
+    }
+    float Step(float fine, float coarse) => shift() ? fine : coarse;
+    // Row 1: size (Fill: the squares), turn (Fill: the angle), width and height (Fill: the shift across and up).
+    Setting("ssize", 110,
+      () => { if (Stencil.ShowsFill) { Stencil.SetCell(Stencil.Cell * 100f / Step(1.05f, 1.2f)); } else { Stencil.SetSize(Stencil.Size / Step(1.05f, 1.2f)); } },
+      () => { if (Stencil.ShowsFill) { Stencil.SetCell(Stencil.Cell * 100f * Step(1.05f, 1.2f)); } else { Stencil.SetSize(Stencil.Size * Step(1.05f, 1.2f)); } },
+      () => { if (Stencil.ShowsFill) { Stencil.SetCell(3f); } else { Stencil.SetSize(140f); } });
+    Setting("srot", 96, () => Stencil.SetRotation(Stencil.Rotation - Step(1f, 15f)), () => Stencil.SetRotation(Stencil.Rotation + Step(1f, 15f)), () => Stencil.SetRotation(0));
+    Setting("sw", 100,
+      () => { if (Stencil.ShowsFill) { Stencil.SetOffset(Stencil.OffsetX - Step(0.05f, 0.25f), Stencil.OffsetY); } else { Stencil.SetStretch(Stencil.StretchX / Step(1.02f, 1.1f), Stencil.StretchY); } },
+      () => { if (Stencil.ShowsFill) { Stencil.SetOffset(Stencil.OffsetX + Step(0.05f, 0.25f), Stencil.OffsetY); } else { Stencil.SetStretch(Stencil.StretchX * Step(1.02f, 1.1f), Stencil.StretchY); } },
+      () => { if (Stencil.ShowsFill) { Stencil.SetOffset(0, Stencil.OffsetY); } else { Stencil.SetStretch(1, Stencil.StretchY); } });
+    Setting("sh", 100,
+      () => { if (Stencil.ShowsFill) { Stencil.SetOffset(Stencil.OffsetX, Stencil.OffsetY - Step(0.05f, 0.25f)); } else { Stencil.SetStretch(Stencil.StretchX, Stencil.StretchY / Step(1.02f, 1.1f)); } },
+      () => { if (Stencil.ShowsFill) { Stencil.SetOffset(Stencil.OffsetX, Stencil.OffsetY + Step(0.05f, 0.25f)); } else { Stencil.SetStretch(Stencil.StretchX, Stencil.StretchY * Step(1.02f, 1.1f)); } },
+      () => { if (Stencil.ShowsFill) { Stencil.SetOffset(Stencil.OffsetX, 0); } else { Stencil.SetStretch(Stencil.StretchX, 1); } });
+    // Row 2.
+    x = Gap;
+    y += h + 4;
+    Btn(panel, "smode", x, y, 150, "Mode: Stamp", () => Stencil.StepMode(shift() ? -1 : 1), h);
+    x += 156;
+    Btn(panel, "szone", x, y, 150, "Zone: this part", () => Stencil.StepZone(), h);
+    x += 156;
+    var countX = x;
+    StampOnly.AddRange(Setting("scount", 70, () => Stencil.SetCount(Stencil.Count - 1), () => Stencil.SetCount(Stencil.Count + 1), () => Stencil.SetCount(Stencil.Shape.DefaultCount)));
+    // Repeat: off, round the part clicked, along it; then its copies and their spacing (a click on it: even).
+    StampOnly.Add(Btn(panel, "srepeat", x, y, 136, "Repeat: off", () => Stencil.StepRepeat(shift() ? -1 : 1), h).gameObject);
+    x += 142;
+    RepeatOnly.AddRange(Setting("scopies", 84, () => Stencil.SetCopies(Stencil.RepeatCount - (shift() ? 1 : 2)), () => Stencil.SetCopies(Stencil.RepeatCount + (shift() ? 1 : 2)), () => Stencil.SetCopies(Stencil.Repeat == Stencil.RepeatKind.Band ? 10 : 8)));
+    RepeatOnly.AddRange(Setting("sspace", 84,
+      () => Stencil.SetSpacing(Stencil.Spacing is { } g ? g - Step(0.05f, 0.25f) : 0.5f),
+      () => Stencil.SetSpacing(Stencil.Spacing is { } g ? g + Step(0.05f, 0.25f) : 0f),
+      () => Stencil.SetSpacing(null)));
+    // In Fill the count's place holds the second colour and how the pattern is laid.
+    x = countX;
+    var second = Btn(panel, "ssecond", x, y, 170, " ", () => Stencil.SetSecond(shift() ? "none" : "current"), h);
+    var swatch = Box("Swatch", second.transform, 4, 4, 22, h - 8);
+    _stencilSecond = Add<Image>(swatch.gameObject);
+    _stencilSecond.raycastTarget = false;
+    if (Labels.TryGetValue("ssecond", out var secondLabel))
+    {
+      secondLabel.rectTransform.anchoredPosition = new Vector2(30, 0);
+      secondLabel.rectTransform.sizeDelta = new Vector2(170 - 34, h);
+    }
+    FillOnly.Add(second.gameObject);
+    x += 176;
+    FillOnly.Add(Btn(panel, "sproj", x, y, 120, "Laid: surface", () => Stencil.StepLaid(), h).gameObject);
+    x += 126;
+    const float closeW = 60;
+    // The hint in Fill only: in Stamp, Repeat takes its room (the status line says the keys).
+    var hint = Box("Hint", panel, x, y, W - Gap - closeW - 6 - x, h);
+    _stencilHint = Text(hint, "", 13, TextAlignmentOptions.MidlineLeft);
+    _stencilHint.color = new Color(0.68f, 0.66f, 0.6f, 1f);
+    FillOnly.Add(hint.gameObject);
+    Btn(panel, "sclose", W - Gap - closeW, y, closeW, "Close", () => Stencil.SetOn(false), h);
+    // Row 3: the flames (curl, variety, seed, inner colour; a band's height), and in Edit the selected stamp's or fill's
+    // colour from the brush, its order and Delete (on the right).
+    x = Gap;
+    y += h + 4;
+    FlameOnly.AddRange(Setting("scurl", 64, () => Stencil.SetFlame(curl: Stencil.FlameCurl - Step(0.02f, 0.1f)), () => Stencil.SetFlame(curl: Stencil.FlameCurl + Step(0.02f, 0.1f)), () => Stencil.SetFlame(curl: 0.6f)));
+    FlameOnly.AddRange(Setting("svary", 64, () => Stencil.SetFlame(variation: Stencil.FlameVariation - Step(0.02f, 0.1f)), () => Stencil.SetFlame(variation: Stencil.FlameVariation + Step(0.02f, 0.1f)), () => Stencil.SetFlame(variation: 0.5f)));
+    FlameOnly.AddRange(Setting("sseed", 50, () => Stencil.SetFlame(seed: Stencil.FlameSeed - 1), () => Stencil.SetFlame(seed: Stencil.FlameSeed + 1), () => Stencil.SetFlame(seed: 1)));
+    InnerOnly.Add(Btn(panel, "sinner", x, y, 120, "Inner: none", () => Stencil.SetInner(shift() ? "none" : "current"), h).gameObject);
+    x += 126;
+    // A game decal as the shape (in the flames' place): which one (Shift: ten at a time).
+    var flameX = x;
+    x = Gap;
+    // Andreas, Dec 22: "the game decals are so many.... we need a dropdown list or something": a click on its name opens
+    // the decal list (armies, their chapters and houses, markings by purpose, a search box); the arrows still step.
+    const float decalW = 240, zoneW = 170;
+    DecalOnly.Add(Btn(panel, "sdecal-", x, y, arrow, "<", () => Stencil.StepDecal(shift() ? -10 : -1), h).gameObject);
+    DecalOnly.Add(Btn(panel, "sdecal", x + arrow + 4, y, decalW, "Decal", () => ToggleDecals(), h).gameObject);
+    DecalOnly.Add(Btn(panel, "sdecal+", x + arrow + 8 + decalW, y, arrow, ">", () => Stencil.StepDecal(shift() ? 10 : 1), h).gameObject);
+    // A decal's second and third colour zones: a click takes the brush's colour, Shift+click: back to colour 1. The
+    // strip on the left is the zone's colour in the list's pictures (gold, red).
+    Image ZoneButton(string key, float zx, int zone, Color32 legend, List<GameObject> only)
+    {
+      var zb = Btn(panel, key, zx, y, zoneW, " ", () => Stencil.SetZoneColour(zone, shift() ? "none" : "current"), h);
+      var strip = Add<Image>(Box("Legend", zb.transform, 0, 0, 4, h).gameObject);
+      strip.color = legend;
+      strip.raycastTarget = false;
+      var sw = Add<Image>(Box("Swatch", zb.transform, 8, 4, 22, h - 8).gameObject);
+      sw.raycastTarget = false;
+      if (Labels.TryGetValue(key, out var zl))
+      {
+        zl.rectTransform.anchoredPosition = new Vector2(34, 0);
+        zl.rectTransform.sizeDelta = new Vector2(zoneW - 38, h);
+      }
+      only.Add(zb.gameObject);
+      return sw;
+    }
+    var zx0 = x + 2 * arrow + 8 + decalW + 8;
+    _stencilCol2 = ZoneButton("sdcol2", zx0, 2, GameDecals.Zone2Shown, Zone2Only);
+    _stencilCol3 = ZoneButton("sdcol3", zx0 + zoneW + 6, 3, GameDecals.Zone3Shown, Zone3Only);
+    x = flameX;
+    BandOnly.AddRange(Setting("sfh", 76, () => Stencil.SetFlame(height: Stencil.FlameHeight - Step(0.02f, 0.1f)), () => Stencil.SetFlame(height: Stencil.FlameHeight + Step(0.02f, 0.1f)), () => Stencil.SetFlame(height: 0.6f)));
+    var ex = W - Gap;
+    GameObject Right(string key, float bw, string label, Action click)
+    {
+      ex -= bw;
+      var b = Btn(panel, key, ex, y, bw, label, click, h).gameObject;
+      ex -= 4;
+      return b;
+    }
+    EditOnly.Add(Right("sdel", 66, "Delete", () => Stencil.DeleteSelected()));
+    EditOnly.Add(Right("sback", 60, "Back", () => Stencil.ReorderSelected(-1)));
+    EditOnly.Add(Right("sfwd", 70, "Forward", () => Stencil.ReorderSelected(1)));
+    EditOnly.Add(Right("sbrush", 90, "Recolour", () => Stencil.BrushOnSelected()));
+    _stencilPanel.gameObject.SetActive(false);
+  }
+
+  /// <summary>Every frame while the Stencil panel is open: its labels, which controls the mode has, and a stamp's
+  /// answer for the status line.</summary>
+  static void TickStencil()
+  {
+    var fill = Stencil.ShowsFill;
+    var edit = Stencil.EditMode;
+    var selected = StampRecords.Selected;
+    var shape = Stencil.Shape;
+    Say("sshape", shape.Name);
+    Say("ssize", fill ? $"Squares {Stencil.Cell * 100:0.0#} cm" : $"Size {Stencil.Size:0} px");
+    Say("srot", fill ? $"Angle {Stencil.Rotation:0}°" : $"Turn {Stencil.Rotation:0}°");
+    Say("sw", fill ? $"Shift across {Stencil.OffsetX:0.##}" : $"Width {Stencil.StretchX * 100:0}%");
+    Say("sh", fill ? $"Shift up {Stencil.OffsetY:0.##}" : $"Height {Stencil.StretchY * 100:0}%");
+    Say("smode", "Mode: " + Stencil.ModeName);
+    Light("smode", Stencil.Mode != Stencil.ToolMode.Stamp);
+    Say("szone", "Zone: " + Stencil.ZoneName);
+    Say("scount", shape.Decal ? $"Part: {GameDecals.PartName(Stencil.Count)}" : Stencil.Count > 0 ? $"Count {Stencil.Count}" : "Count -");
+    Say("sdecal", "Decal: " + Stencil.DecalText);
+    Light("sdecal", DecalsOpen);
+    Say("sdcol2", "Colour 2: " + Stencil.ZoneColourText(2));
+    Say("sdcol3", "Colour 3: " + Stencil.ZoneColourText(3));
+    if (_stencilCol2 != null)
+    {
+      _stencilCol2.color = Stencil.Colour2 is { } z2 ? z2 : new Color(0, 0, 0, 0);
+    }
+    if (_stencilCol3 != null)
+    {
+      _stencilCol3.color = Stencil.Colour3 is { } z3 ? z3 : new Color(0, 0, 0, 0);
+    }
+    Say("srepeat", Stencil.Repeat switch { Stencil.RepeatKind.Around => "Repeat: around", Stencil.RepeatKind.Along => "Repeat: along", Stencil.RepeatKind.Band => "Flame band", _ => "Repeat: off" });
+    Light("srepeat", Stencil.Repeat != Stencil.RepeatKind.Off);
+    Say("scopies", Stencil.Repeat == Stencil.RepeatKind.Band ? $"{Stencil.Tongues} tongues" : $"x{Stencil.Copies}");
+    Say("sspace", "Space " + Stencil.SpacingText);
+    Say("ssecond", "2nd: " + Stencil.SecondText);
+    if (_stencilSecond != null)
+    {
+      _stencilSecond.color = Stencil.Second is { } s ? s : new Color(0, 0, 0, 0);
+    }
+    Say("sproj", Stencil.Laid switch { Stencil.LaidKind.Flat => "Laid: flat", Stencil.LaidKind.Box => "Laid: box", _ => "Laid: surface" });
+    Light("sproj", Stencil.Laid != Stencil.LaidKind.Surface);
+    Say("scurl", $"Curl {Stencil.FlameCurl * 100:0}%");
+    Say("svary", $"Vary {Stencil.FlameVariation * 100:0}%");
+    Say("sseed", $"Seed {Stencil.FlameSeed}");
+    Say("sinner", "Inner: " + Stencil.InnerText);
+    Say("sfh", $"High {Stencil.FlameHeight * 100:0}%");
+    foreach (var go in StampOnly)
+    {
+      if (go.activeSelf == fill)
+      {
+        go.SetActive(!fill);
+      }
+    }
+    foreach (var go in FillOnly)
+    {
+      if (go.activeSelf != fill)
+      {
+        go.SetActive(fill);
+      }
+    }
+    var repeating = !fill && Stencil.Repeat != Stencil.RepeatKind.Off;
+    foreach (var go in RepeatOnly)
+    {
+      if (go.activeSelf != repeating)
+      {
+        go.SetActive(repeating);
+      }
+    }
+    var flames = !fill && shape.Flame;
+    var band = flames && Stencil.Repeat == Stencil.RepeatKind.Band;
+    var editing = edit && selected != null;
+    var decal = !fill && shape.Decal;
+    var inner = !fill && (shape.Flame || shape.Core != null);
+    var zones = decal && Stencil.DecalAllZones ? Stencil.DecalZones : 0;
+    foreach (var (list, on) in new[] { (FlameOnly, flames), (InnerOnly, inner), (BandOnly, band), (EditOnly, editing), (DecalOnly, decal), (Zone2Only, zones >= 2), (Zone3Only, zones >= 3) })
+    {
+      foreach (var go in list)
+      {
+        if (go.activeSelf != on)
+        {
+          go.SetActive(on);
+        }
+      }
+    }
+    if (_stencilPanel != null)
+    {
+      var tall = inner || editing || decal ? StencilH3 : StencilH2;
+      if (MathF.Abs(_stencilPanel.sizeDelta.y - tall) > 0.5f)
+      {
+        _stencilPanel.sizeDelta = new Vector2(W, tall);
+      }
+    }
+    if (_stencilHint != null)
+    {
+      _stencilHint.text = edit
+        ? selected != null ? $"#{selected.Id} {selected.Title} · the panel changes it · drag: move" : "Click a stamp or fill to select it"
+        : fill ? "Click: fill · 2nd: click takes the brush colour, Shift: none" : "Click: stamp · Shift+click: a row · K: off";
+    }
+    if (Stencil.LastResult != _stencilSaid)
+    {
+      _stencilSaid = Stencil.LastResult;
+      if (_stencilSaid != "")
+      {
+        _styleSaid = _stencilSaid;
+        _styleSaidUntil = 0;
+      }
+    }
+  }
+
+  /// <summary>The stencil or the pattern's disc at the cursor while the Stencil tool is on and the cursor is off the bar.</summary>
+  static void TickStencilPreview(bool show, Vector2 at)
+  {
+    if (_stencilPreview == null || _stencilPreviewImg == null)
+    {
+      return;
+    }
+    Texture2D? tex = null;
+    var k = 1440f / Screen.height;
+    if (show && Stencil.FillMode)
+    {
+      tex = Stencil.PatternPreview(at, out var d);
+      if (tex != null)
+      {
+        _stencilPreview.pivot = new Vector2(0.5f, 0.5f);
+        _stencilPreview.sizeDelta = new Vector2(d, d) * k;
+        _stencilPreview.localEulerAngles = Vector3.zero;
+      }
+    }
+    else if (show)
+    {
+      tex = Stencil.ShapePreview(out var b);
+      if (tex != null)
+      {
+        _stencilPreview.pivot = new Vector2(b.OriginX / b.W, 1f - b.OriginY / b.H);
+        _stencilPreview.sizeDelta = new Vector2(b.W, b.H) * k;
+        _stencilPreview.localEulerAngles = new Vector3(0, 0, Stencil.Rotation);
+      }
+    }
+    var on = tex != null;
+    if (_stencilPreview.gameObject.activeSelf != on)
+    {
+      _stencilPreview.gameObject.SetActive(on);
+    }
+    if (on)
+    {
+      _stencilPreviewImg.texture = tex;
+      _stencilPreview.anchoredPosition = at * k;
+    }
   }
 
   /// <summary>The Text tool's panel, one low strip over the bar: the box (two lines) on the left; right of it the font
@@ -642,14 +982,15 @@ internal static class Hud
     return input;
   }
 
-  /// <summary>The Text tool's box has the keyboard.</summary>
+  /// <summary>The Text tool's box or the decal list's search box has the keyboard (the game's keys and the brush's rest).</summary>
   internal static bool TextFocused
   {
     get
     {
       try
       {
-        return _textField != null && !_textField.WasCollected && _textPanel != null && _textPanel.gameObject.activeInHierarchy && _textField.isFocused;
+        return (_textField != null && !_textField.WasCollected && _textPanel != null && _textPanel.gameObject.activeInHierarchy && _textField.isFocused)
+          || (_decalSearch != null && !_decalSearch.WasCollected && DecalsOpen && _decalSearch.isFocused);
       }
       catch (Exception)
       {
@@ -800,6 +1141,335 @@ internal static class Hud
     _picker.gameObject.SetActive(false);
   }
 
+  // --- The decal list (the Stencil tool's Game decal shape) ---
+  // Andreas, Dec 22: "the game decals are so many.... we need a dropdown list or something ... sub-categories ... faction
+  // or purpose". Tabs: the four armies (their chapters with successors, Knight Houses, Forge worlds, Dynasties, Clans,
+  // then their own markings) and By purpose (flames, skulls, numbers, squad markings... of every army); the groups down
+  // the left; the decals as pictures with their names (decal-names.json), a page at a time; a search box over all 604.
+  // It opens where the colour picker does and closes it; a click on a decal uses it and closes the list.
+  static RectTransform? _decals;
+  static TMP_InputField? _decalSearch;
+  static TextMeshProUGUI? _decalPageText, _decalCount;
+  static readonly List<(GameObject Go, RawImage Img, TextMeshProUGUI Name)> DecalTiles = new();
+  static readonly List<GameObject> DecalGroupRows = new();
+  static GameObject? _decalUp, _decalDown;
+  static int _decalTab, _decalGroup, _decalGroupTop, _decalPage;
+  static string _decalShown = "", _decalSearchWas = "";
+  static List<string> _decalList = new();
+  const float DecalsH = 470;
+  const int DecalCols = 6, DecalRows = 3, DecalGroupRowsMax = 12;
+  static int DecalsPerPage => DecalCols * DecalRows;
+
+  internal static bool DecalsOpen => _decals != null && !_decals.WasCollected && _decals.gameObject.activeSelf;
+
+  static void BuildDecals()
+  {
+    _decals = Box("Decals", _root!.transform, 0, 0, W, DecalsH);
+    _decals.anchorMin = _decals.anchorMax = new Vector2(0.5f, 0);
+    _decals.pivot = new Vector2(0.5f, 0);
+    Add<Image>(_decals.gameObject).color = Panel;
+    DecalTiles.Clear();
+    DecalGroupRows.Clear();
+    const float h = 34, rowH = 28, colW = 220;
+    // Row 1: the tabs, the search box, Close.
+    float x = Gap, y = Gap;
+    var tabW = new[] { 136f, 176f, 96f, 76f, 120f };
+    for (var t = 0; t < GameDecals.Tabs.Length; t++)
+    {
+      var tab = t;
+      Btn(_decals, "dtab" + t, x, y, tabW[t], GameDecals.Tabs[t], () => DecalTab(tab), h);
+      x += tabW[t] + 4;
+    }
+    x += 6;
+    const float closeW = 74;
+    _decalSearch = SearchBox(_decals, x, y, W - Gap - closeW - 6 - x, h);
+    Btn(_decals, "dclose", W - Gap - closeW, y, closeW, "Close", () => CloseDecals(), h);
+    // The groups down the left (up and down in the last row when there are more).
+    y = Gap + h + 6;
+    for (var i = 0; i < DecalGroupRowsMax; i++)
+    {
+      var row = i;
+      DecalGroupRows.Add(Btn(_decals, "dgroup" + i, Gap, y + i * (rowH + 3), colW, " ", () => DecalGroup(_decalGroupTop + row), rowH).gameObject);
+    }
+    var lastY = y + (DecalGroupRowsMax - 1) * (rowH + 3);
+    _decalUp = Btn(_decals, "dgroupup", Gap, lastY, colW / 2 - 2, "Up", () => _decalGroupTop = Math.Max(0, _decalGroupTop - (DecalGroupRowsMax - 2)), rowH).gameObject;
+    _decalDown = Btn(_decals, "dgroupdown", Gap + colW / 2 + 2, lastY, colW / 2 - 2, "Down", () => _decalGroupTop += DecalGroupRowsMax - 2, rowH).gameObject;
+    // The decals: pictures (their zones white, gold, red) with names.
+    var gx = Gap + colW + 8;
+    var gw = W - Gap - gx;
+    var tileW = (gw - (DecalCols - 1) * 6) / DecalCols;
+    const float tileH = 124, pic = 86;
+    for (var r = 0; r < DecalRows; r++)
+    {
+      for (var c = 0; c < DecalCols; c++)
+      {
+        var i = r * DecalCols + c;
+        var tile = Btn(_decals, "dtile" + i, gx + c * (tileW + 6), y + r * (tileH + 6), tileW, "", () => PickDecal(i), tileH);
+        var img = Add<RawImage>(Box("Picture", tile.transform, (tileW - pic) / 2, 5, pic, pic).gameObject);
+        img.raycastTarget = false;
+        var name = Text(Box("Name", tile.transform, 3, pic + 7, tileW - 6, tileH - pic - 9), "", 13, TextAlignmentOptions.Top);
+        name.enableWordWrapping = true;
+        name.enableAutoSizing = true;
+        name.fontSizeMin = 10;
+        name.fontSizeMax = 13;
+        DecalTiles.Add((tile.gameObject, img, name));
+      }
+    }
+    // The last row: the page, and what the pictures' colours mean.
+    var by = y + DecalRows * (tileH + 6);
+    _decalCount = Text(Box("Count", _decals, Gap, by, colW, rowH), "", 13, TextAlignmentOptions.MidlineLeft);
+    _decalCount.color = Muted;
+    Btn(_decals, "dprev", gx, by, 40, "<", () => _decalPage--, rowH);
+    _decalPageText = Text(Box("Page", _decals, gx + 44, by, 150, rowH), "", 14);
+    Btn(_decals, "dnext", gx + 198, by, 40, ">", () => _decalPage++, rowH);
+    var hint = Text(Box("Hint", _decals, gx + 248, by, W - Gap - gx - 248, rowH), "Click one to use it · in the pictures colour 1 is white, 2 gold, 3 red (Colour 2 and 3 on the Stencil panel)", 13, TextAlignmentOptions.MidlineLeft);
+    hint.color = new Color(0.68f, 0.66f, 0.6f, 1f);
+    hint.enableAutoSizing = true;
+    hint.fontSizeMin = 10;
+    hint.fontSizeMax = 13;
+    _decalShown = "";
+    _decals.gameObject.SetActive(false);
+  }
+
+  /// <summary>One line to type in (the decal list's search), in the game's font.</summary>
+  static TMP_InputField SearchBox(RectTransform parent, float x, float y, float w, float h)
+  {
+    var box = Box("Search", parent, x, y, w, h);
+    var go = box.gameObject;
+    go.SetActive(false);
+    var bg = Add<Image>(go);
+    bg.color = new Color(0.015f, 0.015f, 0.02f, 1f);
+    var area = Box("Text Area", box, 8, 3, w - 16, h - 6);
+    Add<RectMask2D>(area.gameObject);
+    var hint = Text(Box("Placeholder", area, 0, 0, w - 16, h - 6), "Search decals (name, army, chapter)", 14, TextAlignmentOptions.MidlineLeft);
+    hint.fontStyle = FontStyles.Italic;
+    hint.color = new Color(0.62f, 0.6f, 0.56f, 1f);
+    var text = Text(Box("Text", area, 0, 0, w - 16, h - 6), "", 15, TextAlignmentOptions.MidlineLeft);
+    text.overflowMode = TextOverflowModes.Overflow;
+    var input = Add<TMP_InputField>(go);
+    input.textViewport = area;
+    input.textComponent = text;
+    input.placeholder = hint;
+    input.targetGraphic = bg;
+    input.lineType = TMP_InputField.LineType.SingleLine;
+    input.characterLimit = 40;
+    input.restoreOriginalTextOnEscape = false;
+    input.richText = false;
+    input.onFocusSelectAll = false;
+    input.customCaretColor = true;
+    input.caretColor = Gold;
+    go.SetActive(true);
+    return input;
+  }
+
+  static string SearchText() => _decalSearch != null && !_decalSearch.WasCollected ? (_decalSearch.text ?? "").Trim() : "";
+
+  static void DecalTab(int tab)
+  {
+    _decalTab = Math.Clamp(tab, 0, GameDecals.Tabs.Length - 1);
+    _decalGroup = 0;
+    _decalGroupTop = 0;
+    _decalPage = 0;
+    if (_decalSearch != null && SearchText() != "")
+    {
+      _decalSearch.text = "";
+    }
+  }
+
+  static void DecalGroup(int group)
+  {
+    _decalGroup = Math.Max(0, group);
+    _decalPage = 0;
+    if (_decalSearch != null && SearchText() != "")
+    {
+      _decalSearch.text = "";
+    }
+  }
+
+  /// <summary>The decal list opens at the decal shown (its tab, group and page), or closes.</summary>
+  internal static void ToggleDecals()
+  {
+    if (_decals == null)
+    {
+      return;
+    }
+    if (DecalsOpen)
+    {
+      CloseDecals();
+      return;
+    }
+    _picker?.gameObject.SetActive(false);
+    _paints?.gameObject.SetActive(false);
+    if (_decalSearch != null)
+    {
+      _decalSearch.text = "";
+    }
+    _decalSearchWas = "";
+    if (Stencil.DecalPattern != "")
+    {
+      var (t, g) = GameDecals.Where(Stencil.DecalPattern);
+      _decalTab = t;
+      _decalGroup = g;
+      _decalGroupTop = g >= DecalGroupRowsMax - 1 ? g - (DecalGroupRowsMax - 3) : 0;
+      var groups = GameDecals.Groups(t);
+      var at = g < groups.Count ? groups[g].Patterns.IndexOf(Stencil.DecalPattern) : -1;
+      _decalPage = at > 0 ? at / DecalsPerPage : 0;
+    }
+    _decalShown = "";
+    _decals.gameObject.SetActive(true);
+  }
+
+  internal static void CloseDecals()
+  {
+    if (_decals == null || _decals.WasCollected || !_decals.gameObject.activeSelf)
+    {
+      return;
+    }
+    if (_decalSearch != null && !_decalSearch.WasCollected && _decalSearch.isFocused)
+    {
+      _decalSearch.DeactivateInputField(false);
+    }
+    _decals.gameObject.SetActive(false);
+    GameDecals.ThumbsNotWanted();
+  }
+
+  static void PickDecal(int tile)
+  {
+    var i = _decalPage * DecalsPerPage + tile;
+    if (i < 0 || i >= _decalList.Count)
+    {
+      return;
+    }
+    _styleSaid = Stencil.UseDecalFromList(_decalList[i]);
+    _styleSaidUntil = 0;
+    CloseDecals();
+  }
+
+  /// <summary>Every frame while the decal list is open: the tab's groups, the page of decals, their pictures (a few made
+  /// each frame).</summary>
+  static void TickDecals()
+  {
+    var search = SearchText();
+    if (search != _decalSearchWas)
+    {
+      _decalSearchWas = search;
+      _decalPage = 0;
+    }
+    var groups = GameDecals.Groups(_decalTab);
+    _decalGroup = Math.Clamp(_decalGroup, 0, Math.Max(0, groups.Count - 1));
+    _decalList = search != "" ? GameDecals.Search(search) : groups.Count > 0 ? groups[_decalGroup].Patterns : new List<string>();
+    var pages = Math.Max(1, (_decalList.Count + DecalsPerPage - 1) / DecalsPerPage);
+    _decalPage = Math.Clamp(_decalPage, 0, pages - 1);
+    var shown = $"{_decalTab}|{_decalGroup}|{_decalPage}|{search}";
+    if (shown != _decalShown)
+    {
+      _decalShown = shown;
+      GameDecals.ThumbsNotWanted();
+    }
+    for (var t = 0; t < GameDecals.Tabs.Length; t++)
+    {
+      Light("dtab" + t, search == "" && t == _decalTab);
+    }
+    // The groups: as many as fit, the last row for up and down when there are more.
+    var more = groups.Count > DecalGroupRowsMax;
+    var rows = more ? DecalGroupRowsMax - 1 : DecalGroupRowsMax;
+    _decalGroupTop = more ? Math.Clamp(_decalGroupTop, 0, groups.Count - rows) : 0;
+    for (var i = 0; i < DecalGroupRows.Count; i++)
+    {
+      var g = _decalGroupTop + i;
+      var on = i < rows && g < groups.Count;
+      if (DecalGroupRows[i].activeSelf != on)
+      {
+        DecalGroupRows[i].SetActive(on);
+      }
+      if (on)
+      {
+        Say("dgroup" + i, $"{groups[g].Name} ({groups[g].Patterns.Count})");
+        Light("dgroup" + i, search == "" && g == _decalGroup);
+      }
+    }
+    _decalUp?.SetActive(more);
+    _decalDown?.SetActive(more);
+    for (var i = 0; i < DecalTiles.Count; i++)
+    {
+      var k = _decalPage * DecalsPerPage + i;
+      var (go, img, name) = DecalTiles[i];
+      var on = k < _decalList.Count;
+      if (go.activeSelf != on)
+      {
+        go.SetActive(on);
+      }
+      if (!on)
+      {
+        continue;
+      }
+      var pattern = _decalList[k];
+      var thumb = GameDecals.Thumb(pattern);
+      img.texture = thumb;
+      img.color = thumb != null ? Color.white : new Color(0, 0, 0, 0);
+      name.text = GameDecals.NameOf(pattern);
+      Light("dtile" + i, pattern == Stencil.DecalPattern);
+    }
+    GameDecals.ThumbWork(4);
+    if (_decalPageText != null)
+    {
+      _decalPageText.text = $"Page {_decalPage + 1} of {pages}";
+    }
+    if (_decalCount != null)
+    {
+      _decalCount.text = search != "" ? $"{_decalList.Count} found for \"{search}\"" : $"{GameDecals.List().Count} decals in all";
+    }
+  }
+
+  /// <summary>Dev bridge: the decal list (open, close, tab N, group N, page N, search TEXT, pick N, state).</summary>
+  internal static string DecalListDev(string args)
+  {
+    var a = args.Trim();
+    var word = a.Split(' ', 2)[0].ToLowerInvariant();
+    var rest = a.Length > word.Length ? a[word.Length..].Trim() : "";
+    int N() => int.TryParse(rest, out var n) ? n : 0;
+    switch (word)
+    {
+      case "open":
+        if (!DecalsOpen)
+        {
+          ToggleDecals();
+        }
+        break;
+      case "close":
+        CloseDecals();
+        return "decal list closed";
+      case "tab":
+        DecalTab(int.TryParse(rest, out var tn) ? tn : Array.FindIndex(GameDecals.Tabs, t => t.StartsWith(rest, StringComparison.OrdinalIgnoreCase)));
+        break;
+      case "group":
+        DecalGroup(N());
+        _decalGroupTop = Math.Max(0, _decalGroup - (DecalGroupRowsMax - 3));
+        break;
+      case "page":
+        _decalPage = N();
+        break;
+      case "search":
+        if (_decalSearch != null)
+        {
+          _decalSearch.text = rest;
+        }
+        break;
+      case "pick":
+        TickDecals();
+        PickDecal(N());
+        return _styleSaid;
+    }
+    if (!DecalsOpen)
+    {
+      return "decal list closed (stencil decal list open: the Game decal shape in Stamp)";
+    }
+    TickDecals();
+    var groups = GameDecals.Groups(_decalTab);
+    var page = _decalList.Skip(_decalPage * DecalsPerPage).Take(DecalsPerPage).Select(GameDecals.NameOf);
+    return $"tab {GameDecals.Tabs[_decalTab]}, group {(groups.Count > 0 ? groups[_decalGroup].Name : "-")} ({_decalGroup} of {groups.Count}), search '{SearchText()}', {_decalList.Count} decals, page {_decalPage + 1}: {string.Join(", ", page)}";
+  }
+
   static RectTransform? _paints;
   static TextMeshProUGUI? _paintsText;
   static string _paintsSaid = "";
@@ -837,6 +1507,10 @@ internal static class Hud
     {
       _picker.gameObject.SetActive(false);
     }
+    if (open)
+    {
+      CloseDecals();
+    }
   }
 
   internal static bool TogglePickerForDev()
@@ -856,6 +1530,10 @@ internal static class Hud
     if (open && _paints != null)
     {
       _paints.gameObject.SetActive(false);
+    }
+    if (open)
+    {
+      CloseDecals();
     }
     if (open)
     {
@@ -1107,6 +1785,7 @@ internal static class Hud
     {
       _picker?.gameObject.SetActive(false);
       _paints?.gameObject.SetActive(false);
+      CloseDecals();
     }
   }
 
@@ -1156,6 +1835,11 @@ internal static class Hud
       {
         _textPanel.gameObject.SetActive(textOpen);
       }
+      var stencilOpen = Stencil.On && !Plugin.Cfg.Folded.Value;
+      if (_stencilPanel != null && _stencilPanel.gameObject.activeSelf != stencilOpen)
+      {
+        _stencilPanel.gameObject.SetActive(stencilOpen);
+      }
       Place();
       // Turning the brush on (F10) opens a folded bar.
       if (Brush.On && Plugin.Cfg.Folded.Value)
@@ -1169,6 +1853,7 @@ internal static class Hud
       {
         _ring!.gameObject.SetActive(false);
         TickPreview(false, Vector2.zero);
+        TickStencilPreview(false, Vector2.zero);
         return;
       }
       Say("brush", Brush.On ? "Brush ON (F10)" : "Brush off (F10)");
@@ -1184,9 +1869,23 @@ internal static class Hud
       Light("pick", Brush.Picking);
       Light("fill", Brush.Filling);
       Light("text", TextTool.On);
+      Light("stencil", Stencil.On);
       if (textOpen)
       {
         TickText();
+      }
+      if (stencilOpen)
+      {
+        TickStencil();
+      }
+      // The decal list belongs to the Game decal shape: it goes when the tool, Stamp or the shape does.
+      if (DecalsOpen && !(stencilOpen && !Stencil.ShowsFill && Stencil.Shape.Decal))
+      {
+        CloseDecals();
+      }
+      if (DecalsOpen)
+      {
+        TickDecals();
       }
       Light("steady", Brush.Steady > 0);
       Light("mirror", Brush.Mirror);
@@ -1236,6 +1935,24 @@ internal static class Hud
         {
           mode += TextTool.Zone == TextTool.TextZone.Unit ? " · red letters miss the model and won't paint" : $" · red letters fall outside the zone ({TextTool.ZoneName}) and won't paint";
         }
+      }
+      if (Stencil.On && !Brush.Picking && !Brush.Filling)
+      {
+        mode += Stencil.EditMode
+          ? StampRecords.Selected is { } sr ? $" · Edit: #{sr.Id} {sr.Title} selected · the panel changes it · drag moves a stamp · Stay in part: the brush paints inside it" : " · Edit: click a stamp or fill to select it"
+          : Stencil.FillMode
+          ? $" · Pattern: click to fill {Stencil.ZoneName} with {(Stencil.Shape.Pattern is { } pk ? Shapes.PatternName(pk) : "-")} · [ ]: squares · , .: angle"
+          : Stencil.Repeat == Stencil.RepeatKind.Band && Stencil.Shape.Flame
+          ? $" · Stencil: click a part for a band of {Stencil.Tongues} flames rising from its lower edge all round ({Stencil.ZoneName})"
+          : Stencil.Shape.Decal && Stencil.Repeat == Stencil.RepeatKind.Off
+          ? $" · Decal: click to stamp ({Stencil.ZoneName}) · the Decal button opens the list{(Stencil.DecalAllZones && Stencil.DecalZones > 1 ? " · Colour 2/3: click takes the brush colour, Shift+click: as colour 1" : "")} · [ ]: size · , .: turn"
+          : Stencil.Repeat != Stencil.RepeatKind.Off
+          ? $" · Stencil: click a part to run {Stencil.Copies} copies {(Stencil.Repeat == Stencil.RepeatKind.Along ? "along" : "around")} it ({Stencil.ZoneName}) · Shift+click: a row · [ ]: size · , .: turn"
+          : $" · Stencil: click to stamp ({Stencil.ZoneName}) · Shift+click: a row · [ ]: size · , .: turn";
+      }
+      else if (Brush.On && !TextTool.On && Brush.StayInPart && StampRecords.Selected is { } inside)
+      {
+        mode += $" · Stay in part: inside the selected {inside.Title} (Stencil, Edit: click elsewhere to let go)";
       }
       if (!_builtAdvanced)
       {
@@ -1294,7 +2011,7 @@ internal static class Hud
       _status!.text = Game.OnBuilding
         ? $"{said}Freehand paints units only: buildings have no paint layer in the game (yet). Building colours are under Current Structure Styles."
         : Game.Editing
-        ? $"{said}{only}{(Brush.Eraser ? "Eraser (X)" : Brush.ColorName + (Brush.Metal ? " (metal)" : ""))} · {Brush.Preset}{mode} · X: eraser · Shift+click: line · Alt+click: pick · F: fill · Ctrl+Z / Ctrl+Y: undo / redo{(painted > 0 ? $" · {painted} painted" : "")}"
+        ? $"{said}{only}{(Brush.Eraser ? "Eraser (X)" : Brush.ColorName + (Brush.Metal ? " (metal)" : ""))} · {Brush.Preset}{mode} · X: eraser · Shift+click: line · Alt+click: pick · F: fill · K: stencil · Ctrl+Z / Ctrl+Y: undo / redo{(painted > 0 ? $" · {painted} painted" : "")}"
         : $"{said}Open Edit scheme to paint: until then the brush, eraser, Fill, Clear unit, primer and Undo leave the paint alone · Pick (Alt+click) and Hide paint work{(painted > 0 ? $" · {painted} painted" : "")}";
       if (PickerOpen)
       {
@@ -1308,7 +2025,10 @@ internal static class Hud
       var show = Brush.On && Native.GameFocused() && !Over(cursor);
       // The Text tool shows its letters at the cursor instead of the ring.
       TickPreview(show && TextTool.On && !Brush.Picking && !Brush.Filling, cursor);
-      show = show && (!TextTool.On || Brush.Picking || Brush.Filling);
+      // The stencil's preview; the dev bridge may hold it at a point (screenshots without the real mouse).
+      var stencilAt = Stencil.DevCursor ?? cursor;
+      TickStencilPreview(Brush.On && Stencil.On && !Brush.Picking && !Brush.Filling && (Native.GameFocused() || Stencil.DevCursor != null) && !Over(stencilAt), stencilAt);
+      show = show && (!TextTool.On || Brush.Picking || Brush.Filling) && (!Stencil.On || Brush.Picking || Brush.Filling);
       _ring!.gameObject.SetActive(show);
       if (show)
       {

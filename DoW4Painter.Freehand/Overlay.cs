@@ -147,7 +147,17 @@ internal static class Overlay
       }
       shades = mp.PrimerTex;
     }
-    return Draw(cmd, mp.Layers.Select(l => new Coat(l.Tex!, new Color(l.R / 255f, l.G / 255f, l.B / 255f, 1f), l.Metal, l.Kind, l.OnDecal, l.Smooth)).ToList(), primer, shades);
+    var coats = mp.Layers.Select(l => new Coat(l.Tex!, new Color(l.R / 255f, l.G / 255f, l.B / 255f, 1f), l.Metal, l.Kind, l.OnDecal, l.Smooth)).ToList();
+    // The selected stamp or fill: its outline over everything (drawn after the decals), not saved.
+    if (StampRecords.OutlineFor(mp) is { } hl)
+    {
+      if (hl.Dirty || hl.Tex == null || hl.Tex.WasCollected || hl.TexFormat != FormatNow)
+      {
+        BakeHook.Upload(hl, mp.Size, FormatNow);
+      }
+      coats.Add(new Coat(hl.Tex!, new Color(hl.R / 255f, hl.G / 255f, hl.B / 255f, 1f), false, LayerKind.Paint, true));
+    }
+    return Draw(cmd, coats, primer, shades);
   }
 
   /// <summary>Paint redrawn in another level of detail's layout (battles).</summary>

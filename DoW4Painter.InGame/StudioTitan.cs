@@ -9,20 +9,25 @@ internal static partial class Studio
   /// <summary>
   /// God Machines' Titans (LJC's mod, Nexus 63): 0.1.5 had the Warlord, 0.1.9 (Dec 16) adds the Reaver and the Warhound,
   /// each a unit type of its own ("warlord", "reaver", "warhound") that starts from the Knight Castellan's paint data (its
-  /// donor) and shows in the Painter at a scale of its own. Read from God Machines' own list (ModBuild.Archetypes, by
-  /// reflection; nothing of its files changes), so a Titan it adds later gets the same treatment; the list as of 0.1.9
-  /// when that can't be read.
+  /// donor) and shows in the Painter at a scale of its own. 0.1.95 (Dec 22) adds the Ork Stompa and Mega Stompa, the
+  /// Necron Megalith and the Astraeus. Read from God Machines' own list (ModBuild.Archetypes, by reflection; nothing of
+  /// its files changes), so a unit it adds later gets the same treatment; the list as of 0.1.95 when that can't be read.
   /// </summary>
   internal static class Titans
   {
     internal sealed record Titan(string Id, string Name, float PainterScale, string Donor);
 
+    // God Machines 0.1.95's ModBuild.Archetypes (ids, names, Painter scales, donors as it has them).
     static readonly Titan[] Known =
     {
       new("warlord", "Warlord", 0.25f, "adm_knightcastellan"),
       new("reaver", "Reaver", 0.38f, "adm_knightcastellan"),
       new("warhound", "Warhound", 0.7f, "adm_knightcastellan"),
       new("ork_gargant", "Ork Gargant", 0.284f, "ork_gorkanaut"),
+      new("ork_stompa", "Ork Stompa", 0.868f, "ork_gorkanaut"),
+      new("ork_mega_stompa", "Ork Mega Stompa", 0.6f, "ork_gorkanaut"),
+      new("megalith", "Megalith", 0.207f, "nec_monolith"),
+      new("astraeus", "Astraeus", 0.65f, "spm_repulsor"),
     };
 
     static Titan[]? _all;
@@ -71,11 +76,11 @@ internal static partial class Studio
               return _all;
             }
           }
-          Source = "God Machines' list not found (changed?): the 0.1.9 list";
+          Source = "God Machines' list not found (changed?): the 0.1.95 list";
         }
         catch (Exception e)
         {
-          Source = "God Machines' list unreadable (" + e.Message + "): the 0.1.9 list";
+          Source = "God Machines' list unreadable (" + e.Message + "): the 0.1.95 list";
         }
         _all = Known;
         Plugin.Logger.LogInfo("Titans: " + Source);
@@ -92,12 +97,19 @@ internal static partial class Studio
     /// <summary>The Titan on show in the Painter, or null.</summary>
     internal static Titan? OnShow => Of(Scene?._archetype?.Identifier);
 
-    /// <summary>The site's "Made with mods" tag of a Titan; null for one the site has no tag for.</summary>
+    /// <summary>The site's "Made with mods" tag of a God Machines unit; null for anything else. The site drops tags it
+    /// doesn't know (DoW4_Mods::slugs): as of Dec 23 it knows the three Titans only, the others show once its TERMS
+    /// list has them.</summary>
     internal static string? Tag(string? archetype) => archetype switch
     {
       "warlord" => "warlord-titan",
       "reaver" => "reaver-titan",
       "warhound" => "warhound-titan",
+      "ork_gargant" => "ork-gargant",
+      "ork_stompa" => "ork-stompa",
+      "ork_mega_stompa" => "ork-mega-stompa",
+      "megalith" => "megalith",
+      "astraeus" => "astraeus",
       _ => null,
     };
   }

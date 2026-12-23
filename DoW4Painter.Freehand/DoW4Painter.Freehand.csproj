@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Freehand painting, shipped in the painter mod's folder since 0.7.0. Developed in the lab repo (dow4-mods/Freehand,
-       shared settings in its Directory.Build.props); this copy builds on its own: dotnet build -c Release
-       (-p:SkipCopyToGame=true to keep the game folder untouched). The release zip carries the build verified in game. -->
+  <!-- Freehand painting, shipped in the painter mod's folder since 0.7.0. Its source lives here since Dec 12 (the lab copy
+       in dow4-mods/Freehand is older): dotnet build -c Release (-p:SkipCopyToGame=true to keep the game folder
+       untouched). package.ps1 builds it with -p:DebugType=none -p:DebugSymbols=false for the release zip. -->
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <LangVersion>latest</LangVersion>
@@ -13,7 +13,7 @@
     <Interop>$(GameDir)\BepInEx\interop</Interop>
     <AssemblyName>DoW4Painter.Freehand</AssemblyName>
     <RootNamespace>DoW4Painter.Freehand</RootNamespace>
-    <Version>0.7.2</Version>
+    <Version>0.8.0</Version>
     <Product>DoW4 Painter Freehand</Product>
     <!-- Ships beside the painter mod (0.7.0 package): BepInEx/plugins/DoW4Painter/DoW4Painter.Freehand.dll. -->
     <PluginFolder>DoW4Painter</PluginFolder>
@@ -64,12 +64,19 @@
     <Reference Include="KingArt.Input.Public"><HintPath>$(Interop)\KingArt.Input.Public.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
   <ItemGroup>
+    <!-- The shared Mods in multiplayer menu (mod/Shared): Freehand only reads DoW4 Painter's "painter" section from it. -->
+    <Compile Include="..\Shared\MultiplayerMenu.cs" Link="Shared\MultiplayerMenu.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The Text tool's fonts: glyph atlases baked offline (<id>.png, 8-bit greyscale coverage; <id>.json, metrics),
          inside the DLL as fonts/<file>. Their credits and licences go along, so the atlases never travel without them
          (the OFL asks that); the package should still ship fonts\FONT-CREDITS.txt as a file. -->
     <EmbeddedResource Include="Resources\fonts\*.*" LogicalName="fonts/%(Filename)%(Extension)" />
     <EmbeddedResource Include="fonts\FONT-CREDITS.txt" LogicalName="fonts/FONT-CREDITS.txt" />
     <EmbeddedResource Include="fonts\licences\*.*" LogicalName="fonts/licences/%(Filename)%(Extension)" />
+    <!-- The game decals' readable names, armies and groups for the Stencil tool's decal list: a copy of the painter mod's
+         DoW4Painter.InGame/Resources/decal-names.json (the site's decal guide list); copy it again when that changes. -->
+    <EmbeddedResource Include="Resources\decal-names.json" LogicalName="decal-names.json" />
   </ItemGroup>
 
   <Target Name="CopyToGame" AfterTargets="Build" Condition="'$(SkipCopyToGame)' != 'true'">

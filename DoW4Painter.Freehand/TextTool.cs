@@ -56,6 +56,8 @@ internal static class TextTool
       {
         Zone = Brush.StayInPart ? TextZone.Part : TextZone.Unit;
       }
+      // One stamping tool at a time.
+      Stencil.SetOn(false);
       Brush.SetOn(true);
       Brush.Filling = false;
       Brush.Picking = false;

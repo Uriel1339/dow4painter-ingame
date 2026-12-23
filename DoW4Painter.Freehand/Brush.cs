@@ -16,7 +16,7 @@ namespace DoW4Painter.Freehand;
 /// last point. While it is on, the model's animation is paused and the Painter's part picking and camera drag ignore
 /// the left mouse.
 /// </summary>
-internal static class Brush
+internal static partial class Brush
 {
   internal static bool On { get; private set; }
 
@@ -60,9 +60,12 @@ internal static class Brush
   static readonly List<ModelPaint> Touched = new();
   static StrokeStyle _style = new();
   static bool _partsPending;
-  // A Text stamp: the Text panel's zone decides what the first hit keeps to, not Stay in part.
+  // A Text stamp: the Text panel's zone decides what the first hit keeps to, not Stay in part; a Stencil stamp likewise
+  // keeps to the Stencil panel's zone. _maskZone is that zone for both (null for brush strokes).
   static bool _textStroke;
-  static bool ZoneFirst => _textStroke ? TextTool.Zone != TextTool.TextZone.Unit : StayInPart;
+  static bool _stencilStroke;
+  static TextTool.TextZone? _maskZone;
+  static bool ZoneFirst => _maskZone is { } z ? z != TextTool.TextZone.Unit : StayInPart;
   /// <summary>The decal the current stroke keeps to ("" when none), for the status line.</summary>
   internal static string LastDecal = "";
   static bool _bakePending;
@@ -109,8 +112,9 @@ internal static class Brush
     Picking = false;
     if (!on)
     {
-      // The Text tool is a way of using the brush: it goes off with it.
+      // The Text and Stencil tools are ways of using the brush: they go off with it.
       TextTool.SetOn(false);
+      Stencil.SetOn(false);
     }
     try
     {
@@ -357,7 +361,7 @@ internal static class Brush
     return $"preset {Preset}: opacity {Opacity} hardness {Hardness} flow {Flow} size {Size}";
   }
 
-  static StrokeStyle MakeStyle()
+  internal static StrokeStyle MakeStyle()
   {
     var p = Presets.FirstOrDefault(x => x.Name == Preset);
     return new StrokeStyle
@@ -413,13 +417,13 @@ internal static class Brush
     // Lettering on coarse paint: the model's paint is made finer first (TextPaintSize; Andreas, Dec 16: stamped text
     // "super pixely" at 2048, half the game's 4096 texels across).
     var fine = Math.Clamp(Plugin.Cfg.TextPaintSize.Value, 256, 4096);
-    if (mp.Current == null && _style.Technique == "Lettering" && mp.Size < fine)
+    if (mp.Current == null && (_style.Technique == "Lettering" || _stencilStroke) && mp.Size < fine)
     {
       var was = mp.Size;
       if (mp.Resize(fine))
       {
         Resized.Add($"{mp.ModelName} {was} -> {fine}");
-        Plugin.Logger.LogInfo($"Freehand: paint of {mp.ModelName} ({mp.Scheme}) made finer for lettering: {was} -> {fine} texels per side");
+        Plugin.Logger.LogInfo($"Freehand: paint of {mp.ModelName} ({mp.Scheme}) made finer for {(_stencilStroke ? "a stencil" : "lettering")}: {was} -> {fine} texels per side");
       }
     }
     mp.Maps ??= ModelMaps.For(guid, md, mp.Size);
@@ -437,8 +441,9 @@ internal static class Brush
 
   /// <summary>Starts a stroke (copies the posed model once); false when the scheme or model isn't known. A text stamp
   /// (<paramref name="text"/>) is one stroke too: full strength per texel, no stipple, chips or technique masks (they
-  /// would eat the letters), recorded as lettering.</summary>
-  internal static bool BeginStroke(bool text = false)
+  /// would eat the letters), recorded as lettering. A stencil stamp (<paramref name="stencil"/>) keeps the technique
+  /// (masks, stipple, opacity) at full flow; both keep to their panel's zone instead of Stay in part.</summary>
+  internal static bool BeginStroke(bool text = false, bool stencil = false, TextTool.TextZone? zone = null)
   {
     // Only in the scheme edit, which keeps the paint as it found it for Discard Changes (EditGuard).
     if (!EditGuard.MayPaint(out var why))
@@ -470,7 +475,14 @@ internal static class Brush
         _style.Technique = "Lettering";
       }
     }
+    else if (stencil)
+    {
+      // One stamp is one dab: a build-up technique (airbrush, drybrush) would leave a faint shape.
+      _style.Flow = 1;
+    }
     _textStroke = text;
+    _stencilStroke = stencil && !text;
+    _maskZone = text ? TextTool.Zone : stencil ? zone ?? TextTool.TextZone.Part : null;
     _partsPending = ZoneFirst;
     // An Armoury piece picked for painting: the stroke goes on it alone (hit test and dabs), never on the unit under it.
     // Else the first dab decides: a stroke stays on the piece or on the unit it starts on.
@@ -482,7 +494,18 @@ internal static class Brush
       OnPiece(picked);
       _picked = picked;
     }
-    if (!text && StayInPart && StrokeOn == null)
+    // A stamp or fill selected (Stencil's Edit): with Stay in part the brush paints inside it only, on its model, and
+    // Protect leaves it open (Andreas, Dec 22: the brush with Stay in part and Protect "pointing at the stencil didn't
+    // work").
+    if (_maskZone == null && StayInPart && StampRecords.Selected is { } inStamp && StampRecords.SelPaint is { } selMp && StampRecords.AreaOfSelected() is { } area)
+    {
+      _style.Zone = area;
+      _style.ZoneModel = selMp.Model;
+      _style.SpareRecord = inStamp.Id;
+      _style.Parts = null;
+      _partsPending = false;
+    }
+    else if (_maskZone == null && StayInPart && StrokeOn == null)
     {
       // The Painter's selected parts, else (at the first dab) the part under the cursor. Text keeps to the part under
       // the click (its zone).
@@ -645,7 +668,7 @@ internal static class Brush
     // On a decal: the stroke keeps to the decal's colour zone there and goes over the decals (Andreas, Dec 10: "lock
     // the underlying part and then be able to paint the decal"). Not for Text: its zone is the part or colour zone
     // under the click, decal or not (a pauldron's chapter icon made the letters keep to the icon's zone).
-    if (!Eraser && !_textStroke && DecalMask.ZoneAt(mp!, Math.Clamp(cy, 0, size - 1) * size + Math.Clamp(cx, 0, size - 1), out var what) is { } zone)
+    if (!Eraser && _maskZone == null && DecalMask.ZoneAt(mp!, Math.Clamp(cy, 0, size - 1) * size + Math.Clamp(cx, 0, size - 1), out var what) is { } zone)
     {
       _style.Zone = zone;
       _style.OnDecal = true;
@@ -676,7 +699,7 @@ internal static class Brush
           if (part != ushort.MaxValue)
           {
             // Text with the zone "this part": every colour zone of the body part (the pauldron with its trim).
-            _style.Parts = _textStroke && TextTool.Zone == TextTool.TextZone.Part
+            _style.Parts = _maskZone == TextTool.TextZone.Part
               ? Enumerable.Range(0, 32).Select(m => ModelMaps.Key(part / 32, m)).ToHashSet()
               : new HashSet<ushort> { part };
             return;
@@ -702,6 +725,7 @@ internal static class Brush
     finally
     {
       WorstDabMs = Math.Max(WorstDabMs, watch.Elapsed.TotalMilliseconds);
+      FrameLog.Add("dab", watch.Elapsed.TotalMilliseconds);
     }
   }
 
@@ -806,37 +830,33 @@ internal static class Brush
     }
     try
     {
-      var cam = Game.Cam;
-      var first = cam == null ? null : HitAt(at, out _);
-      first ??= cam == null ? null : LetGoOfPick(at, out _);
-      if (cam == null || first is not { } h)
-      {
-        return LastStamp = $"text: nothing under the cursor at {at.x:0},{at.y:0}" + (_picked != null ? $" (only the Armoury piece {_picked} takes paint)" : "");
-      }
-      _picked = null;
-      if (StrokeOn == null)
-      {
-        if (h.Part.Piece is { } piece)
-        {
-          OnPiece(piece);
-        }
-        else
-        {
-          // On the unit: the pieces still hide what's behind them, but take no paint.
-          StrokeOn = "";
-          Mesh3D.DabOnly = p => p.Piece == null;
-        }
-      }
-      if (StrokeOn is { Length: > 0 } && h.Part.AnyBaker == null)
-      {
-        return LastStamp = "text: the Armoury piece isn't painted by the Painter yet (no bake of it seen)";
-      }
-      if (_partsPending)
-      {
-        PartsFromHit(h);
-      }
-      var view = View(cam);
-      // How deep the surfaces under the letters' box lie (the cursor's hit and rays across the box), so the grid of a
+      return LastStamp = StampMasks(at, new List<ScreenMask> { mask }, "text");
+    }
+    finally
+    {
+      // One stroke: one undo step, saved like any stroke (the edit's copy covers it for Discard Changes).
+      EndStroke();
+    }
+  }
+
+  /// <summary>Screen coverage stamped onto the surface under it, in the stroke begun (text or stencil): what is under
+  /// <paramref name="at"/> decides as for a stroke's first dab (the Armoury piece it is on, or the one picked for
+  /// painting, alone; else the unit) and, by the zone, the part. Each mask is one dab; returns the result line.</summary>
+  static string StampMasks(Vector2 at, List<ScreenMask> masks, string tool)
+  {
+    if (StampStart(at, tool, out var fail) is not { } h || Game.Cam is not { } cam)
+    {
+      return fail;
+    }
+    var view = View(cam);
+    var side = V3.Dot(h.Normal, view.Pos - h.Pos) >= 0 ? 1 : -1;
+    var n = 0;
+    var info = "";
+    var missed = 0;
+    for (var m = 0; m < masks.Count; m++)
+    {
+      var mask = masks[m];
+      // How deep the surfaces under the mask's box lie (the cursor's hit and rays across the box), so the grid of a
       // big mesh is asked for that slice of the model only.
       float near = float.MaxValue, far = float.MinValue;
       void Depth(V3 q)
@@ -845,7 +865,10 @@ internal static class Brush
         near = MathF.Min(near, z);
         far = MathF.Max(far, z);
       }
-      Depth(h.Pos);
+      if (m == 0)
+      {
+        Depth(h.Pos);
+      }
       for (var j = 0; j < 5; j++)
       {
         for (var i = 0; i < 5; i++)
@@ -857,31 +880,77 @@ internal static class Brush
           }
         }
       }
-      // A surface curving away under the letters can lie deeper than any ray found: the box's size at that depth more.
+      if (near > far)
+      {
+        // A stamp of a row that lies off the model.
+        missed++;
+        continue;
+      }
+      // A surface curving away under the mask can lie deeper than any ray found: the box's size at that depth more.
       var reach = MathF.Max(mask.W, mask.H) * view.PixelAt1 * far;
-      var side = V3.Dot(h.Normal, view.Pos - h.Pos) >= 0 ? 1 : -1;
       ModelPaint.Dab++;
-      var n = Mesh3D.StampMask(mask, view, near - reach, far + reach, side, PaintForDab, out var info);
-      foreach (var mp in Touched)
-      {
-        mp.MarkDirty();
-      }
-      _bakePending = true;
-      if (StrokeOn is { Length: > 0 })
-      {
-        PieceDabbed = StrokeOn;
-      }
-      var parts = PartsText();
-      var finer = Resized.Count > 0 ? $"; paint made finer for lettering ({string.Join(", ", Resized)}): earlier strokes on it can't be undone" : "";
-      return LastStamp = n == 0
-        ? $"text on {h.Part.Name}: no texel took paint (parts {parts}; {info}){finer}"
-        : $"text on {h.Part.Name}: {n} texels, {Preset}{(Eraser ? " eraser" : "")}, parts {parts}; {info}{finer}";
+      n += Mesh3D.StampMask(mask, view, near - reach, far + reach, side, PaintForDab, out var said);
+      info = masks.Count == 1 ? said : $"{masks.Count} stamps{(missed > 0 ? $", {missed} off the model" : "")}; last: {said}";
     }
-    finally
+    return StampEnd(tool, h, n, info);
+  }
+
+  /// <summary>A stamp's first hit, as a stroke's first dab decides (the Armoury piece it is on, or the one picked for
+  /// painting, alone; else the unit), and the zone's parts from it; null with the reason when nothing is there.</summary>
+  static Hit? StampStart(Vector2 at, string tool, out string fail)
+  {
+    fail = "";
+    var cam = Game.Cam;
+    var first = cam == null ? null : HitAt(at, out _);
+    first ??= cam == null ? null : LetGoOfPick(at, out _);
+    if (cam == null || first is not { } h)
     {
-      // One stroke: one undo step, saved like any stroke (the edit's copy covers it for Discard Changes).
-      EndStroke();
+      fail = $"{tool}: nothing under the cursor at {at.x:0},{at.y:0}" + (_picked != null ? $" (only the Armoury piece {_picked} takes paint)" : "");
+      return null;
     }
+    _picked = null;
+    if (StrokeOn == null)
+    {
+      if (h.Part.Piece is { } piece)
+      {
+        OnPiece(piece);
+      }
+      else
+      {
+        // On the unit: the pieces still hide what's behind them, but take no paint.
+        StrokeOn = "";
+        Mesh3D.DabOnly = p => p.Piece == null;
+      }
+    }
+    if (StrokeOn is { Length: > 0 } && h.Part.AnyBaker == null)
+    {
+      fail = $"{tool}: the Armoury piece isn't painted by the Painter yet (no bake of it seen)";
+      return null;
+    }
+    if (_partsPending)
+    {
+      PartsFromHit(h);
+    }
+    return h;
+  }
+
+  /// <summary>After a stamp's masks: the touched paint marked for saving and baking; the result line.</summary>
+  static string StampEnd(string tool, Hit h, int n, string info)
+  {
+    foreach (var mp in Touched)
+    {
+      mp.MarkDirty();
+    }
+    _bakePending = true;
+    if (StrokeOn is { Length: > 0 })
+    {
+      PieceDabbed = StrokeOn;
+    }
+    var parts = PartsText();
+    var finer = Resized.Count > 0 ? $"; paint made finer for {(tool == "text" ? "lettering" : "the stencil")} ({string.Join(", ", Resized)}): earlier strokes on it can't be undone" : "";
+    return n == 0
+      ? $"{tool} on {h.Part.Name}: no texel took paint (parts {parts}; {info}){finer}"
+      : $"{tool} on {h.Part.Name}: {n} texels, {Preset}{(Eraser ? " eraser" : "")}, parts {parts}; {info}{finer}";
   }
 
   /// <summary>The camera as plain numbers (Mesh3D.StampMask).</summary>
@@ -973,6 +1042,11 @@ internal static class Brush
   {
     if (!Stroking)
     {
+      if (Stencil.On && Stencil.Dragging)
+      {
+        // Edit: the selected stamp follows the cursor.
+        Stencil.DragTo(at);
+      }
       return;
     }
     if (Steady <= 0)
@@ -1022,10 +1096,16 @@ internal static class Brush
     {
       return TextTool.StampAt(at);
     }
+    if (Stencil.On)
+    {
+      return Stencil.Click(at, shift);
+    }
+    var begin = System.Diagnostics.Stopwatch.StartNew();
     if (!BeginStroke())
     {
       return LastStamp;
     }
+    FrameLog.Add("stroke start", begin.Elapsed.TotalMilliseconds);
     if (shift && _lineFrom is { } from)
     {
       _last = from;
@@ -1052,6 +1132,11 @@ internal static class Brush
     {
       StrokeTo(at);
     }
+    else if (Stencil.On && Stencil.Dragging)
+    {
+      // Edit: the selected stamp follows the cursor.
+      Stencil.DragTo(at);
+    }
   }
 
   internal static void Release()
@@ -1060,6 +1145,10 @@ internal static class Brush
     {
       _lineFrom = _last;
       EndStroke();
+    }
+    else if (Stencil.Dragging)
+    {
+      Stencil.Release();
     }
   }
 
@@ -1075,8 +1164,11 @@ internal static class Brush
 
   internal static void EndStroke()
   {
+    var watch = System.Diagnostics.Stopwatch.StartNew();
     Stroking = false;
     _textStroke = false;
+    _stencilStroke = false;
+    _maskZone = null;
     StrokeOn = null;
     Mesh3D.Only = Mesh3D.DabOnly = null;
     var parts = new List<Store.UndoPart>();
@@ -1092,10 +1184,11 @@ internal static class Brush
       }
     }
     Store.PushUndo(parts);
+    var models = Touched.Select(m => m.Model).ToList();
     Touched.Clear();
     DabModels.Clear();
-    _bakePending = true;
-    _nextBake = 0;
+    RequestBake(models);
+    FrameLog.Add("stroke end", watch.Elapsed.TotalMilliseconds);
   }
 
   // --- Paints used ---
@@ -1564,7 +1657,7 @@ internal static class Brush
           Press(at, Native.KeyHeld(0x10), alt);
         }
       }
-      else if (left && Stroking)
+      else if (left && (Stroking || Stencil.Dragging))
       {
         MoveCursor(at);
       }
@@ -1609,9 +1702,24 @@ internal static class Brush
         DabModels.Clear();
         PartRebakes++;
         PartBakers += n;
+        FrameLog.Add($"part bake {n}");
         return;
       }
+      // The stroke ended (or an undo): on the Titan, a bake of the whole unit (9 textures of 4096) took 120-400 ms
+      // (God Machines 0.1.95, Dec 23); only the models the change touched bake again.
+      if (!Stroking && !_bakeAll && _bakeOnly.Count > 0 && EndBakeParts && Plugin.Cfg.PartBakes.Value
+        && Game.Bakers().Count >= PartBakeFrom && Game.RebakeOnly(_bakeOnly.ToList()) is var m && m > 0)
+      {
+        _bakeOnly.Clear();
+        PartRebakes++;
+        PartBakers += m;
+        FrameLog.Add($"end part bake {m}");
+        return;
+      }
+      _bakeOnly.Clear();
+      _bakeAll = false;
       FullRebakes++;
+      FrameLog.Add("whole bake");
       Game.Rebake();
     }
   }
@@ -1631,9 +1739,38 @@ internal static class Brush
     {
       Eraser = !Eraser;
     }
+    var stencil = Stencil.On && !Stencil.ShowsFill;
     if (Pressed(0xDB))
     {
-      Size = MathF.Max(1f, Size / 1.25f);
+      if (Stencil.On)
+      {
+        // The stencil's size, or in Fill the pattern's squares.
+        if (stencil)
+        {
+          Stencil.SetSize(Stencil.Size / 1.15f);
+        }
+        else
+        {
+          Stencil.SetCell(Stencil.Cell * 100f / 1.15f);
+        }
+      }
+      else
+      {
+        Size = MathF.Max(1f, Size / 1.25f);
+      }
+    }
+    // K: the Stencil tool; , and . turn the stencil (or the pattern) 15 degrees (with Shift 5).
+    if (Pressed(0x4B) && !ctrl)
+    {
+      Stencil.SetOn(!Stencil.On);
+    }
+    if (Pressed(0xBC) && Stencil.On)
+    {
+      Stencil.SetRotation(Stencil.Rotation + (Native.KeyHeld(0x10) ? 5f : 15f));
+    }
+    if (Pressed(0xBE) && Stencil.On)
+    {
+      Stencil.SetRotation(Stencil.Rotation - (Native.KeyHeld(0x10) ? 5f : 15f));
     }
     // L: stabiliser, M: mirror.
     if (Pressed(0x4C) && !ctrl)
@@ -1646,7 +1783,21 @@ internal static class Brush
     }
     if (Pressed(0xDD))
     {
-      Size = MathF.Min(400f, Size * 1.25f);
+      if (Stencil.On)
+      {
+        if (stencil)
+        {
+          Stencil.SetSize(Stencil.Size * 1.15f);
+        }
+        else
+        {
+          Stencil.SetCell(Stencil.Cell * 100f * 1.15f);
+        }
+      }
+      else
+      {
+        Size = MathF.Min(400f, Size * 1.25f);
+      }
     }
     if (Pressed(0xBD))
     {
@@ -1694,13 +1845,15 @@ internal static class Brush
     }
     if (!Store.UndoLast())
     {
-      return "nothing to undo";
+      // Older steps can be gone: undo keeps 192 MB of copies, and paint made finer for text or a stencil can't go back.
+      return Store.LetGo > 0 ? $"nothing more to undo ({Store.LetGo} older step(s) let go: memory limit, or paint made finer for text or a stencil)" : "nothing to undo";
     }
+    Stencil.Load();
     if (Plugin.Cfg.AutoSave.Value)
     {
       Store.SaveAll();
     }
-    RequestBake();
+    RequestBake(Store.LastModels);
     return $"undone ({Store.UndoCount} more)";
   }
 
@@ -1718,11 +1871,12 @@ internal static class Brush
     {
       return "nothing to redo";
     }
+    Stencil.Load();
     if (Plugin.Cfg.AutoSave.Value)
     {
       Store.SaveAll();
     }
-    RequestBake();
+    RequestBake(Store.LastModels);
     return $"redone ({Store.RedoCount} more)";
   }
 
@@ -1789,9 +1943,29 @@ internal static class Brush
 
   internal static void RequestBake()
   {
+    _bakeAll = true;
     _bakePending = true;
     _nextBake = 0;
   }
+
+  /// <summary>A bake for a change on these models only (a stroke, stamp or fill that ended, an undo): on a unit of
+  /// many parts only they bake again (PartBakes), else the whole unit.</summary>
+  internal static void RequestBake(IEnumerable<string> models)
+  {
+    foreach (var m in models)
+    {
+      _bakeOnly.Add(m);
+    }
+    _bakePending = true;
+    _nextBake = 0;
+  }
+
+  // What the pending bake must cover: the whole unit, or only these models (asset GUIDs).
+  static bool _bakeAll;
+  static readonly HashSet<string> _bakeOnly = new();
+
+  /// <summary>Dev bridge "endbake whole": the whole unit bakes when a stroke ends, as before 0.8.0 (comparisons).</summary>
+  internal static bool EndBakeParts = true;
 }
 
 /// <summary>While the brush has the left mouse, the Painter's part picking and camera don't react to it.</summary>

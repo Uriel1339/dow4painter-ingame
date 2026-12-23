@@ -402,4 +402,128 @@ internal static partial class Studio
       return string.Join("\n", lines);
     }
   }
+
+  /// <summary>
+  /// The Armoury's pieces on parade copies (Andreas, Dec 22: "each model within a squad should exactly appear as
+  /// modeled": a squad look's own back banner or helmet on the models that use that look). The Armoury follows the
+  /// scheme on show, so each look of Preview squad gets its own pieces; from its PieceParts ApiVersion 4 the preview
+  /// waits for them (Settled) before it takes a copy, a copy takes the pieces that sit beside the model too (Beside:
+  /// skinned pieces, stand-ins for trimmed skins), and the Armoury's meshes a copy draws stay until the copy goes (Keep,
+  /// Release). Read by reflection only: without the Armoury, or with an older one, nothing here does anything.
+  /// </summary>
+  internal static class ArmouryParade
+  {
+    static MethodInfo? _settled, _beside, _keep, _release;
+    static float _lookAgain = -1f;
+    static bool _found;
+
+    static bool Ready()
+    {
+      if (_found)
+      {
+        return true;
+      }
+      if (Time.unscaledTime < _lookAgain)
+      {
+        return false;
+      }
+      _lookAgain = Time.unscaledTime + 30f;
+      Type? type = null;
+      foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
+      {
+        try
+        {
+          type = a.GetType("DoW4.Armoury.PieceParts", false);
+        }
+        catch (Exception)
+        {
+        }
+        if (type != null)
+        {
+          break;
+        }
+      }
+      if (type == null)
+      {
+        return false;
+      }
+      const BindingFlags pub = BindingFlags.Public | BindingFlags.Static;
+      int version;
+      try
+      {
+        version = type.GetField("ApiVersion", pub)?.GetRawConstantValue() is int v ? v : 0;
+      }
+      catch (Exception)
+      {
+        version = 0;
+      }
+      if (version < 4)
+      {
+        return false;
+      }
+      _settled = type.GetMethod("Settled", pub, null, Type.EmptyTypes, null);
+      _beside = type.GetMethod("Beside", pub, null, Type.EmptyTypes, null);
+      _keep = type.GetMethod("Keep", pub, null, new[] { typeof(Mesh) }, null);
+      _release = type.GetMethod("Release", pub, null, new[] { typeof(Mesh) }, null);
+      _found = _settled != null && _beside != null && _keep != null && _release != null;
+      if (_found)
+      {
+        Plugin.Logger.LogInfo($"Armoury pieces on parade copies: on (PieceParts ApiVersion {version})");
+      }
+      return _found;
+    }
+
+    /// <summary>The Armoury's pieces for the scheme and unit on show are on (true without the Armoury).</summary>
+    internal static bool Settled()
+    {
+      try
+      {
+        return !Ready() || _settled!.Invoke(null, null) is not false;
+      }
+      catch (Exception)
+      {
+        return true;
+      }
+    }
+
+    /// <summary>What the Armoury draws for the unit on show beside the model (none without the Armoury).</summary>
+    internal static Renderer[] Beside()
+    {
+      try
+      {
+        return Ready() && _beside!.Invoke(null, null) is Renderer[] r ? r.Where(x => x != null && !x.WasCollected).ToArray() : Array.Empty<Renderer>();
+      }
+      catch (Exception)
+      {
+        return Array.Empty<Renderer>();
+      }
+    }
+
+    /// <summary>A copy draws this mesh: true when it is the Armoury's (Release it when the copy goes).</summary>
+    internal static bool Keep(Mesh? mesh)
+    {
+      try
+      {
+        return mesh != null && !mesh.WasCollected && Ready() && _keep!.Invoke(null, new object[] { mesh }) is true;
+      }
+      catch (Exception)
+      {
+        return false;
+      }
+    }
+
+    internal static void Release(Mesh mesh)
+    {
+      try
+      {
+        if (Ready())
+        {
+          _release!.Invoke(null, new object[] { mesh });
+        }
+      }
+      catch (Exception)
+      {
+      }
+    }
+  }
 }

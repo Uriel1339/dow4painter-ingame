@@ -17,12 +17,14 @@ namespace DoW4Painter.InGame;
 /// 0.15.2 (Dec 22): no auto-update. Nexus Mods allows no files that connect to the internet unless the mod needs them, and
 /// an auto-updater doesn't count; dow4painter.com (codes, login, the panel) is what the mod is for
 /// and stays. RetireUpdater switches off and deletes the updater (DoW4Painter.Updater) of 0.4.0 to 0.15.1 installs.
+/// 0.16.0 (Dec 23): Freehand 0.8.0 stencils; Mods in multiplayer rows in the game's Settings (MultiplayerSwitch, Shared/);
+/// God Machines 0.1.95 units and paint additions; Armoury pieces on squad looks; the CollectionDelete hook removed.
 /// </summary>
 [BepInPlugin(Guid, "DoW4 Painter In-Game", Version)]
 public partial class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.15.2";
+  public const string Version = "0.16.0";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -48,6 +50,11 @@ public partial class Plugin : BasePlugin
     Session.Start();
     ClassInjector.RegisterTypeInIl2Cpp<Driver>();
     var harmony = new Harmony(Guid);
+    if (!Cfg.Bare.Value)
+    {
+      // The Painter's section of the shared "Mods in multiplayer" rows (Settings, Game, Multiplayer & Co-op).
+      MultiplayerSwitch.AddPainter();
+    }
     if (Cfg.Bare.Value)
     {
       // Dev A/B (performance): only the game-screen hooks (two loading steps) and the per-frame report + bridge.
@@ -254,6 +261,11 @@ public partial class Plugin
     DoW4.BeamColours.Host.PerfId = Perf.Id;
     DoW4.BeamColours.Host.PerfBegin = Perf.Begin;
     DoW4.BeamColours.Host.PerfEnd = Perf.End;
+    DoW4.BeamColours.Host.Multiplayer = () => MultiplayerSwitch.Beams;
+    if (Cfg.BeamColours.Value)
+    {
+      MultiplayerSwitch.AddBeams();
+    }
     try
     {
       DoW4.BeamColours.Engine.Start(Guid + ".beamcolours");
@@ -338,6 +350,8 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> NecronGlow;
   internal readonly ConfigEntry<bool> BuildingColours;
   internal readonly ConfigEntry<bool> BeamBridge;
+  internal readonly ConfigEntry<bool> MultiplayerPainter;
+  internal readonly ConfigEntry<bool> MultiplayerBeams;
   internal readonly ConfigEntry<string> BattleAnime;
   internal readonly ConfigEntry<bool> BattleAnimeComic;
   internal readonly ConfigEntry<bool> BattleAnimeRim;
@@ -415,14 +429,17 @@ internal sealed class Settings
     UiOffVk = c.Bind("Studio", "UiOffKey", 0x75, "Virtual-key code that turns all UI off and on for taking pictures (0x75 = F6).");
     HideModUi = c.Bind("Studio", "HideModUi", false, "Hides the mods' panels in the Painter: the Studio, DoW4 Painter Freehand's brush bar, the Armoury and Rem-Forge's helmet panel. The eye button right of the Painter's screenshot and animation buttons switches it; it stays as you left it after a restart.");
     // Armies in your colours (ArmyColours).
-    BattleAnime = c.Bind("Battle", "AnimeLook", "Off", D("Experimental: the Studio's anime look (bands of light and outlines) in single-player battles. Models: on the units only (some units can miss it, some ground around them gets it). WholePicture: the whole battlefield. Never in multiplayer. Your screen only.", new AcceptableValueList<string>("Off", "Models", "WholePicture")));
+    BattleAnime = c.Bind("Battle", "AnimeLook", "Off", D("Experimental: the Studio's anime look (bands of light and outlines) in single-player battles. Models: on the units only (some units can miss it, some ground around them gets it). WholePicture: the whole battlefield. Multiplayer: only with [Multiplayer] Painter on. Your screen only.", new AcceptableValueList<string>("Off", "Models", "WholePicture")));
     BattleAnimeComic = c.Bind("Battle", "AnimeComicDots", false, D("With AnimeLook: comic dots in the shadows."));
     BattleAnimeRim = c.Bind("Battle", "AnimeRimLight", false, D("With AnimeLook: a rim of light along the units' outlines."));
-    SquadLooks = c.Bind("Battle", "SquadLooks", true, D("Squad looks (the Studio panel's Squad looks section): models of a unit type with looks wear them in single-player battles, in order or at random as the scheme says. Off: every model wears its army's scheme. Never in multiplayer. Your screen only."));
+    SquadLooks = c.Bind("Battle", "SquadLooks", true, D("Squad looks (the Studio panel's Squad looks section): models of a unit type with looks wear them in single-player battles, in order or at random as the scheme says. Off: every model wears its army's scheme. Multiplayer: only with [Multiplayer] Painter on. Your screen only."));
     RimLight = c.Bind("Battle", "RimLight", 1f, D("Strength of the game's rim light on units (the glow along their edges that makes them look lit from behind): 1 = the game's, 0 = off, up to 2. Applies at once, on your screen only.", new AcceptableValueRange<float>(0f, 2f)));
-    BeamColours = c.Bind("Beam Colours", "Enabled", true, D("Weapon effect colours: per army in BepInEx/config/DoW4.BeamColours/colours.json, and per scheme with the Beam colour and Shot colour rows in the Studio panel's Mods section. Single-player battles only; multiplayer stays stock. Off: no hooks. With the standalone DoW4 Beam Colours installed, that one runs them instead. Takes effect at the next start."));
-    NecronGlow = c.Bind("Beam Colours", "NecronGlow", true, D("Necron armies with a beam colour glow in it: buildings (lights, glowing parts, the Monolith's and pylons' glow), the effects their units and buildings make (scarabs, portals, lightning, materialising) and phase and teleport effects. Off: stock green. Single-player battles only."));
+    BeamColours = c.Bind("Beam Colours", "Enabled", true, D("Weapon effect colours: per army in BepInEx/config/DoW4.BeamColours/colours.json, and per scheme with the Beam colour and Shot colour rows in the Studio panel's Mods section. Single-player battles; multiplayer stays stock unless [Multiplayer] BeamColours is on. Off: no hooks. With the standalone DoW4 Beam Colours installed, that one runs them instead. Takes effect at the next start."));
+    NecronGlow = c.Bind("Beam Colours", "NecronGlow", true, D("Necron armies with a beam colour glow in it: buildings (lights, glowing parts, the Monolith's and pylons' glow), the effects their units and buildings make (scarabs, portals, lightning, materialising) and phase and teleport effects. Off: stock green. Single-player battles (multiplayer with [Multiplayer] BeamColours on)."));
     BeamBridge = c.Bind("Beam Colours", "Bridge", false, new ConfigDescription("For testing: run Beam Colours commands from BepInEx/config/DoW4.BeamColours/dev-cmd.txt.", null, "Advanced"));
+    // Mods in multiplayer (MultiplayerSwitch, the shared rows in Settings, Game, Multiplayer & Co-op): off by default.
+    MultiplayerPainter = c.Bind("Multiplayer", "Painter", false, "At your own risk: the Painter's battle features in multiplayer battles too (scheme extras, its decals, Freehand paint, building colours, squad looks, roll cages, the anime look, scarab paint). It may crash the game; only you see it, and your schemes still reach other players without the mod's data. Also a tick box in the game's Settings, Game, Multiplayer & Co-op. Off: multiplayer stays stock.");
+    MultiplayerBeams = c.Bind("Multiplayer", "BeamColours", false, "At your own risk: the built-in Beam Colours (weapon effect colours, Necron glow) in multiplayer battles too. Only you see it. With the standalone DoW4 Beam Colours installed, its own setting counts instead. Off: multiplayer stays stock.");
     CampaignOwnScheme = c.Bind("Armies", "CampaignOwnScheme", false, "Campaign battles: your army wears your scheme (your active scheme for its faction) instead of the story colours. Also a checkbox on the campaign screens.");
     CampaignOtherArmies = c.Bind("Armies", "CampaignOtherArmies", false, "Campaign battles: armies of the other factions wear your active scheme for their faction too (armies of your own faction keep the story colours). Also a checkbox on the campaign screens.");
     AiRandomSchemes = c.Bind("Armies", "AiRandomSchemes", false, "AI armies with no scheme chosen (skirmish, battles started by other mods such as conquest campaigns, and campaign enemies with CampaignOtherArmies) wear a random one of your schemes for their faction, the same for the whole battle.");
@@ -435,12 +452,12 @@ internal sealed class Settings
     DirtDownVk = c.Bind("Style tools", "DirtDownKey", 0x22, "Virtual-key code that takes dirt off all styles (0x22 = Page Down).");
     AdjustStep = c.Bind("Style tools", "Step", 0.1f, D("Change per click or key press in Adjust all styles (0.1 = 10%).", new AcceptableValueRange<float>(0.01f, 1f)));
     DirtLayer = c.Bind("Style tools", "DirtLayer", "Dirt", D("The effect layer the Dirt row moves: its title in the style editor, or its number 1-4.", null, Adv));
-    GuardVehicles = c.Bind("Painter", "GuardVehicles", false, D("Experimental: the Imperial Guard's Sentinels and Rogal Dorn in the Painter's Astra Militarum list (with ExtraUnits). Off until painting them is verified.", null, Adv));
+    GuardVehicles = c.Bind("Painter", "GuardVehicles", false, D("Experimental: the Imperial Guard's Sentinels, Rogal Dorn and Field Ordnance Battery in the Painter's Astra Militarum list (with ExtraUnits). Off until painting them is verified.", null, Adv));
     CitadelColors = c.Bind("Painter", "CitadelColors", true, "Adds the Citadel paint colours at the end of the Painter's colour list, and the Citadel Palette (a ready-made style per paint) above My Palette.");
     PatternSurface = c.Bind("Painter", "PatternSurface", true, "Adds the game's hidden Pattern surface type (a texture pattern in two colours) to the style editor's surface types. Experimental.");
     CommunityPalette = c.Bind("Painter", "CommunityPalette", true, "Shows the Community Palette (ready-made styles from dow4painter.com) above My Palette.");
-    BuildingColours = c.Bind("Painter", "BuildingColours", true, "Building colours per scheme: the Studio panel's Building colours section (shown with a building on display) gives a building's body and details their own colours (Stock: the game's), saved with the scheme and its code. In the Painter and single-player battles; multiplayer stays stock. Off: no rows, buildings keep the game's colours (the hooks go at the next start).");
-    SafeModeAfterCrash = c.Bind("Diagnostics", "SafeModeAfterCrash", true, D("After the game closed unexpectedly in multiplayer, the next start runs one session with decals off (as with [Studio features] Decals = false) and notes how it went in LogOutput.log. Crash notes (what the last session reached and what Windows recorded) are written either way."));
+    BuildingColours = c.Bind("Painter", "BuildingColours", true, "Building colours per scheme: the Studio panel's Building colours section (shown with a building on display) gives a building's body and details their own colours (Stock: the game's), saved with the scheme and its code. In the Painter and single-player battles; multiplayer stays stock unless [Multiplayer] Painter is on. Off: no rows, buildings keep the game's colours (the hooks go at the next start).");
+    SafeModeAfterCrash = c.Bind("Diagnostics", "SafeModeAfterCrash", true, D("After the game closed unexpectedly in multiplayer, the next start runs one session with decals off (as with [Studio features] Decals = false) and notes how it went in LogOutput.log; a [Multiplayer] switch that was on then stays off for that session too. Crash notes (what the last session reached and what Windows recorded) are written either way."));
     PerfReport = c.Bind("Performance", "Report", true, "Writes BepInEx/DoW4Painter-performance.txt (next to LogOutput.log): frame times per game screen (campaign battle, skirmish, menus, Painter) and what the mod's own work costs there. Updated once a minute and after each battle; send it with FPS reports.");
     Bare = c.Bind("Dev", "Bare", false, D("For testing the mod's cost: true loads nothing but the dev bridge and the performance report (no features, no hooks).", null, Adv, Restart));
     PerfSearches = c.Bind("Performance", "TraceSearches", false, D("Also times every scene-wide search (FindObjectsByType, GameObject.Find, ...) of every plugin and the game, and names who asked, in the performance report. Finds a mod that stutters on a timer. Costs a little itself: on only to look for a stutter.", null, Restart));

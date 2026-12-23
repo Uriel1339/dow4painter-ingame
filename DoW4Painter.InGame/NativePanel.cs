@@ -832,8 +832,8 @@ internal static class NativePanel
           tags.Add("mark-vii-helmets");
         }
       }
-      // God Machines' Titan on show: warlord-titan, reaver-titan, warhound-titan (0.1.9; the site ignores tags it doesn't
-      // know yet). "gm_warlord": God Machines 0.1.0's type.
+      // God Machines' unit on show: warlord-titan, reaver-titan, warhound-titan, ork-stompa, ... (Titans.Tag; the site
+      // ignores tags it doesn't know yet). "gm_warlord": God Machines 0.1.0's type.
       var shown = Studio.Scene?._archetype?.Identifier ?? "";
       if (Studio.Titans.Tag(shown) is { } titan)
       {

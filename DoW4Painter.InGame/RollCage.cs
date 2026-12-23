@@ -261,8 +261,9 @@ internal static class RollCage
     try
     {
       // Multiplayer battles keep every unit as the game draws it (Andreas, Dec 19: "all painter customization stuff in
-      // multiplayer should be turned off and turned to default"): no scheme, so no cage comes off.
-      if (SchemeExtras.BattleHook.Multiplayer || KingArt.BattleLib.Battle.Instance != null && KingArt.BattleLib.Battle.IsMultiplayerGame)
+      // multiplayer should be turned off and turned to default"): no scheme, so no cage comes off. Unless [Multiplayer]
+      // Painter is on (Dec 22, the Mods in multiplayer menu).
+      if (SchemeExtras.BattleHook.Stock)
       {
         return null;
       }

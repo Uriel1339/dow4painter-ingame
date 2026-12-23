@@ -366,6 +366,13 @@ public static class SchemeExtras
     /// <summary>A multiplayer battle is loading or running (the last battle's setup, still held in the main menu, isn't).</summary>
     internal static bool Multiplayer =>
       CurrentSetup is { } s && s.Pointer != _stale && (s.ScenarioModes & KingArt.BattleLib.Config.ScenarioModes.Multiplayer) != 0;
+
+    /// <summary>The Painter's battle features stay stock now (their guards): a multiplayer battle, by its setup or the
+    /// battle's own flag (with the dev bridge's "pretend": any battle), unless [Multiplayer] Painter is on
+    /// (MultiplayerSwitch, the shared Mods in multiplayer menu). Only this PC's picture changes with it.</summary>
+    internal static bool Stock =>
+      (Multiplayer || KingArt.BattleLib.Battle.Instance != null && KingArt.BattleLib.Battle.IsMultiplayerGame || InBattle && DoW4.Shared.MultiplayerMenu.Pretend)
+      && !MultiplayerSwitch.Painter;
     static IntPtr _announced;
     // The setup still held when the main menu loads is the last battle's: not a battle being played.
     static IntPtr _stale;
@@ -380,12 +387,13 @@ public static class SchemeExtras
     }
 
     // Scarab paint (Units.ScarabBattle) is set up as a scenario starts, before its units look up their schemes (the
-    // battle's first lookups come before LoadLighting): single-player battles get it, multiplayer ones and replays don't.
+    // battle's first lookups come before LoadLighting): single-player battles get it, multiplayer ones only with
+    // [Multiplayer] Painter on (the dev "pretend" makes a single-player one count as multiplayer), replays never.
     [HarmonyLib.HarmonyPrefix, HarmonyLib.HarmonyPatch(typeof(KingArt.Application.LoadingManager), nameof(KingArt.Application.LoadingManager.StartSinglePlayerScenarioInternal))]
-    static void Singleplayer() => Scarabs(false);
+    static void Singleplayer() => Scarabs(DoW4.Shared.MultiplayerMenu.Pretend && !MultiplayerSwitch.Painter);
 
     [HarmonyLib.HarmonyPrefix, HarmonyLib.HarmonyPatch(typeof(KingArt.Application.LoadingManager), nameof(KingArt.Application.LoadingManager.StartMultiplayerScenarioInternal))]
-    static void MultiplayerStart() => Scarabs(true);
+    static void MultiplayerStart() => Scarabs(!MultiplayerSwitch.Painter);
 
     [HarmonyLib.HarmonyPrefix, HarmonyLib.HarmonyPatch(typeof(KingArt.Application.LoadingManager), nameof(KingArt.Application.LoadingManager.LoadServerReplay))]
     static void Replay() => Scarabs(true);
@@ -420,7 +428,11 @@ public static class SchemeExtras
           return;
         }
         var modes = setup.ScenarioModes;
-        if ((modes & KingArt.BattleLib.Config.ScenarioModes.Multiplayer) != 0 || (modes & KingArt.BattleLib.Config.ScenarioModes.Singleplayer) == 0)
+        // Multiplayer (or the dev "pretend"): the armies only with [Multiplayer] Painter on. Other battles that aren't
+        // single player (replays): never.
+        var online = (modes & KingArt.BattleLib.Config.ScenarioModes.Multiplayer) != 0;
+        if ((online || DoW4.Shared.MultiplayerMenu.Pretend) && !MultiplayerSwitch.Painter
+          || !online && (modes & KingArt.BattleLib.Config.ScenarioModes.Singleplayer) == 0)
         {
           return;
         }
@@ -453,7 +465,8 @@ public static class SchemeExtras
           {
             scheme = ArmyColours.CampaignScheme(svc, setup, (int)sl.BattleSlotId, sl.ChosenFaction)?.Identifier ?? scheme;
           }
-          else if (scheme == "" && isPlayer && svc != null)
+          // (Online the default player slot needn't be this PC's player: no guess there.)
+          else if (scheme == "" && isPlayer && !online && svc != null)
           {
             try
             {

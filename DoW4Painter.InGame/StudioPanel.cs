@@ -58,6 +58,7 @@ internal static class StudioPanel
   static TextMeshProUGUI? _tposeLabel;
   static TextMeshProUGUI? _weaponsLabel;
   static TextMeshProUGUI? _cageLabel, _sentinelCageLabel;
+  static GameObject? _cageRow, _warsuitCageBtn, _sentinelCageBtn;
   static TextMeshProUGUI? _podLabel;
   static GameObject? _podRow;
   static TextMeshProUGUI? _removeLabel;
@@ -493,9 +494,15 @@ internal static class StudioPanel
     _weaponsLabel = Btn(tposeRow, "Weapons: shown", Studio.Weapons.Cycle, 0, Look.Normal).label;
     // Roll cages off per scheme, the Tactical Warsuit's and the Scout Sentinel's: for the scheme on show, in the
     // Painter and on that army's vehicles in battles (Andreas, Dec 19).
+    // Dec 22 (Andreas: options only on the units they fit, as the Armoury's Cockpit): each on its own unit only.
     var cageRow = Row(poseSection, 26);
-    _cageLabel = Btn(cageRow, "Warsuit cage: on", () => RollCage.Toggle(RollCage.Kind.Warsuit), 0, Look.Normal).label;
-    _sentinelCageLabel = Btn(cageRow, "Sentinel cage: on", () => RollCage.Toggle(RollCage.Kind.Sentinel), 0, Look.Normal).label;
+    _cageRow = cageRow.gameObject;
+    var warsuitCage = Btn(cageRow, "Warsuit cage: on", () => RollCage.Toggle(RollCage.Kind.Warsuit), 0, Look.Normal);
+    _cageLabel = warsuitCage.label;
+    _warsuitCageBtn = warsuitCage.img.gameObject;
+    var sentinelCage = Btn(cageRow, "Sentinel cage: on", () => RollCage.Toggle(RollCage.Kind.Sentinel), 0, Look.Normal);
+    _sentinelCageLabel = sentinelCage.label;
+    _sentinelCageBtn = sentinelCage.img.gameObject;
     // Every part one by one (Magos SpongeBob, Dec 10), and a box dragged over the model (Discord, Dec 10).
     var listRow = Row(poseSection, 26);
     Btn(listRow, "<", () => Say(Studio.Parts.Step(-1, false)), 30, Look.Normal);
@@ -1852,6 +1859,21 @@ internal static class StudioPanel
     _cageLabel.color = RollCage.Hidden(RollCage.Kind.Warsuit) ? Gold : TextColor;
     _sentinelCageLabel!.text = RollCage.Label(RollCage.Kind.Sentinel);
     _sentinelCageLabel.color = RollCage.Hidden(RollCage.Kind.Sentinel) ? Gold : TextColor;
+    var unitOn = Studio.Scene?._archetype?.Identifier ?? "";
+    var warsuit = unitOn == "spm_invictor" || unitOn.StartsWith("spm_invictor_", StringComparison.Ordinal);
+    var sentinel = unitOn == "imp_sentinel" || unitOn.StartsWith("imp_sentinel_", StringComparison.Ordinal);
+    if (_warsuitCageBtn != null && _warsuitCageBtn.activeSelf != warsuit)
+    {
+      _warsuitCageBtn.SetActive(warsuit);
+    }
+    if (_sentinelCageBtn != null && _sentinelCageBtn.activeSelf != sentinel)
+    {
+      _sentinelCageBtn.SetActive(sentinel);
+    }
+    if (_cageRow != null && _cageRow.activeSelf != (warsuit || sentinel))
+    {
+      _cageRow.SetActive(warsuit || sentinel);
+    }
     _partLabel!.text = Studio.Parts.ListText;
     _clickAddsLabel!.text = Studio.Parts.ClickAdds ? "Click adds: on" : "Click adds: off";
     _clickAddsLabel.color = Studio.Parts.ClickAdds ? Gold : TextColor;

@@ -18,6 +18,14 @@ internal sealed class Part
   /// <summary>The bake's own UVs (channel 0), where the paint shows up in the baked textures.</summary>
   public V2[] Uv0 = Array.Empty<V2>();
   public int[] Tri = Array.Empty<int>();
+  /// <summary>Where each submesh's triangles start in Tri (index offsets; one more entry for the end). A renderer whose
+  /// submeshes show different bakers' textures is split into one part per baker (SubMesh is then the first one's).</summary>
+  public int[] Sub = Array.Empty<int>();
+  public int SubMesh = -1;
+  /// <summary>The game samples this mesh's colour texture clamped at the edges (God Machines' Titan: UVs up to V 1.96
+  /// show the texture's top row): paint outside 0..1 goes to the edge texels, as the game shows them, not round to the
+  /// other side.</summary>
+  public bool ClampU, ClampV;
   public V3 Min, Max;
   public ArmyPainterModelBakerScope? Baker;
   /// <summary>Rem-Forge Mark VII's helmet baker when this mesh is its helmet (Helmet); Baker is null then.</summary>
@@ -227,7 +235,7 @@ internal static class Mesh3D
   // What a mesh keeps whatever its pose (UVs and triangles), per renderer: read once, not on every stroke (God Machines'
   // Titan, 3 million triangles: reading them again per stroke stalled the game for seconds, Dec 10). Kept with the mesh
   // it was read from: Rem-Forge Mark VII swaps a body's mesh for a copy with the head folded away, same vertex count.
-  static readonly Dictionary<int, (int Vertices, int Channel, int Mesh, V2[] Uv, V2[] Uv0, int[] Tri)> Static = new();
+  static readonly Dictionary<int, (int Vertices, int Channel, int Mesh, V2[] Uv, V2[] Uv0, int[] Tri, int[] Sub)> Static = new();
 
   /// <summary>Meshes another mod adds to the model (Rem-Forge Mark VII's helmets, "RemForge_MkVII"): they block the
   /// brush, but get no baker of the Painter's (their paint is the other mod's own bake). With the Painter's only baker
@@ -246,6 +254,94 @@ internal static class Mesh3D
   internal static IReadOnlyList<Part> Current => Parts;
 
   static float Ratio(float a, float b) => MathF.Abs(b) < 1e-6f ? 1f : a / b;
+
+  /// <summary>How a skinned copy is scaled: auto (the scale whose box fits the drawn box best), parents (the parents'
+  /// scale only, Dec 13), none, lossy (dev bridge "copyscale").</summary>
+  internal static string ScaleMode = "auto";
+
+  /// <summary>Per renderer: the scale the copy took and how its box compared with the drawn box (for "boxes").</summary>
+  internal static readonly Dictionary<int, string> ScaleInfo = new();
+
+  /// <summary>The scale a skinned mesh's baked copy needs before rotation and position. BakeMesh's output scale differs
+  /// with how a mod shrinks a model (God Machines 0.1.5 put 0.25 on the Titan's root, Dec 13: the parents' scale was
+  /// missing). Each way is tried on the copy's box and the one nearest the box Unity draws the mesh in wins; on an
+  /// unscaled unit all ways are the same.</summary>
+  static V3 ScaleFor(Renderer r, Mesh baked, V3 pos, System.Numerics.Quaternion rot, V3 parents, V3 lossy)
+  {
+    var ways = new (string Name, V3 S)[] { ("parents", parents), ("none", V3.One), ("lossy", lossy) };
+    if (ScaleMode != "auto")
+    {
+      var forced = ways.FirstOrDefault(w => w.Name == ScaleMode);
+      if (forced.Name != null)
+      {
+        ScaleInfo[r.GetInstanceID()] = $"scale {forced.Name} (set)";
+        return forced.S;
+      }
+    }
+    if (ways.All(w => (w.S - parents).LengthSquared() < 1e-6f))
+    {
+      return parents;
+    }
+    // Decided once per renderer (the pose doesn't change it).
+    if (Chosen.TryGetValue(r.GetInstanceID(), out var known) && ways.FirstOrDefault(w => w.Name == known) is { Name: not null } k)
+    {
+      return k.S;
+    }
+    var drawn = r.bounds;
+    var dsize = new V3(drawn.size.x, drawn.size.y, drawn.size.z).Length();
+    if (dsize < 1e-4f)
+    {
+      return parents;
+    }
+    var vs = baked.vertices.AsSpan();
+    var lmin = new UnityEngine.Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+    var lmax = new UnityEngine.Vector3(float.MinValue, float.MinValue, float.MinValue);
+    for (var i = 0; i < vs.Length; i++)
+    {
+      lmin = UnityEngine.Vector3.Min(lmin, vs[i]);
+      lmax = UnityEngine.Vector3.Max(lmax, vs[i]);
+    }
+    var lb = new Bounds((lmin + lmax) / 2, lmax - lmin);
+    var best = ways[0];
+    var bestErr = float.MaxValue;
+    var lines = new List<string>();
+    foreach (var w in ways)
+    {
+      var min = new V3(float.MaxValue);
+      var max = new V3(float.MinValue);
+      for (var i = 0; i < 8; i++)
+      {
+        var c = new V3((i & 1) == 0 ? lb.min.x : lb.max.x, (i & 2) == 0 ? lb.min.y : lb.max.y, (i & 4) == 0 ? lb.min.z : lb.max.z);
+        var p = V3.Transform(c * w.S, rot) + pos;
+        min = V3.Min(min, p);
+        max = V3.Max(max, p);
+      }
+      var ratio = (max - min).Length() / dsize;
+      var centre = V3.Distance((min + max) / 2, new V3(drawn.center.x, drawn.center.y, drawn.center.z)) / dsize;
+      // Size counts most (a scale off by 4 is the failure); the centre breaks ties.
+      var err = MathF.Abs(MathF.Log(MathF.Max(ratio, 1e-4f))) + 0.5f * centre;
+      lines.Add($"{w.Name} {ratio:0.00}");
+      if (err < bestErr - 1e-4f)
+      {
+        bestErr = err;
+        best = w;
+      }
+    }
+    ScaleInfo[r.GetInstanceID()] = $"scale {best.Name} (box vs drawn: {string.Join(", ", lines)})";
+    Chosen[r.GetInstanceID()] = best.Name;
+    return best.S;
+  }
+
+  static readonly Dictionary<int, string> Chosen = new();
+
+  /// <summary>The next Build copies the model again and decides its scale again (dev bridge "copyscale").</summary>
+  internal static void ForgetCopy()
+  {
+    Parts.Clear();
+    _pose = Array.Empty<V3>();
+    Chosen.Clear();
+    ScaleInfo.Clear();
+  }
 
   /// <summary>Each copied mesh's box next to the box Unity draws it in, and the renderer's scale (a model scaled after
   /// loading, God Machines 0.1.5's Painter Titan at 0.25, Dec 13, would show here as boxes of different sizes).</summary>
@@ -270,7 +366,7 @@ internal static class Mesh3D
       var size = b.size;
       var ratio = size.magnitude > 1e-4f ? ours.Length() / size.magnitude : 0;
       var ls = r.transform.lossyScale;
-      lines.Add($"{p.Name}: copy {p.Min.X:0.00},{p.Min.Y:0.00},{p.Min.Z:0.00}..{p.Max.X:0.00},{p.Max.Y:0.00},{p.Max.Z:0.00} | drawn {b.min.x:0.00},{b.min.y:0.00},{b.min.z:0.00}..{b.max.x:0.00},{b.max.y:0.00},{b.max.z:0.00} | size ratio {ratio:0.00} | lossy scale {ls.x:0.###}");
+      lines.Add($"{p.Name}: copy {p.Min.X:0.00},{p.Min.Y:0.00},{p.Min.Z:0.00}..{p.Max.X:0.00},{p.Max.Y:0.00},{p.Max.Z:0.00} | drawn {b.min.x:0.00},{b.min.y:0.00},{b.min.z:0.00}..{b.max.x:0.00},{b.max.y:0.00},{b.max.z:0.00} | size ratio {ratio:0.00} | lossy scale {ls.x:0.###} local {r.transform.localScale.x:0.###} | {ScaleInfo.GetValueOrDefault(r.GetInstanceID(), "scale as is")}");
     }
     var root = model.lossyScale;
     return $"model {model.name} lossy scale {root.x:0.###}\n" + string.Join("\n", lines);
@@ -318,6 +414,9 @@ internal static class Mesh3D
       Temp.Clear();
       BakerOf.Clear();
       Static.Clear();
+      Chosen.Clear();
+      ScaleInfo.Clear();
+      SubBakers.Clear();
     }
     var bakers = Game.Bakers();
     var uvChannel = Plugin.Cfg.UvChannel.Value;
@@ -369,7 +468,7 @@ internal static class Mesh3D
         // (lossy over local) goes on before the rotation.
         var ls = r.transform.lossyScale;
         var lo = r.transform.localScale;
-        var sc = new V3(Ratio(ls.x, lo.x), Ratio(ls.y, lo.y), Ratio(ls.z, lo.z));
+        var sc = ScaleFor(r, mesh, pos, rot, new V3(Ratio(ls.x, lo.x), Ratio(ls.y, lo.y), Ratio(ls.z, lo.z)), new V3(ls.x, ls.y, ls.z));
         toWorld = (sc - V3.One).LengthSquared() < 1e-6f
           ? v => V3.Transform(new V3(v.x, v.y, v.z), rot) + pos
           : v => V3.Transform(new V3(v.x * sc.X, v.y * sc.Y, v.z * sc.Z), rot) + pos;
@@ -406,6 +505,7 @@ internal static class Mesh3D
       }
       part.Baker = baker;
       part.Key = baker?.AssetGUID ?? "";
+      (part.ClampU, part.ClampV) = ClampOf(baker);
       if (baker == null && r.name == Freehand.Helmet.MeshName && Freehand.Helmet.Live() is { } helmet)
       {
         part.Helmet = helmet;
@@ -424,10 +524,20 @@ internal static class Mesh3D
         RestCache.Remove(part.RendererId);
       }
       part.Rest = RestOf(part.RendererId, smr != null ? smr.sharedMesh : mesh, part.V.Length) ?? (smr != null ? RestByBones(smr, part.RendererId, part.V.Length) : null);
+      if (part.Piece == null && part.Helmet == null && SplitByBaker(r, part, bakers) is { } split)
+      {
+        foreach (var x in split)
+        {
+          x.StartGrid();
+          Parts.Add(x);
+        }
+        continue;
+      }
       part.StartGrid();
       Parts.Add(part);
     }
     LastBuildMs = watch.Elapsed.TotalMilliseconds;
+    FrameLog.Add("posed copy", LastBuildMs);
     LastInfo = $"{Parts.Count} meshes, {Parts.Sum(p => p.Tri.Length / 3)} triangles, copied in {LastBuildMs:0} ms; baker of each: "
       + string.Join(", ", Parts.Select(p => $"{p.Name}={(p.Key == "" ? "none" : p.Key[..Math.Min(8, p.Key.Length)])}{(p.Helmet != null ? " (Mark VII helmet)" : "")}{(p.Piece != null ? " (Armoury piece)" : "")}"))
       + (skipped.Count > 0 ? "; skipped " + string.Join(", ", skipped) : "");
@@ -564,6 +674,7 @@ internal static class Mesh3D
       part.Uv = kept.Uv;
       part.Uv0 = kept.Uv0;
       part.Tri = kept.Tri;
+      part.Sub = kept.Sub;
       return part;
     }
     var uvs = ReadUv(mesh, uvChannel, n);
@@ -575,8 +686,10 @@ internal static class Mesh3D
     part.Uv0 = uvChannel == 0 ? uvs : ReadUv(mesh, 0, n) ?? uvs;
     var tris = new List<int>();
     var tm = triFrom ?? mesh;
+    var sub = new int[tm.subMeshCount + 1];
     for (var s = 0; s < tm.subMeshCount; s++)
     {
+      sub[s] = tris.Count;
       try
       {
         if (tm.GetSubMesh(s).topology != MeshTopology.Triangles)
@@ -596,8 +709,10 @@ internal static class Mesh3D
         Plugin.Logger.LogInfo($"Freehand: submesh {s} of {mesh.name} skipped: {e.Message}");
       }
     }
+    sub[tm.subMeshCount] = tris.Count;
     part.Tri = tris.ToArray();
-    Static[rendererId] = (n, uvChannel, source, part.Uv, part.Uv0, part.Tri);
+    part.Sub = sub;
+    Static[rendererId] = (n, uvChannel, source, part.Uv, part.Uv0, part.Tri, part.Sub);
     return part;
   }
 
@@ -658,6 +773,459 @@ internal static class Mesh3D
       }
     }
     return guess && bakers.Count == 1 ? bakers[0] : null;
+  }
+
+  /// <summary>A texel column or row of a paint texture for x, which may lie outside 0..size-1: clamped to the edge when
+  /// the game samples the colour clamped, else wrapped round (Repeat).</summary>
+  internal static int Texel(int x, int size, bool clamp) => clamp ? (x < 0 ? 0 : x >= size ? size - 1 : x) : ((x % size) + size) % size;
+
+  /// <summary>Whether the baker's colour texture (BaseColorMap, else its first) is sampled clamped along u and v.</summary>
+  static (bool U, bool V) ClampOf(ArmyPainterModelBakerScope? baker)
+  {
+    var tex = baker?.RenderTexture?._textures;
+    if (tex == null || tex.Length == 0)
+    {
+      return (false, false);
+    }
+    Texture? colour = null;
+    for (var i = 0; i < tex.Length; i++)
+    {
+      if (tex[i] != null && (tex[i].name ?? "").Contains("BaseColor", StringComparison.OrdinalIgnoreCase))
+      {
+        colour = tex[i];
+        break;
+      }
+    }
+    colour ??= tex[0];
+    return colour == null ? (false, false) : (colour.wrapModeU == TextureWrapMode.Clamp, colour.wrapModeV == TextureWrapMode.Clamp);
+  }
+
+  /// <summary>What a dab's brush sees, as it comes down on the surface along the hit's normal: a height map over the
+  /// brush's disc (48 x 48 cells) of the highest surface in each cell. A surface point more than a quarter of the radius
+  /// under it is hidden (God Machines' Titan, Dec 23: its 9 meshes overlap inside the hull, and the brush ball painted
+  /// the hidden ones too; with their shared UVs that paint showed elsewhere on the model).</summary>
+  internal readonly struct Seen
+  {
+    readonly float[]? _h;
+    readonly V3 _p, _t, _b, _n;
+    readonly float _scale, _tol;
+    internal const int G = 48;
+
+    internal Seen(float[] h, V3 p, V3 t, V3 b, V3 n, float radius)
+    {
+      _h = h;
+      _p = p;
+      _t = t;
+      _b = b;
+      _n = n;
+      _scale = G / (2 * radius);
+      _tol = 0.25f * radius;
+    }
+
+    /// <summary>The cell of a point (or -1 outside the disc's square) and its height.</summary>
+    internal int Cell(V3 q, out float height)
+    {
+      var d = q - _p;
+      height = V3.Dot(d, _n);
+      var cx = (int)((V3.Dot(d, _t) * _scale) + G / 2f);
+      var cy = (int)((V3.Dot(d, _b) * _scale) + G / 2f);
+      return cx < 0 || cy < 0 || cx >= G || cy >= G ? -1 : cy * G + cx;
+    }
+
+    internal bool Sees(V3 q)
+    {
+      if (_h == null)
+      {
+        return true;
+      }
+      var cell = Cell(q, out var height);
+      return cell < 0 || _h[cell] <= height + _tol;
+    }
+
+    internal (float X, float Y, float H) Project(V3 q)
+    {
+      var d = q - _p;
+      return (V3.Dot(d, _t) * _scale + G / 2f, V3.Dot(d, _b) * _scale + G / 2f, V3.Dot(d, _n));
+    }
+  }
+
+  static readonly float[] Heights = new float[Seen.G * Seen.G];
+
+  /// <summary>Dev bridge "seen off": dabs paint every surface in the brush ball on every unit, as before 0.8.0.</summary>
+  internal static bool SeenOn = true;
+
+  static Seen SeenFrom(V3 P, V3 N, float radius, Func<Part, bool>? only)
+  {
+    // Only on units of many meshes (Titans, big vehicles), where meshes lie inside each other; a Space Marine keeps the
+    // full brush ball (it reaches into creases and round corners as before).
+    if (!SeenOn || N.LengthSquared() < 1e-8f || Parts.Select(p => p.Key).Where(k => k != "").Distinct().Count() < Brush.PartBakeFrom)
+    {
+      return default;
+    }
+    var n = V3.Normalize(N);
+    var t = V3.Normalize(V3.Cross(n, MathF.Abs(n.X) < 0.9f ? V3.UnitX : V3.UnitY));
+    var b = V3.Cross(n, t);
+    Array.Fill(Heights, float.NegativeInfinity);
+    var seen = new Seen(Heights, P, t, b, n, radius);
+    var r2 = radius * radius;
+    var ball = new V3(radius);
+    const int G = Seen.G;
+    foreach (var p in Parts)
+    {
+      if (only != null && !only(p))
+      {
+        continue;
+      }
+      if (V3.DistanceSquared(V3.Clamp(P, p.Min, p.Max), P) > r2)
+      {
+        continue;
+      }
+      var v = p.V;
+      var tri = p.Tri;
+      var found = p.Grid is { } grid ? grid.Query(P - ball, P + ball, ref _candidates) : -1;
+      var count = found >= 0 ? found : tri.Length / 3;
+      for (var k = 0; k < count; k++)
+      {
+        var i = found >= 0 ? _candidates[k] : k * 3;
+        var a = v[tri[i]];
+        var bb = v[tri[i + 1]];
+        var c = v[tri[i + 2]];
+        if (V3.DistanceSquared(V3.Clamp(P, V3.Min(a, V3.Min(bb, c)), V3.Max(a, V3.Max(bb, c))), P) > r2)
+        {
+          continue;
+        }
+        var pa = seen.Project(a);
+        var pb = seen.Project(bb);
+        var pc = seen.Project(c);
+        // The corners themselves (triangles smaller than a cell), then the cell centres inside the triangle.
+        foreach (var q in new[] { pa, pb, pc })
+        {
+          var cx = (int)q.X;
+          var cy = (int)q.Y;
+          if (cx >= 0 && cy >= 0 && cx < G && cy < G && Heights[cy * G + cx] < q.H)
+          {
+            Heights[cy * G + cx] = q.H;
+          }
+        }
+        var x0 = Math.Max(0, (int)MathF.Floor(MathF.Min(pa.X, MathF.Min(pb.X, pc.X))));
+        var x1 = Math.Min(G - 1, (int)MathF.Ceiling(MathF.Max(pa.X, MathF.Max(pb.X, pc.X))));
+        var y0 = Math.Max(0, (int)MathF.Floor(MathF.Min(pa.Y, MathF.Min(pb.Y, pc.Y))));
+        var y1 = Math.Min(G - 1, (int)MathF.Ceiling(MathF.Max(pa.Y, MathF.Max(pb.Y, pc.Y))));
+        var det = (pb.X - pa.X) * (pc.Y - pa.Y) - (pc.X - pa.X) * (pb.Y - pa.Y);
+        if (x1 < x0 || y1 < y0 || MathF.Abs(det) < 1e-6f)
+        {
+          continue;
+        }
+        var inv = 1f / det;
+        for (var y = y0; y <= y1; y++)
+        {
+          for (var x = x0; x <= x1; x++)
+          {
+            var qx = x + 0.5f - pa.X;
+            var qy = y + 0.5f - pa.Y;
+            var s1 = (qx * (pc.Y - pa.Y) - qy * (pc.X - pa.X)) * inv;
+            var t1 = ((pb.X - pa.X) * qy - (pb.Y - pa.Y) * qx) * inv;
+            if (s1 < -1e-4f || t1 < -1e-4f || s1 + t1 > 1.0001f)
+            {
+              continue;
+            }
+            var hh = pa.H + s1 * (pb.H - pa.H) + t1 * (pc.H - pa.H);
+            if (Heights[y * G + x] < hh)
+            {
+              Heights[y * G + x] = hh;
+            }
+          }
+        }
+      }
+    }
+    return seen;
+  }
+
+  // Per renderer: the baker of each submesh's material, when they differ (null: one baker for all, or none).
+  static readonly Dictionary<int, ArmyPainterModelBakerScope?[]?> SubBakers = new();
+
+  /// <summary>A renderer whose submeshes show different bakers' textures (one material per submesh): one part per
+  /// baker, each with its submeshes' triangles, so a stroke's paint goes to the texture that part shows. Null when the
+  /// renderer shows a single baker (every unit so far).</summary>
+  static List<Part>? SplitByBaker(Renderer r, Part part, List<ArmyPainterModelBakerScope> bakers)
+  {
+    var id = r.GetInstanceID();
+    if (!SubBakers.TryGetValue(id, out var per))
+    {
+      per = null;
+      try
+      {
+        var mats = r.sharedMaterials;
+        if (mats.Length > 1 && part.Sub.Length > 2)
+        {
+          var list = new ArmyPainterModelBakerScope?[part.Sub.Length - 1];
+          for (var s = 0; s < list.Length; s++)
+          {
+            var mat = mats[Math.Min(s, mats.Length - 1)];
+            list[s] = mat == null ? null : BakerByTextures(TexturesOf(mat, null), bakers);
+          }
+          if (list.Where(b => b != null).Select(b => b!.Pointer).Distinct().Count() > 1)
+          {
+            per = list;
+          }
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo($"Freehand: submesh materials of {r.name}: {e.Message}");
+      }
+      SubBakers[id] = per;
+    }
+    if (per == null)
+    {
+      return null;
+    }
+    var result = new List<Part>();
+    foreach (var g in Enumerable.Range(0, per.Length).Where(s => per[s] != null).GroupBy(s => per[s]!.Pointer))
+    {
+      var baker = per[g.First()]!;
+      var tris = new List<int>();
+      foreach (var s in g)
+      {
+        for (var i = part.Sub[s]; i < part.Sub[s + 1]; i++)
+        {
+          tris.Add(part.Tri[i]);
+        }
+      }
+      if (tris.Count == 0)
+      {
+        continue;
+      }
+      var min = new V3(float.MaxValue);
+      var max = new V3(float.MinValue);
+      foreach (var v in tris)
+      {
+        min = V3.Min(min, part.V[v]);
+        max = V3.Max(max, part.V[v]);
+      }
+      result.Add(new Part
+      {
+        Name = $"{part.Name}/{g.First()}", RendererId = part.RendererId, V = part.V, Uv = part.Uv, Uv0 = part.Uv0, Tri = tris.ToArray(),
+        Min = min, Max = max, Baker = baker, Key = baker.AssetGUID ?? "", Rest = part.Rest, Skinned = part.Skinned, SubMesh = g.First(),
+        ClampU = ClampOf(baker).U, ClampV = ClampOf(baker).V,
+      });
+    }
+    return result.Count > 0 ? result : null;
+  }
+
+  /// <summary>The texture objects a material binds (and the renderer's property block, when given).</summary>
+  static HashSet<int> TexturesOf(Material mat, MaterialPropertyBlock? block)
+  {
+    var ids = new HashSet<int>();
+    var sh = mat.shader;
+    for (var i = 0; i < sh.GetPropertyCount(); i++)
+    {
+      if (sh.GetPropertyType(i) != ShaderPropertyType.Texture)
+      {
+        continue;
+      }
+      var name = sh.GetPropertyName(i);
+      if (mat.GetTexture(name) is { } t)
+      {
+        ids.Add(t.GetInstanceID());
+      }
+      if (block != null && block.GetTexture(name) is { } bt)
+      {
+        ids.Add(bt.GetInstanceID());
+      }
+    }
+    return ids;
+  }
+
+  /// <summary>The baker one of whose output textures is among these.</summary>
+  static ArmyPainterModelBakerScope? BakerByTextures(HashSet<int> ids, List<ArmyPainterModelBakerScope> bakers)
+  {
+    foreach (var b in bakers)
+    {
+      var tex = b.RenderTexture?._textures;
+      for (var i = 0; tex != null && i < tex.Length; i++)
+      {
+        if (tex[i] != null && ids.Contains(tex[i].GetInstanceID()))
+        {
+          return b;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// <summary>Dev bridge "matinfo": each drawn mesh's submeshes, their materials, the baker each material shows, its
+  /// textures' wrap modes and tiling, the UV range per submesh, and the baker the part was given.</summary>
+  internal static string MatInfo()
+  {
+    var model = Game.Model;
+    if (model == null || Build() == 0)
+    {
+      return "no model";
+    }
+    var bakers = Game.Bakers();
+    var lines = new List<string>();
+    for (var bi = 0; bi < bakers.Count; bi++)
+    {
+      var b = bakers[bi];
+      var tex = b.RenderTexture?._textures;
+      var wraps = new List<string>();
+      for (var i = 0; tex != null && i < tex.Length; i++)
+      {
+        if (tex[i] != null)
+        {
+          wraps.Add($"{tex[i].name} {tex[i].width}x{tex[i].height} wrap {tex[i].wrapModeU}/{tex[i].wrapModeV} filter {tex[i].filterMode}");
+        }
+      }
+      var bm = b.Mesh;
+      lines.Add($"baker {bi} {b._modelData?.name} guid {(b.AssetGUID ?? "")[..Math.Min(8, (b.AssetGUID ?? "").Length)]} mesh {bm?.name} ({bm?.vertexCount} verts, id {bm?.GetInstanceID()}) | {string.Join("; ", wraps)}");
+    }
+    foreach (var r in Surfaces(model))
+    {
+      if (!r.enabled || !r.gameObject.activeInHierarchy)
+      {
+        continue;
+      }
+      var smr = r.TryCast<SkinnedMeshRenderer>();
+      var mesh = smr != null ? smr.sharedMesh : r.GetComponent(Il2CppType.Of<MeshFilter>())?.Cast<MeshFilter>()?.sharedMesh;
+      var part = Parts.FirstOrDefault(p => p.RendererId == r.GetInstanceID());
+      var given = part?.Baker is { } pb ? bakers.FindIndex(x => x.Pointer == pb.Pointer).ToString() : "none";
+      lines.Add($"{r.name}: mesh {mesh?.name} id {mesh?.GetInstanceID()} ({mesh?.vertexCount} verts, {mesh?.subMeshCount} submeshes), shadows {r.shadowCastingMode}, part baker {given}, parts {Parts.Count(p => p.RendererId == r.GetInstanceID())}");
+      var mats = r.sharedMaterials;
+      for (var s = 0; s < mats.Length; s++)
+      {
+        var mat = mats[s];
+        if (mat == null)
+        {
+          lines.Add($"  material {s}: null");
+          continue;
+        }
+        var sh = mat.shader;
+        var bound = new List<string>();
+        for (var i = 0; i < sh.GetPropertyCount(); i++)
+        {
+          if (sh.GetPropertyType(i) != ShaderPropertyType.Texture)
+          {
+            continue;
+          }
+          var name = sh.GetPropertyName(i);
+          if (mat.GetTexture(name) is { } t)
+          {
+            var owner = bakers.FindIndex(x => x.RenderTexture?._textures is { } ts && ts.Any(y => y != null && y.GetInstanceID() == t.GetInstanceID()));
+            var st = mat.GetTextureScale(name);
+            var off = mat.GetTextureOffset(name);
+            bound.Add($"{name}={t.name}{(owner >= 0 ? $" (baker {owner})" : "")} wrap {t.wrapModeU}/{t.wrapModeV} st {st.x:0.###},{st.y:0.###}+{off.x:0.###},{off.y:0.###}");
+          }
+        }
+        lines.Add($"  material {s} {mat.name} shader {sh.name}: {string.Join("; ", bound)}");
+      }
+      if (part != null && part.Sub.Length > 1)
+      {
+        for (var s = 0; s + 1 < part.Sub.Length; s++)
+        {
+          var umin = new V2(float.MaxValue);
+          var umax = new V2(float.MinValue);
+          for (var i = part.Sub[s]; i < part.Sub[s + 1]; i++)
+          {
+            umin = V2.Min(umin, part.Uv[part.Tri[i]]);
+            umax = V2.Max(umax, part.Uv[part.Tri[i]]);
+          }
+          lines.Add($"  submesh {s}: {(part.Sub[s + 1] - part.Sub[s]) / 3} triangles, uv {umin.X:0.###},{umin.Y:0.###} .. {umax.X:0.###},{umax.Y:0.###}");
+        }
+      }
+    }
+    return string.Join("\n", lines);
+  }
+
+  /// <summary>Dev bridge "uvoverlap": per part, the share of its UV-covered texels (at 512 per side, UVs wrapped) that
+  /// more than one triangle covers, and the share covered by triangles far apart on the model (over 2% of the mesh's
+  /// size: not a double-sided copy of the same face): paint there shows in both places.</summary>
+  internal static string UvOverlap(int n = 512)
+  {
+    if (Build() == 0)
+    {
+      return "no model";
+    }
+    var lines = new List<string>();
+    foreach (var p in Parts)
+    {
+      var count = new byte[n * n];
+      var owner = new int[n * n];
+      var far = new bool[n * n];
+      var apart = (p.Max - p.Min).Length() * 0.02f;
+      var apart2 = apart * apart;
+      var uv = p.Uv;
+      for (var i = 0; i + 2 < p.Tri.Length; i += 3)
+      {
+        var a = uv[p.Tri[i]] * n;
+        var b = uv[p.Tri[i + 1]] * n;
+        var c = uv[p.Tri[i + 2]] * n;
+        var e1 = b - a;
+        var e2 = c - a;
+        var det = e1.X * e2.Y - e1.Y * e2.X;
+        if (MathF.Abs(det) < 1e-9f)
+        {
+          continue;
+        }
+        var centre = (p.V[p.Tri[i]] + p.V[p.Tri[i + 1]] + p.V[p.Tri[i + 2]]) / 3;
+        var x0 = (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X)));
+        var x1 = (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X)));
+        var y0 = (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)));
+        var y1 = (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y)));
+        if ((long)(x1 - x0) * (y1 - y0) > 4 * n * n)
+        {
+          continue;
+        }
+        for (var y = y0; y <= y1; y++)
+        {
+          for (var x = x0; x <= x1; x++)
+          {
+            var qx = x + 0.5f - a.X;
+            var qy = y + 0.5f - a.Y;
+            var s = (qx * e2.Y - qy * e2.X) / det;
+            var t = (e1.X * qy - e1.Y * qx) / det;
+            if (s < 0 || t < 0 || s + t > 1)
+            {
+              continue;
+            }
+            var k = (((y % n) + n) % n) * n + ((x % n) + n) % n;
+            if (count[k] == 0)
+            {
+              owner[k] = i;
+            }
+            else if (!far[k])
+            {
+              var o = owner[k];
+              var oc = (p.V[p.Tri[o]] + p.V[p.Tri[o + 1]] + p.V[p.Tri[o + 2]]) / 3;
+              far[k] = V3.DistanceSquared(oc, centre) > apart2;
+            }
+            if (count[k] < 255)
+            {
+              count[k]++;
+            }
+          }
+        }
+      }
+      int covered = 0, twice = 0, shared = 0;
+      for (var k = 0; k < count.Length; k++)
+      {
+        if (count[k] > 0)
+        {
+          covered++;
+        }
+        if (count[k] > 1)
+        {
+          twice++;
+        }
+        if (far[k])
+        {
+          shared++;
+        }
+      }
+      var outside = p.Uv.Count(u => u.X < 0 || u.X > 1 || u.Y < 0 || u.Y > 1);
+      lines.Add($"{p.Name} ({p.Key[..Math.Min(8, p.Key.Length)]}): {p.Tri.Length / 3} triangles, {covered * 100f / (n * n):0.0}% of the texture covered, {(covered > 0 ? twice * 100f / covered : 0):0.0}% of that by 2+ triangles, {(covered > 0 ? shared * 100f / covered : 0):0.0}% by triangles over {apart * 100:0} cm apart (shared by two places); {outside} of {p.Uv.Length} UVs outside 0..1");
+    }
+    return string.Join("\n", lines);
   }
 
   /// <summary>The Armoury draws this (shadow-only) skin as a copy without the triangles its pieces hide.</summary>
@@ -1436,6 +2004,7 @@ internal static class Mesh3D
     var P = h.Pos;
     var N = h.Normal;
     var only = DabOnly ?? Only;
+    var seen = SeenFrom(P, N, radius, only);
     foreach (var p in Parts)
     {
       if (only != null && !only(p))
@@ -1448,12 +2017,11 @@ internal static class Mesh3D
       {
         continue;
       }
-      var mp = paintFor(p);
-      if (mp?.Current == null)
-      {
-        continue;
-      }
-      var size = mp.Size;
+      // The paint starts on a mesh only when a triangle of it takes some: the Titan's meshes' boxes all overlap, and
+      // every mesh whose box the brush touched had its paint started, its masks read and its texture baked again on
+      // every step (Dec 23: 6 of 9 per dab, 2.7 s on the first stroke).
+      ModelPaint? mp = null;
+      var size = 0;
       var v = p.V;
       var uv = p.Uv;
       var tri = p.Tri;
@@ -1479,6 +2047,21 @@ internal static class Mesh3D
         if (nl < 1e-12f || V3.Dot(n, N) < -0.3f * nl)
         {
           continue;
+        }
+        if (mp == null)
+        {
+          // Only a triangle the brush reaches and sees starts the paint.
+          var (cq, _, _) = ClosestOnTriangle(P, a, b, c);
+          if (V3.DistanceSquared(cq, P) >= r2 || !seen.Sees(cq))
+          {
+            continue;
+          }
+          mp = paintFor(p);
+          if (mp?.Current == null)
+          {
+            break;
+          }
+          size = mp.Size;
         }
         var ua = uv[tri[i]] * size;
         var f1 = uv[tri[i + 1]] * size - ua;
@@ -1547,7 +2130,7 @@ internal static class Mesh3D
             }
             var q = a + e1 * sc + e2 * tc;
             var d2 = V3.DistanceSquared(q, P);
-            if (d2 >= r2)
+            if (d2 >= r2 || !seen.Sees(q))
             {
               continue;
             }
@@ -1556,9 +2139,9 @@ internal static class Mesh3D
             {
               continue;
             }
-            var tx = ((x % size) + size) % size;
-            var ty = ((y % size) + size) % size;
-            mp.Touch(ty * size + tx, (byte)MathF.Min(255, wgt * 255 + 0.5f));
+            var tx = Texel(x, size, p.ClampU);
+            var ty = Texel(y, size, p.ClampV);
+            mp!.Touch(ty * size + tx, (byte)MathF.Min(255, wgt * 255 + 0.5f));
             touched++;
           }
         }
@@ -1575,7 +2158,7 @@ internal static class Mesh3D
   /// the way the one under the cursor does take paint (<paramref name="side"/> 1: front faces, -1: back faces), and none
   /// seen edge-on. Returns the texels touched.
   /// </summary>
-  internal static int StampMask(ScreenMask mask, CamView cam, float zLo, float zHi, int side, Func<Part, ModelPaint?> paintFor, out string info)
+  internal static int StampMask(ScreenMask mask, CamView cam, float zLo, float zHi, int side, Func<Part, ModelPaint?> paintFor, out string info, IReadOnlyList<Part>? over = null)
   {
     int mw = mask.W, mh = mask.H;
     var depth = new float[mw * mh];
@@ -1607,8 +2190,9 @@ internal static class Mesh3D
       return 0;
     }
     var kept = new List<(Part P, List<int> Tris)>();
-    int seen = 0, over = 0;
-    foreach (var p in Parts)
+    int seen = 0, overBox = 0;
+    // The model's meshes, or the surfaces given (Stencil's Repeat: one part's triangles, seen from its own views).
+    foreach (var p in over ?? Parts)
     {
       if ((only != null && !only(p)) || !BoxOnMask(p.Min, p.Max, mask, cam))
       {
@@ -1631,7 +2215,7 @@ internal static class Mesh3D
         }
       }
       seen += count;
-      over += list.Count;
+      overBox += list.Count;
       if (list.Count > 0)
       {
         kept.Add((p, list));
@@ -1805,8 +2389,8 @@ internal static class Mesh3D
             {
               continue;
             }
-            var tx = ((x % size) + size) % size;
-            var ty = ((y % size) + size) % size;
+            var tx = Texel(x, size, p.ClampU);
+            var ty = Texel(y, size, p.ClampV);
             var took = mp.Touch(ty * size + tx, (byte)MathF.Min(255, wgt * 255 + 0.5f));
             if (took == 0 && inked.Add(paintKey | (uint)(ty * size + tx)))
             {
@@ -1825,7 +2409,7 @@ internal static class Mesh3D
         }
       }
     }
-    info = $"{seen} triangles near, {over} over the letters' box, {painted} took paint{(outOfPart > 0 ? $", {outOfPart} texel touches kept out by Stay in part" : "")}";
+    info = $"{seen} triangles near, {overBox} over the letters' box, {painted} took paint{(outOfPart > 0 ? $", {outOfPart} texel touches kept out by Stay in part" : "")}";
     return touched;
   }
 

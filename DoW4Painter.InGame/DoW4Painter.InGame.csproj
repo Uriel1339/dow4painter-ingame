@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>DoW4Painter.InGame</AssemblyName>
-    <Version>0.15.2</Version>
+    <Version>0.16.0</Version>
     <Product>DoW4 Painter In-Game</Product>
     <Company>dow4painter.com</Company>
     <RootNamespace>DoW4Painter.InGame</RootNamespace>
@@ -18,6 +18,10 @@
 
   <ItemGroup>
     <Compile Include="..\BeamColours\*.cs" Link="BeamColours\%(Filename)%(Extension)" />
+    <!-- The "Mods in multiplayer" menu, the same source in each mod (also Freehand, DoW4 Beam Colours, DoW4 Armoury). -->
+    <Compile Include="..\Shared\MultiplayerMenu.cs" Link="Shared\MultiplayerMenu.cs" />
+    <!-- Its rows in the game's Settings (Game, Multiplayer & Co-op); Freehand compiles the menu without them. -->
+    <Compile Include="..\Shared\MultiplayerRows.cs" Link="Shared\MultiplayerRows.cs" />
   </ItemGroup>
 
   <!-- Commission desk (WIP): local dev builds only, with -p:Desk=true. Releases leave it out. -->
@@ -25,7 +29,7 @@
     <DefineConstants>$(DefineConstants);DESK</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(Desk)' != 'true'">
-    <Compile Remove="Desk.cs;DeskPanel.cs;DeskScore.cs" />
+    <Compile Remove="Desk.cs;DeskPanel.cs;DeskScore.cs;DeskLore.cs;DeskSite.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -90,6 +94,8 @@
     <Reference Include="KingArt.PlatformToolkit.Steam"><HintPath>$(GameDir)\BepInEx\interop\KingArt.PlatformToolkit.Steam.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.PlatformToolkit.Internal"><HintPath>$(GameDir)\BepInEx\interop\KingArt.PlatformToolkit.Internal.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.Ui.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Ui.Public.dll</HintPath><Private>false</Private></Reference>
+    <!-- Mods in multiplayer rows: the game's setting types (BoolSetting, categories). -->
+    <Reference Include="KingArt.GameSettings.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.GameSettings.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.GameCore.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.GameCore.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.localization.Internal"><HintPath>$(GameDir)\BepInEx\interop\KingArt.localization.Internal.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.localization.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.localization.Public.dll</HintPath><Private>false</Private></Reference>

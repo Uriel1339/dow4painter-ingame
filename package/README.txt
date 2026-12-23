@@ -38,6 +38,28 @@ MORE FOR THE PAINTER (0.6.0)
   AI army a scheme. Settings: BepInEx\config\com.dow4painter.schemepicker.cfg.
 
 
+NEW IN 0.16.0
+
+- Freehand 0.8.0, Stencil (K, or Stencil on the brush bar): stamp flames, lightning, wings, teeth, a heart and more
+  onto a unit, or any of the game's 604 decals. Fill lays checks, stripes, hazard stripes, harlequin and camo that
+  stay square on curved armour, also across the folds of greaves and knee pads. Every stamp and fill stays editable
+  (Mode: Edit: move, resize, turn, recolour, delete, put in front or behind) and goes with Save and Discard Changes
+  like other paint.
+- Game decals as stamps: a list by army (Chapters with their successors, Knight Houses, forge worlds, dynasties,
+  clans) and by purpose (flames, skulls, numbers, squad markings...), with pictures and a search box. Decals with
+  two or three colour zones get Colour 2 and Colour 3 buttons. The Fire Lords flame can be stamped without the fist.
+- Mods in multiplayer, at your own risk: tick boxes in Settings > Game > Multiplayer & Co-op turn the Painter's looks
+  (decals, Freehand paint, scheme extras) and Beam Colours on in multiplayer battles. Only you see them; other players
+  see the game's own. Off until you tick them; the first tick asks. After the game closes in a multiplayer battle
+  with a box ticked, that mod stays off for the next session.
+- God Machines 0.1.95: the Painter knows all eight of its units, and scheme codes made before 0.1.95 no longer say
+  "Your paint changed too" because of the colours God Machines adds.
+- With DoW4 Armoury: every model of a squad look keeps its own Armoury pieces in the Studio's parade and Preview squad.
+- Astra Field HQ: the Field Ordnance Battery in the Painter (setting GuardVehicles).
+- Fixed: deleting a scheme while editing it could bring its decal places and Armoury pieces back on the next
+  scheme; a code that failed to redeem could stop the next copy from being looked up.
+
+
 NEW IN 0.11.0
 
 - Freehand 0.6.0, Text: type words onto a unit in 13 fonts (plain, 40k scripts, Aurebesh, Mando'a and more).
@@ -217,7 +239,8 @@ Steam sign-in shares your Steam ID with dow4painter.com, as Steam's sign-in page
 WHAT IT DOESN'T TOUCH
 
 The mod works in the Army Painter and the skirmish lobby. It changes no units, rules, multiplayer
-or save files, and doesn't talk to the game's servers. The only change in a battle is the scheme a
+or save files, and doesn't talk to the game's servers. Multiplayer battles stay as the game draws them
+unless you tick a box in Settings > Game > Multiplayer & Co-op (then only your screen changes). The only change in a battle is the scheme a
 skirmish AI army wears, when you picked one for it. My Palette only adds styles to the scheme open
 in the Painter.
 Modding is not allowed by the game's EULA. That applies to every BepInEx mod. Use at your own risk.

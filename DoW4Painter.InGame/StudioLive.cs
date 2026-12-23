@@ -26,6 +26,13 @@ internal static partial class Studio
       {
         return null;
       }
+      // The Armoury's pieces beside the model (Dec 22): skinned pieces ride the copy's bones; a stand-in drawing a
+      // trimmed skin is posed by the Armoury each frame, so with one on show the copy is a frozen snapshot.
+      var beside = ArmouryParade.Beside();
+      if (beside.Any(r => r.TryCast<SkinnedMeshRenderer>() == null))
+      {
+        return null;
+      }
       var s = new Statue { Root = new GameObject("DoW4Painter_Copy_" + model.name.Replace("(Clone)", "")) };
       s.Root.transform.SetParent(Holder(), false);
       s.Root.transform.SetPositionAndRotation(model.position, model.rotation);
@@ -46,6 +53,17 @@ internal static partial class Studio
       }
       clone.transform.SetPositionAndRotation(model.position, model.rotation);
       clone.transform.localScale = model.lossyScale;
+      // The model's bones to the copy's (same tree), for the skinned pieces beside the model.
+      var bonesOf = new Dictionary<IntPtr, Transform>();
+      if (beside.Length > 0)
+      {
+        var ms = model.GetComponentsInChildren(Il2CppType.Of<Transform>(), true);
+        var cs = clone.GetComponentsInChildren(Il2CppType.Of<Transform>(), true);
+        for (var i = 0; i < ms.Length && i < cs.Length; i++)
+        {
+          bonesOf[ms[i].Pointer] = cs[i].Cast<Transform>();
+        }
+      }
       Strip(clone);
       var src = model.GetComponentsInChildren(Il2CppType.Of<Renderer>(), true);
       var dst = clone.GetComponentsInChildren(Il2CppType.Of<Renderer>(), true);
@@ -81,6 +99,17 @@ internal static partial class Studio
         {
           bounds.Encapsulate(from.bounds);
         }
+        // An Armoury mesh (a piece under a bone, a body trimmed under a helmet): kept for the copy (Dec 22: the next
+        // squad look took the pieces off and the Armoury destroyed them, the copy lost them).
+        var mesh = to.TryCast<SkinnedMeshRenderer>()?.sharedMesh ?? to.GetComponent(Il2CppType.Of<MeshFilter>())?.Cast<MeshFilter>().sharedMesh;
+        if (ArmouryParade.Keep(mesh))
+        {
+          s.Kept.Add(mesh!);
+        }
+      }
+      foreach (var r in beside)
+      {
+        Beside(r.Cast<SkinnedMeshRenderer>(), clone.transform, bonesOf, s);
       }
       clone.transform.SetParent(s.Root.transform, true);
       Object.Destroy(staging);
@@ -102,6 +131,55 @@ internal static partial class Studio
         ApplyTime(s);
       }
       return s;
+    }
+
+    /// <summary>An Armoury skinned piece beside the model (Cadian arms, a hood) on the copy: the same mesh (kept), the
+    /// copy's own bones of the same names, materials copied as the copy's are.</summary>
+    static void Beside(SkinnedMeshRenderer from, Transform clone, Dictionary<IntPtr, Transform> bonesOf, Statue s)
+    {
+      if (from.sharedMesh == null || !from.enabled || !from.gameObject.activeInHierarchy)
+      {
+        return;
+      }
+      Transform Map(Transform? t) => t != null && bonesOf.TryGetValue(t.Pointer, out var c) ? c : clone;
+      var go = new GameObject(from.gameObject.name) { layer = from.gameObject.layer };
+      go.transform.SetParent(clone, false);
+      go.transform.SetPositionAndRotation(from.transform.position, from.transform.rotation);
+      var to = go.AddComponent(Il2CppType.Of<SkinnedMeshRenderer>()).Cast<SkinnedMeshRenderer>();
+      var bones = from.bones;
+      var mapped = new Transform[bones.Length];
+      for (var i = 0; i < bones.Length; i++)
+      {
+        mapped[i] = Map(bones[i]);
+      }
+      to.bones = mapped;
+      to.rootBone = Map(from.rootBone);
+      to.updateWhenOffscreen = true;
+      var mesh = from.sharedMesh;
+      to.sharedMesh = mesh;
+      if (ArmouryParade.Keep(mesh))
+      {
+        s.Kept.Add(mesh);
+      }
+      var mats = from.sharedMaterials;
+      var copies = new Material[mats.Length];
+      for (var m = 0; m < mats.Length; m++)
+      {
+        copies[m] = mats[m] == null ? null! : CopyMaterial(mats[m], s);
+      }
+      to.sharedMaterials = copies;
+      if (from.HasPropertyBlock())
+      {
+        var block = new MaterialPropertyBlock();
+        from.GetPropertyBlock(block);
+        if (mats.Length > 0 && mats[0] != null)
+        {
+          CopyTextures(mats[0].shader, name => block.GetTexture(name), (name, t) => block.SetTexture(name, t), s);
+        }
+        to.SetPropertyBlock(block);
+      }
+      to.shadowCastingMode = from.shadowCastingMode;
+      to.receiveShadows = from.receiveShadows;
     }
 
     /// <summary>Everything but the transforms, the animator and what draws the model.</summary>

@@ -70,6 +70,8 @@ internal class Driver : MonoBehaviour
       Tick();
       // Beam Colours built in (does nothing when the standalone runs them or they're off).
       DoW4.BeamColours.Engine.Tick();
+      // The shared Mods in multiplayer menu (drawn by one of the mods that carry it).
+      DoW4.Shared.MultiplayerMenu.Tick();
     }
     finally
     {

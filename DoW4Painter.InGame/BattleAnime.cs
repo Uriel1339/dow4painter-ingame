@@ -40,7 +40,7 @@ internal static class BattleAnime
   internal static void Tick()
   {
     var mode = Plugin.Cfg.BattleAnime.Value ?? "Off";
-    var want = mode != "Off" && SchemeExtras.BattleHook.InBattle && !SchemeExtras.BattleHook.Multiplayer && !Driver.PainterOpen;
+    var want = mode != "Off" && SchemeExtras.BattleHook.InBattle && !SchemeExtras.BattleHook.Stock && !Driver.PainterOpen;
     if (!want)
     {
       if (Studio.Anime.InBattle)

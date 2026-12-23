@@ -27,6 +27,9 @@ namespace DoW4Painter.InGame;
 /// - Safe mode: a session that ended unexpectedly in multiplayer makes the next one run with decals off (no decal hooks,
 ///   schemes as the game saved them; the Studio panel says so). One session only, and its outcome goes into the notes.
 ///   [Diagnostics] SafeModeAfterCrash = false turns it off.
+/// - The Mods in multiplayer switches (MultiplayerSwitch, Dec 22): a switch that let a feature through in a multiplayer
+///   battle (or the dev "pretend") is a step; a session that ended unexpectedly before the main menu came back turns
+///   that switch off for the next session (SwitchSafe; the menu says so). Also under SafeModeAfterCrash.
 /// Nothing leaves the PC: players send LogOutput.log as before.
 /// </summary>
 internal static class Session
@@ -37,6 +40,12 @@ internal static class Session
 
   /// <summary>Decals off this session: the last one ended unexpectedly in multiplayer.</summary>
   internal static bool SafeDecals;
+
+  /// <summary>Multiplayer switches off this session (MultiplayerSwitch names): the last session ended unexpectedly with
+  /// them on in a multiplayer battle.</summary>
+  static readonly HashSet<string> SafeSwitches = new();
+  internal static bool SwitchSafe(string name) => SafeSwitches.Contains(name);
+  const string SwitchStep = "multiplayer switch on: ";
   internal const string SafeNote = "Decals are off for this session: your last multiplayer game closed unexpectedly. They come back at the next start.";
 
   static StreamWriter? _w;
@@ -126,6 +135,14 @@ internal static class Session
       SafeDecals = true;
       lines.Add("Crash note: it was in multiplayer, so decals are off for this session (safe mode; [Diagnostics] SafeModeAfterCrash).");
       Mark("safe mode: decals off");
+    }
+    if (past.SwitchesOn.Count > 0 && Plugin.Cfg.SafeModeAfterCrash.Value)
+    {
+      SafeSwitches.UnionWith(past.SwitchesOn);
+      var names = string.Join(", ", past.SwitchesOn.OrderBy(n => n));
+      lines.Add($"Crash note: it was in a multiplayer battle with Mods in multiplayer on ({names}), so that is off for this session.");
+      // Not "safe mode..." (that step means decals off): this one is the switches'.
+      Mark("switch safe: off this session: " + names);
     }
     foreach (var l in lines)
     {
@@ -413,10 +430,13 @@ internal static class Session
     internal bool MpBattleFine;
     internal string Fatal = "";
     internal readonly List<string> Errors = new();
+    /// <summary>Multiplayer switches that let something through since the main menu last showed.</summary>
+    internal readonly HashSet<string> SwitchesOn = new();
 
     internal static Past Read(string[] lines)
     {
       var p = new Past();
+      var menu = false;
       foreach (var line in lines)
       {
         if (line.StartsWith("start "))
@@ -444,6 +464,20 @@ internal static class Session
         if (what.StartsWith("safe mode"))
         {
           p.Safe = true;
+        }
+        // A switch counts from a battle until the main menu. One asked while the menu shows (the last battle's guards,
+        // in the moment before the game lets go of its setup) doesn't.
+        if (what.StartsWith(SwitchStep) && !menu)
+        {
+          p.SwitchesOn.Add(what.Substring(SwitchStep.Length));
+        }
+        else if (what.StartsWith("screen "))
+        {
+          menu = what.StartsWith("screen MainMenu");
+          if (menu)
+          {
+            p.SwitchesOn.Clear();
+          }
         }
         if (mp && (what.StartsWith("battle running") && !what.EndsWith(" s")))
         {

@@ -18,7 +18,7 @@ namespace DoW4Painter.Freehand;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.uriel1339.dow4painter.freehand";
-  public const string Version = "0.7.2";
+  public const string Version = "0.8.0";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -125,8 +125,8 @@ internal sealed class Settings
     TextPaintSize = c.Bind("Paint", "TextPaintSize", 4096, D("Lettering needs finer paint: the first Text stamp on a model whose paint is coarser makes that model's paint this fine (texels per side; its earlier strokes can't be undone after that). 4096 matches the game's own texture; each colour on such a model then takes 16 MB of memory instead of 4. Set it to MaskSize to keep the paint as it is.", new AcceptableValueList<int>(256, 512, 1024, 2048, 4096)));
     AutoSave = c.Bind("Paint", "AutoSave", true, "Save the paint to disk after every stroke.");
     RebakesPerSecond = c.Bind("Paint", "RebakesPerSecond", 10f, D("Most re-bakes per second while a stroke is painted (one more when it ends).", new AcceptableValueRange<float>(1f, 30f), Adv));
-    PartBakes = c.Bind("Paint", "PartBakes", true, "On units of 4 or more parts (big vehicles, God Machines' Warlord Titan), only the parts under the brush bake again while a stroke is painted; the whole unit when it ends.");
-    BattlePaint = c.Bind("Battle", "Paint", true, "Show your paint on your units in single-player skirmish battles (never in multiplayer). Battles use each unit's far-view model with its own texture layout: the paint is carried over through the surface (LodMap).");
+    PartBakes = c.Bind("Paint", "PartBakes", true, "On units of 4 or more parts (big vehicles, God Machines' Warlord Titan), only the parts under the brush bake again while a stroke is painted, and only the painted parts when it ends.");
+    BattlePaint = c.Bind("Battle", "Paint", true, "Show your paint on your units in single-player skirmish battles (multiplayer only with DoW4 Painter's [Multiplayer] Painter on). Battles use each unit's far-view model with its own texture layout: the paint is carried over through the surface (LodMap).");
     DecalsOnTop = c.Bind("Paint", "DecalsOnTop", true, "Decals go over your paint, as transfers go on after painting. false: the paint covers decals too, to paint over or around them by hand.");
     BattleAi = c.Bind("Battle", "AiArmies", false, "Also on AI armies that use one of your painted schemes.");
     TextBlocksKeys = c.Bind("Text", "BlockGameKeys", true, D("While the Text tool's box has the keyboard, the game's keyboard input (camera keys, hotkeys, Esc) is switched off; it comes back when the box lets go and every key is up.", null, Adv));

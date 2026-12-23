@@ -179,6 +179,17 @@ internal static class DevBridge
 #endif
       case "probe":
         return DevProbe.Run(arg, arg2);
+      case "pretend":
+        // pretend on|off: every mod's multiplayer guards treat a single-player battle as multiplayer (the Mods in
+        // multiplayer test; in memory, set it before the battle starts). Data for other players is untouched by it.
+        if (arg is "on" or "off")
+        {
+          DoW4.Shared.MultiplayerMenu.Pretend = arg == "on";
+        }
+        return $"pretend multiplayer {DoW4.Shared.MultiplayerMenu.Pretend}; in battle {SchemeExtras.BattleHook.InBattle}, real multiplayer "
+          + $"{SchemeExtras.BattleHook.Multiplayer}, Painter stock {SchemeExtras.BattleHook.Stock}, decals off {Studio.DecalStore.Off()}";
+      case "mpmenu":
+        return DoW4.Shared.MultiplayerMenu.Describe();
       case "quit":
         Application.Quit();
         return "quitting";

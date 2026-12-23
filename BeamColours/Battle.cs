@@ -35,9 +35,10 @@ internal static class Battle
   }
 
   /// <summary>
-  /// True when colours must stay stock: a multiplayer battle (always: Andreas, Dec 19, "all painter customization stuff
-  /// in multiplayer should be turned off and turned to default"; there is no setting for it), or the battle is not
-  /// known (then nothing would be coloured anyway).
+  /// True when colours must stay stock: a multiplayer battle (Andreas, Dec 19, "all painter customization stuff in
+  /// multiplayer should be turned off and turned to default"; Dec 22: unless the player turns the host's [Multiplayer]
+  /// switch on in the Mods in multiplayer menu; the dev bridges' "pretend" makes any battle count as multiplayer), or the
+  /// battle is not known (then nothing would be coloured anyway).
   /// </summary>
   internal static bool Blocked
   {
@@ -52,7 +53,7 @@ internal static class Battle
       {
         Tick();
       }
-      return _online;
+      return (_online || DoW4.Shared.MultiplayerMenu.Pretend) && !Host.Multiplayer();
     }
   }
 
@@ -95,7 +96,7 @@ internal static class Battle
       _online = g != null && g.IsMultiplayerGame;
       if (_online)
       {
-        Host.Logger.LogInfo("Beam Colours: multiplayer battle, effects stay stock");
+        Host.Logger.LogInfo(Host.Multiplayer() ? "Beam Colours: multiplayer battle, colours on (Mods in multiplayer)" : "Beam Colours: multiplayer battle, effects stay stock");
       }
     }
     if (Shooters.Count > 50000)

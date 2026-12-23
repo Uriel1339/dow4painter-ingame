@@ -79,7 +79,66 @@ internal static partial class Studio
     /// values and no title, id or code, written as the game writes schemes and hashed (SHA-256). Decal changes travel in the extras, a
     /// new title isn't paint; the colours, styles and the rest are. Null when it can't be made.
     /// </summary>
-    internal static string? PaintHash(ArmyPainterSchemeData scheme)
+    internal static string? PaintHash(ArmyPainterSchemeData scheme) => PaintHash(scheme, GodMachines.Keep);
+
+    /// <summary>
+    /// What God Machines adds to every scheme as the game reads it (its Archetype.Copy, a postfix on
+    /// ArmyPainterSchemeData.Deserialize), so a code made before an install or update of it hashes without them:
+    /// 0.1.9 added the units warlord, reaver, warhound and ork_gargant; 0.1.95 (Dec 23) also ork_stompa, ork_mega_stompa,
+    /// megalith (with its C'tan glow target) and astraeus, and the base materials TitanPrimary, TitanSecondary,
+    /// TitanHelmet and TitanTrim (Space Marine and Mechanicus schemes) and Ctan (Necron). The paint check also takes the
+    /// hash without them, so those players aren't told "Your paint changed" for paint they never touched. The cost: Titan
+    /// or C'tan colours set after a code made before 0.1.95 don't count as a paint change.
+    /// </summary>
+    internal enum GodMachines { Keep, Without0195, WithoutAll }
+
+    static readonly string[] GmMaterials = { "TitanPrimary", "TitanSecondary", "TitanHelmet", "TitanTrim", "Ctan" };
+    static readonly string[] GmUnits0195 = { "ork_stompa", "ork_mega_stompa", "megalith", "astraeus" };
+    static readonly string[] GmUnits019 = { "warlord", "reaver", "warhound", "ork_gargant" };
+
+    /// <summary>The paint changed since the code was made: no hash of it now (with God Machines' additions, or without
+    /// what 0.1.95 or any God Machines version added) matches the one at code creation.</summary>
+    static bool PaintChanged(ArmyPainterSchemeData scheme, string made)
+    {
+      if (PaintHash(scheme) is not { } now || now == made)
+      {
+        return false;
+      }
+      return PaintHash(scheme, GodMachines.Without0195) != made && PaintHash(scheme, GodMachines.WithoutAll) != made;
+    }
+
+    static void Strip(ArmyPainterSchemeData copy, GodMachines strip)
+    {
+      if (strip == GodMachines.Keep)
+      {
+        return;
+      }
+      var materials = copy.BaseValues?._baseMaterialMapping;
+      if (materials != null)
+      {
+        foreach (var id in GmMaterials)
+        {
+          if (materials.ContainsKey(id))
+          {
+            materials.Remove(id);
+          }
+        }
+      }
+      var units = copy.ArchetypeDataDictionary;
+      if (units == null)
+      {
+        return;
+      }
+      foreach (var id in strip == GodMachines.WithoutAll ? GmUnits0195.Concat(GmUnits019) : GmUnits0195)
+      {
+        if (units.ContainsKey(id))
+        {
+          units.Remove(id);
+        }
+      }
+    }
+
+    internal static string? PaintHash(ArmyPainterSchemeData scheme, GodMachines strip)
     {
       var svc = Painter?.ArmyPainterSchemeService;
       if (svc == null)
@@ -102,6 +161,7 @@ internal static partial class Studio
         // not paint.
         copy.ThumbnailModelIdentifier = "";
         copy.ThumbnailVariantIdentifier = "";
+        Strip(copy, strip);
         // The copy as the game writes it, hashed here: the game's own content checksum changed with a decal-only change
         // (Dec 16 test), so it doesn't hash the copy's values as they are now.
         var bytes = svc.GetCompressedSchemeAsBytes(copy);
@@ -216,7 +276,7 @@ internal static partial class Studio
       }
       // The paint check: the game's data as at code creation, or the paint changed (that needs a new code).
       var paintNote = "";
-      if (Codes.TryGetValue(code, out var made) && made.Paint != null && PaintHash(scheme) is { } now && now != made.Paint)
+      if (Codes.TryGetValue(code, out var made) && made.Paint != null && PaintChanged(scheme, made.Paint))
       {
         paintNote = "Your paint changed too: make a new scheme code for it. ";
       }
@@ -284,7 +344,7 @@ internal static partial class Studio
       }
       var sends = Sends(id);
       var noMods = !sends.Any(s => s.Kind == "mods");
-      var paintNote = Codes.TryGetValue(code, out var made) && made.Paint != null && PaintHash(scheme) is { } now && now != made.Paint
+      var paintNote = Codes.TryGetValue(code, out var made) && made.Paint != null && PaintChanged(scheme, made.Paint)
         ? "Your paint changed too: make a new scheme code for it. " : "";
       _running = code;
       var key = DecalShare.Key;
@@ -409,7 +469,7 @@ internal static partial class Studio
       var hash = scheme == null ? null : PaintHash(scheme);
       Codes.TryGetValue(code, out var made);
       return $"scheme {id ?? "-"} code '{code}' site extras {(_known.TryGetValue(code, out var k) ? k.ToString() : "not asked")} show {Show} "
-        + $"logged in {SiteApi.HasToken} paint hash now {hash ?? "-"} at code creation {made?.Paint ?? "-"} running '{_running}' result {(Results.TryGetValue(code, out var r) ? r : "-")}";
+        + $"logged in {SiteApi.HasToken} paint hash now {hash ?? "-"} (without God Machines 0.1.95 {(scheme == null ? "-" : PaintHash(scheme, GodMachines.Without0195) ?? "-")}, without any {(scheme == null ? "-" : PaintHash(scheme, GodMachines.WithoutAll) ?? "-")}) at code creation {made?.Paint ?? "-"} running '{_running}' result {(Results.TryGetValue(code, out var r) ? r : "-")}";
     }
   }
 }

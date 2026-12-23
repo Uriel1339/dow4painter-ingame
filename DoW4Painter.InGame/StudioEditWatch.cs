@@ -147,6 +147,18 @@ internal static partial class Studio
           Plugin.Logger.LogInfo("Site update on save: " + e.Message);
         }
       }
+      else if (DecalStore.SchemeGone(scheme))
+      {
+        // Deleted from edit mode (the Painter's Delete is there): the edit ends unsaved, and putting back what it kept
+        // brought the deleted scheme's data back (Dec 23 test: its decal record, written again right after the delete
+        // had removed it, and the Armoury's pieces; only the next start's clean-up dropped the record). Nothing goes back.
+        BaseArmy.Dropped();
+        Decals.PutFittedBack(_fitted);
+        DecalStore.DropDeleted(scheme);
+        Last = $"edit of {scheme} ended with its delete; nothing put back";
+        Plugin.Logger.LogInfo("Edit: " + Last);
+        SchemeExtras.FireEdit("discard", scheme);
+      }
       else
       {
         BaseArmy.Dropped();

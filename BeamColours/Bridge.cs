@@ -26,7 +26,9 @@ internal static class Bridge
   effects [text]              effect GUIDs learned from weapons: category, armies, weapons
   tracked [text]              effect instances tracked now and the colour they show
   patches                     each Harmony patch and whether it went in
-  selftest                    state of the native particle colour calls";
+  selftest                    state of the native particle colour calls
+  pretend [on|off]            multiplayer guards treat a single-player battle as multiplayer (Mods in multiplayer test)
+  mpmenu                      the shared Mods in multiplayer menu: who draws it, its sections";
 
   internal static void Tick()
   {
@@ -71,6 +73,14 @@ internal static class Bridge
     {
       case "help":
         return Help;
+      case "pretend":
+        if (Arg(a, 1) is "on" or "off")
+        {
+          DoW4.Shared.MultiplayerMenu.Pretend = Arg(a, 1) == "on";
+        }
+        return $"pretend multiplayer {DoW4.Shared.MultiplayerMenu.Pretend}; blocked {Battle.Blocked}";
+      case "mpmenu":
+        return DoW4.Shared.MultiplayerMenu.Describe();
       case "status":
       {
         var g = Battle.Game;
@@ -80,7 +90,7 @@ internal static class Bridge
           $"patches: {Hooks.Report.Count(r => r.StartsWith("ok"))} of {Hooks.Report.Count} in" +
             (Hooks.Report.Any(r => !r.StartsWith("ok")) ? "; problems: " + string.Join("; ", Hooks.Report.Where(r => !r.StartsWith("ok"))) : ""),
           $"particle module colours: {Modules.State} (config moduleColours {Colours.File.ModuleColours})",
-          $"battle: {(g == null ? "none" : g.IsMultiplayerGame ? "multiplayer" : "single player")}; blocked {Battle.Blocked} (multiplayer always stock); slots seen: {string.Join(", ", Battle.SeenSlots)}",
+          $"battle: {(g == null ? "none" : g.IsMultiplayerGame ? "multiplayer" : "single player")}; blocked {Battle.Blocked} (multiplayer stock unless the host's [Multiplayer] switch is on; pretend {DoW4.Shared.MultiplayerMenu.Pretend}); slots seen: {string.Join(", ", Battle.SeenSlots)}",
           $"weapons seen {Weapons.ByWeapon.Count}, effect GUIDs learned {Weapons.ByGuid.Count}, tracked instances {Recolour.Count}, recoloured assets {Recolour.Done.Count}",
           $"copies: {Clones.MaterialCopies} materials, {Clones.RampCopies} ramp textures",
           NecronGlow.Status(),

@@ -145,8 +145,23 @@ internal static partial class Studio
       }
     }
 
+    // A redeem that fails (unknown code, no connection) never reaches OnSchemeDownloaded, so its code used to wait there
+    // for the next scheme that did: a copy (SchemeCopy) or a squad look (SquadLooks) then got that code's decals and mod
+    // settings from the site. Now the code is good for RedeemWait only, and the mod's own OnSchemeDownloaded calls drop
+    // it first (ForgetRedeem).
+    const float RedeemWait = 120f;
+    static float _redeemingAt;
+
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSchemeSharingModuleViewModel), nameof(ArmyPainterSchemeSharingModuleViewModel.TryRedeemCode))]
-    static void Redeeming(ArmyPainterSchemeSharingModuleViewModel __instance) => _redeeming = (__instance.CodeToRedeem ?? "").Trim();
+    static void Redeeming(ArmyPainterSchemeSharingModuleViewModel __instance)
+    {
+      _redeeming = (__instance.CodeToRedeem ?? "").Trim();
+      _redeemingAt = UnityEngine.Time.unscaledTime;
+    }
+
+    /// <summary>No redeem waits any more: for the mod's own OnSchemeDownloaded calls (copies, squad looks), which are
+    /// not redeems.</summary>
+    internal static void ForgetRedeem() => _redeeming = null;
 
     /// <summary>A redeemed scheme arrived: its code's decals, if the site has any, go on it.</summary>
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.OnSchemeDownloaded))]
@@ -154,6 +169,11 @@ internal static partial class Studio
     {
       var code = _redeeming;
       _redeeming = null;
+      if (!string.IsNullOrEmpty(code) && UnityEngine.Time.unscaledTime - _redeemingAt > RedeemWait)
+      {
+        Plugin.Logger.LogInfo($"Decals: code {code} was redeemed over {RedeemWait:0} s ago (failed?): not laid on {__0?.Title}");
+        return;
+      }
       if (!Enabled || string.IsNullOrEmpty(code) || __0 == null || string.IsNullOrEmpty(__0.Identifier))
       {
         return;
