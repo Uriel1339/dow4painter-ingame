@@ -14,12 +14,15 @@ namespace DoW4Painter.InGame;
 /// site in a browser panel (WebView2) to browse schemes and upload your own. A code picked on the site goes straight
 /// into the game's Redeem box; a code you create in the game opens Upload with it filled in.
 /// Works only while the Painter's scheme sharing module is open: nothing runs in battles or multiplayer.
+/// 0.15.2 (Dec 22): no auto-update. Nexus Mods allows no files that connect to the internet unless the mod needs them, and
+/// an auto-updater doesn't count; dow4painter.com (codes, login, the panel) is what the mod is for
+/// and stays. RetireUpdater switches off and deletes the updater (DoW4Painter.Updater) of 0.4.0 to 0.15.1 installs.
 /// </summary>
 [BepInPlugin(Guid, "DoW4 Painter In-Game", Version)]
 public partial class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.15.1";
+  public const string Version = "0.15.2";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -32,6 +35,11 @@ public partial class Plugin : BasePlugin
   public override void Load()
   {
     Logger = Log;
+    var retired = RetireUpdater.Run(Paths.BepInExRootPath);
+    if (retired.Count > 0)
+    {
+      Logger.LogInfo("Old auto-updater retired (updates come from Nexus Mods now): " + string.Join("; ", retired));
+    }
     Folder = Path.GetDirectoryName(typeof(Plugin).Assembly.Location) ?? Paths.PluginPath;
     ConfigFile = Config;
     Cfg = new Settings(Config);
@@ -385,14 +393,14 @@ internal sealed class Settings
 #if DESK
     Desk = c.Bind("Studio", "CommissionDesk", true, "Commission desk (work in progress, dev builds only). Opened from the Studio panel's Mods section.");
 #endif
-    StructuresOnBattlefield = c.Bind("Studio", "StructuresOnBattlefield", true, "The Thunderhawk and the Drop Pod stand on the battlefield with the other units. Off: the game's own stage for them, 120 m away in the sky (Andreas, Dec 13: \"way away from the battlefield\").");
-    MoveRemForgePanel = c.Bind("Studio", "MoveRemForgePanel", true, "With Rem-Forge Mark VII installed: its helmet panel moves to the left of the Studio panel while the two would overlap (Andreas, Dec 13: \"its kinda in the way of studio\"). Off: it stays where Rem-Forge puts it.");
-    StudioOpenSections = c.Bind("Studio", "OpenSections", "", D("The Studio sections that are open (by title, comma separated); the panel remembers what you open. Empty: all closed (Andreas, Dec 13: \"opening the studio in collapsed view by default\").", null, Adv));
+    StructuresOnBattlefield = c.Bind("Studio", "StructuresOnBattlefield", true, "The Thunderhawk and the Drop Pod stand on the battlefield with the other units. Off: the game's own stage for them, 120 m away in the sky.");
+    MoveRemForgePanel = c.Bind("Studio", "MoveRemForgePanel", true, "With Rem-Forge Mark VII installed: its helmet panel moves to the left of the Studio panel while the two would overlap. Off: it stays where Rem-Forge puts it.");
+    StudioOpenSections = c.Bind("Studio", "OpenSections", "", D("The Studio sections that are open (by title, comma separated); the panel remembers what you open. Empty: all closed.", null, Adv));
     StudioHiddenSections = c.Bind("Studio", "HiddenSections", "", D("Studio sections you hid with Show sections (by title, comma separated).", null, Adv));
     FeatureDecals = c.Bind("Studio features", "Decals", true, D("The Studio's decal tools and the decal changes they save into schemes. Off (after a restart): no decal hooks at all, your schemes keep the game's own decals (Dan, Dec 10: switches in case the game gets its own version).", null, Restart));
     FeatureRiders = c.Bind("Studio features", "Riders", true, "Riders seated on their bikes and mounts in the Painter. Off: the game's own Painter pose.");
     FeatureDropPodDoors = c.Bind("Studio features", "DropPodDoors", true, "The Drop Pod's doors in the Painter (open or closed with the Studio). Off: the game's own model.");
-    DeselectAfterPaint = c.Bind("Studio", "DeselectAfterPaint", true, "After a style paints the selected parts, the selection and its highlight clear, so the paint shows (Andreas, Dec 11). Off: the parts stay selected for the next style.");
+    DeselectAfterPaint = c.Bind("Studio", "DeselectAfterPaint", true, "After a style paints the selected parts, the selection and its highlight clear, so the paint shows. Off: the parts stay selected for the next style.");
     DecalRing = c.Bind("Studio", "DecalRing", true, "The gold ring on the picked decal while the Studio's Decals section is open (the Ring button there switches it).");
     CloseUpDetail = c.Bind("Studio", "CloseUpDetail", 1f, D("Texture size of the unit on show in the Painter, times the game's (1 = the game's 4096 x 2048). 2 is an experiment: it bakes at 8192 x 4096 but currently breaks the textures (faceted shading, blotches), so leave it at 1.", new AcceptableValueRange<float>(1f, 2f), Adv));
     // Pixel bleed fixes (research 2026-12-20_pixel-bleed): Painter only, battles and multiplayer keep the game's bake.

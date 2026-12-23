@@ -61,7 +61,7 @@ internal static class BuildingGroups
   sealed class Made
   {
     internal Texture2D? Albedo, Emission;
-    internal readonly HashSet<IntPtr> Users = new();
+    internal readonly HashSet<IntPtr> Holders = new();
   }
 
   sealed class Job
@@ -156,7 +156,7 @@ internal static class BuildingGroups
     Given[m.Pointer] = (m, key, owner);
     if (Done.TryGetValue(key, out var made))
     {
-      made.Users.Add(m.Pointer);
+      made.Holders.Add(m.Pointer);
       Put(m, made, alb, emi);
       return;
     }
@@ -203,8 +203,8 @@ internal static class BuildingGroups
   {
     if (Done.TryGetValue(key, out var d))
     {
-      d.Users.Remove(mat);
-      if (d.Users.Count == 0)
+      d.Holders.Remove(mat);
+      if (d.Holders.Count == 0)
       {
         Free(key, d);
       }
@@ -343,15 +343,15 @@ internal static class BuildingGroups
         Given.Remove(ptr);
         continue;
       }
-      made.Users.Add(ptr);
+      made.Holders.Add(ptr);
       Put(m, made, job.Alb!, m.HasProperty(_emi) ? Original(m.GetTexture(_emi)) : null);
     }
-    if (made.Users.Count == 0)
+    if (made.Holders.Count == 0)
     {
       Free(job.Key, made);
     }
     var ms = (int)((Time.realtimeSinceStartup - w.Started) * 1000);
-    Tell($"{w.Name}: {line} ({ms} ms, {made.Users.Count} materials)");
+    Tell($"{w.Name}: {line} ({ms} ms, {made.Holders.Count} materials)");
   }
 
   static void Tell(string text)
@@ -370,7 +370,7 @@ internal static class BuildingGroups
 
   /// <summary>The last copies made, for the bridge.</summary>
   internal static string Report() =>
-    $"{Done.Count} copies ({Done.Values.Sum(d => d.Users.Count)} materials), {Jobs.Count} waiting, {Given.Count} materials given\n  "
+    $"{Done.Count} copies ({Done.Values.Sum(d => d.Holders.Count)} materials), {Jobs.Count} waiting, {Given.Count} materials given\n  "
     + string.Join("\n  ", Log.TakeLast(16));
 
   // ---- the copy

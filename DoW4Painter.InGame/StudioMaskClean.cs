@@ -487,7 +487,7 @@ internal static class MaskClean
     internal bool Busy;
     internal string Failed = "";
     // Model data that show the copy, with their own mask (back when the Painter closes).
-    internal readonly Dictionary<IntPtr, (ArmyPainterModelData Md, Texture2D Own)> Users = new();
+    internal readonly Dictionary<IntPtr, (ArmyPainterModelData Md, Texture2D Own)> Holders = new();
   }
 
   // By model name and mask size.
@@ -518,7 +518,7 @@ internal static class MaskClean
     {
       GameMasks[key] = g = new GameMask { Name = md.name, W = mask.width, H = mask.height };
     }
-    g.Users[md.Pointer] = (md, mask);
+    g.Holders[md.Pointer] = (md, mask);
     if (g.Clean != null && !g.Clean.WasCollected)
     {
       md._regionMaskTexture = g.Clean;
@@ -593,7 +593,7 @@ internal static class MaskClean
     g.At = at;
     g.To = to;
     SaveCache(key, g.W, g.H, sum, at, to);
-    var users = g.Users.Values.Where(u => u.Md != null && !u.Md.WasCollected && u.Own != null && !u.Own.WasCollected && u.Md._regionMaskTexture?.Pointer == u.Own.Pointer).ToList();
+    var users = g.Holders.Values.Where(u => u.Md != null && !u.Md.WasCollected && u.Own != null && !u.Own.WasCollected && u.Md._regionMaskTexture?.Pointer == u.Own.Pointer).ToList();
     if (!Bake.InPainter || !Plugin.Cfg.CleanGameMasks.Value || users.Count == 0)
     {
       Note($"{g.Name} {g.W}x{g.H} (game): {what}; shown next time (the Painter closed meanwhile)");
@@ -609,7 +609,7 @@ internal static class MaskClean
   static void Give(GameMask g, Texture2D clean)
   {
     g.Clean = clean;
-    foreach (var (md, own) in g.Users.Values)
+    foreach (var (md, own) in g.Holders.Values)
     {
       if (md != null && !md.WasCollected && own != null && md._regionMaskTexture?.Pointer == own.Pointer)
       {
@@ -648,14 +648,14 @@ internal static class MaskClean
     foreach (var g in GameMasks.Values)
     {
       var t = g.Clean;
-      foreach (var (md, own) in g.Users.Values)
+      foreach (var (md, own) in g.Holders.Values)
       {
         if (t != null && md != null && !md.WasCollected && own != null && !own.WasCollected && md._regionMaskTexture?.Pointer == t.Pointer)
         {
           md._regionMaskTexture = own;
         }
       }
-      g.Users.Clear();
+      g.Holders.Clear();
       g.Clean = null;
       if (t != null)
       {

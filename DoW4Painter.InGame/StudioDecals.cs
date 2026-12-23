@@ -289,7 +289,7 @@ internal static partial class Studio
         var own = t.DecalStyleIdentifier;
         t.DecalStyleIdentifier = OriginalStyle(t);
         t.CustomStencilPattern = OriginalStencil(t);
-        if (own.StartsWith(SymbolPrefix) && Working?.DecalValues is { } v && v._definedDecals is { } defined && Users(v, own) == 0)
+        if (own.StartsWith(SymbolPrefix) && Working?.DecalValues is { } v && v._definedDecals is { } defined && UseCount(v, own) == 0)
         {
           defined.Remove(own);
         }
@@ -381,10 +381,10 @@ internal static partial class Studio
 
     /// <summary>A place of the scheme still uses the type (any unit: a type used on another unit was removed while that
     /// unit's decal still named it).</summary>
-    static bool UsedElsewhere(string style) => Working?.DecalValues is not { } v || Users(v, style) > 0;
+    static bool UsedElsewhere(string style) => Working?.DecalValues is not { } v || UseCount(v, style) > 0;
 
     /// <summary>Places of the scheme (every unit type) using a decal type, <paramref name="except"/> left out.</summary>
-    internal static int Users(ArmyPainterSchemeDecalValues values, string style, ArmyPainterSerializedDecalTarget? except = null)
+    internal static int UseCount(ArmyPainterSchemeDecalValues values, string style, ArmyPainterSerializedDecalTarget? except = null)
     {
       var n = 0;
       if (values._archetypeDecalTargets is not { } byUnit)
@@ -427,13 +427,13 @@ internal static partial class Studio
         var key = n == 1 ? root : root + "_" + n;
         if (t != null && t.DecalStyleIdentifier == key)
         {
-          if (Users(values, key, t) == 0)
+          if (UseCount(values, key, t) == 0)
           {
             return key;
           }
           continue;
         }
-        if ((defined == null || !defined.ContainsKey(key)) && Users(values, key) == 0 && !DecalStore.Recorded(schemeId, key))
+        if ((defined == null || !defined.ContainsKey(key)) && UseCount(values, key) == 0 && !DecalStore.Recorded(schemeId, key))
         {
           return key;
         }
@@ -472,7 +472,7 @@ internal static partial class Studio
       {
         return null;
       }
-      others = Users(values, from, t);
+      others = UseCount(values, from, t);
       if (others == 0)
       {
         return from;
@@ -515,7 +515,7 @@ internal static partial class Studio
         }
         _linkedAt = Time.unscaledTime;
         _linked = AddBlocked == "" && At(Picked) is { } t && t.DecalStyleIdentifier.StartsWith(SymbolPrefix) && Working?.DecalValues is { } v
-          ? Users(v, t.DecalStyleIdentifier, t) : 0;
+          ? UseCount(v, t.DecalStyleIdentifier, t) : 0;
         return _linked;
       }
     }
@@ -539,7 +539,7 @@ internal static partial class Studio
       {
         return "This decal uses the army decal (its colours are the army's): \"Give this decal its own colours\" separates it";
       }
-      if (Users(values, t.DecalStyleIdentifier, t) == 0)
+      if (UseCount(values, t.DecalStyleIdentifier, t) == 0)
       {
         return "This decal isn't linked to another one";
       }
@@ -819,7 +819,7 @@ internal static partial class Studio
       var from = t.DecalStyleIdentifier;
       if (from == to)
       {
-        return $"Already linked to the copied decal ({Users(values, to, t)} other decal(s))";
+        return $"Already linked to the copied decal ({UseCount(values, to, t)} other decal(s))";
       }
       Changing(Picked);
       var archetype = Scene?._archetype?.Identifier ?? "";
@@ -834,7 +834,7 @@ internal static partial class Studio
       Plugin.Logger.LogInfo($"Decals: {archetype} {t.TargetIdentifier} linked from {from} to {to}");
       Rebake();
       DecalStore.RefreshSlots();
-      return $"Linked to {Users(values, to, t)} other decal(s) showing {_copied.Name}: a symbol or colour change reaches all of them (Unlink separates one)";
+      return $"Linked to {UseCount(values, to, t)} other decal(s) showing {_copied.Name}: a symbol or colour change reaches all of them (Unlink separates one)";
     }
 
     /// <summary>Paste on every decal of the scheme (all units) that shows the same symbol as the picked one.</summary>
@@ -2301,7 +2301,7 @@ internal static partial class Studio
       Rebake();
       DecalStore.RefreshSlots();
       return like == null ? $"Placed {Words(style)}; move, resize or turn it below"
-        : linked ? $"Linked copy placed: it shares the symbol and colours with {Users(w.DecalValues, made.DecalStyleIdentifier, made)} other decal(s)"
+        : linked ? $"Linked copy placed: it shares the symbol and colours with {UseCount(w.DecalValues, made.DecalStyleIdentifier, made)} other decal(s)"
         : "Copy placed, with colours of its own";
     }
 

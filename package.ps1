@@ -7,6 +7,10 @@
 # Run .\sync-freehand.ps1 first, so DoW4Painter.Freehand holds the source of that DLL.
 # DoW4 Scheme Picker (0.9.3, the lobby's Scheme column) ships inside too, from dow4-mods\SchemePicker\release (its own
 # Nexus mod for players without DoW4 Painter; BepInEx loads one copy when both are installed).
+# 0.15.2: no auto-updater (Nexus Mods allows no files that connect to the internet unless the mod needs them; the
+# dow4painter.com connection is what the mod is for and stays). Installs of 0.4.0 to 0.15.1 still have one: it fetches
+# the next GitHub release once through the notes' SHA-256 line, then the plugin retires it (RetireUpdater.cs). Keep that
+# line. Freehand and Scheme Picker come prebuilt: build them with -p:DebugType=none -p:DebugSymbols=false too.
 param(
   [string]$Notes = "",
   [string]$Freehand = (Join-Path $PSScriptRoot "..\..\dow4-mods\Freehand\release\DoW4Painter.Freehand.dll"),
@@ -21,15 +25,10 @@ if ($plugin.Matches[0].Groups[1].Value -ne $version) {
   throw "Plugin.cs says $($plugin.Matches[0].Groups[1].Value), the csproj says $version"
 }
 
-dotnet build $proj -c Release -p:SkipCopyToGame=true | Out-Host
+# No debug info: it carries this PC's build folder (the Windows user name) into the public DLLs (found Dec 22).
+dotnet build $proj -c Release -p:SkipCopyToGame=true -p:DebugType=none -p:DebugSymbols=false --no-incremental | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 $out = Join-Path $root "DoW4Painter.InGame\bin\Release\net6.0"
-# The auto-updater (BepInEx preloader patcher) ships with the same version.
-$updProj = Join-Path $root "DoW4Painter.Updater\DoW4Painter.Updater.csproj"
-$updVersion = ([xml](Get-Content $updProj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-if ($updVersion -ne $version) { throw "the updater csproj says $updVersion, the plugin $version" }
-dotnet build $updProj -c Release -p:SkipCopyToGame=true | Out-Host
-if ($LASTEXITCODE -ne 0) { throw "updater build failed" }
 
 $dist = Join-Path $root "dist"
 $stage = Join-Path $dist "stage"
@@ -43,6 +42,16 @@ Copy-Item $Freehand $target
 if (-not (Test-Path $SchemePicker)) { throw "no Scheme Picker DLL at $SchemePicker (copy the verified build to dow4-mods\SchemePicker\release first)" }
 Write-Host "Scheme Picker DLL: $((Get-Item $SchemePicker).LastWriteTime)"
 Copy-Item $SchemePicker $target
+# Nothing of this PC in our DLLs (Freehand and Scheme Picker come prebuilt: build them with -p:DebugType=none too), and no
+# update check (a GitHub address).
+foreach ($file in Get-ChildItem $target -Filter *.dll | Where-Object Name -notlike "*WebView2*") {
+  $bytes = [IO.File]::ReadAllBytes($file.FullName)
+  $ascii = [Text.Encoding]::ASCII.GetString($bytes)
+  $utf16 = [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1)
+  foreach ($s in @("\Users\", "/Users/", "OneDrive", "dow4-mods", $env:USERNAME, ($env:USERNAME -split ' ')[0], "api.github.com", "releases/latest")) {
+    if ($s -and ($ascii.Contains($s) -or $utf16.Contains($s))) { throw "$($file.Name) contains '$s' (debug info: rebuild it with -p:DebugType=none -p:DebugSymbols=false)" }
+  }
+}
 # The Studio's shaders (anime look, photo studio backgrounds): the AssetBundle built by shaders\build.sh, loaded from
 # next to the DLL (Studio.Anime).
 $shaders = Join-Path $root "shaders\bundles\dow4painter-shaders"
@@ -56,13 +65,16 @@ Copy-Item (Join-Path $root "package\LICENSE-WebView2.txt"), (Join-Path $root "pa
 # The Text tool's font credits and licences (OFL): the atlases are inside the Freehand DLL, the credits ship as a file too.
 Copy-Item (Join-Path $root "DoW4Painter.Freehand\fonts\FONT-CREDITS.txt") $target
 (Get-Content (Join-Path $root "package\README.txt") -Raw).Replace("{{VERSION}}", $version) | Set-Content (Join-Path $target "README.txt") -NoNewline
-$patchers = Join-Path $stage "BepInEx\patchers\DoW4Painter"
-New-Item -ItemType Directory -Force $patchers | Out-Null
-Copy-Item (Join-Path $root "DoW4Painter.Updater\bin\Release\net6.0\DoW4Painter.Updater.dll") $patchers
 
 $zip = Join-Path $dist "DoW4Painter-InGame-$version.zip"
 Remove-Item $zip -Force -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $stage "BepInEx") -DestinationPath $zip
+# The zip holds the plugin's folder only (no patchers: no updater).
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$check = [IO.Compression.ZipFile]::OpenRead($zip)
+try { $entries = @($check.Entries | ForEach-Object { $_.FullName.Replace('\', '/') } | Where-Object { -not $_.EndsWith("/") }) } finally { $check.Dispose() }
+$outside = @($entries | Where-Object { -not $_.StartsWith("BepInEx/plugins/DoW4Painter/") })
+if ($outside.Count -gt 0) { throw "the zip holds files outside BepInEx/plugins/DoW4Painter: $($outside -join ', ')" }
 $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 $dllHash = (Get-FileHash (Join-Path $target "DoW4Painter.InGame.dll") -Algorithm SHA256).Hash.ToLower()
 $freehandHash = (Get-FileHash (Join-Path $target "DoW4Painter.Freehand.dll") -Algorithm SHA256).Hash.ToLower()
@@ -76,7 +88,7 @@ $body += @"
 
 **Install:** extract the zip into the folder that contains ``DawnOfWar4.exe``. Updating: extract over the old version (your palette and settings stay).
 
-**Auto-update (0.4.0 and later):** before the game starts, the mod checks this page at most every 6 hours and installs a newer release, checked against the SHA-256 below. It only replaces its own files in ``BepInEx\plugins\DoW4Painter`` and ``BepInEx\patchers\DoW4Painter``. To turn it off, set ``AutoUpdate = false`` in ``BepInEx\config\com.dow4painter.updater.cfg``.
+**Updates:** from Nexus Mods or GitHub, by hand. $version has no auto-updater: at its first start it switches off and deletes the one 0.4.0 to 0.15.1 came with (``BepInEx\patchers\DoW4Painter``).
 
 **SHA-256**
 - ``DoW4Painter-InGame-$version.zip``: ``$zipHash``

@@ -266,6 +266,11 @@ Unblock-File -LiteralPath $tmp -ErrorAction SilentlyContinue
 $n = Copy-Zip $tmp $game 'BepInEx\'
 Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
 Say $(if ($DryRun) { "DoW4 Painter ${version}: $n files would be unpacked." } else { "DoW4 Painter $version unpacked into the game folder ($n files)." }) 'Green'
+# 0.15.2 and later have no auto-updater (Nexus Mods rules); the one of 0.4.0 to 0.15.1 goes (the mod also retires it).
+if (Test-Path -LiteralPath $patchers) {
+  if (-not $DryRun) { Remove-Item -LiteralPath $patchers -Recurse -Force -ErrorAction SilentlyContinue }
+  Say "Removed the old auto-updater ($patchers)."
+}
 
 # ---------------------------------------------------------------------------------------------------------------------
 # 5. Check
@@ -273,8 +278,7 @@ Say $(if ($DryRun) { "DoW4 Painter ${version}: $n files would be unpacked." } el
 $missing = @(
   (Join-Path $game 'winhttp.dll'),
   (Join-Path $game 'BepInEx\core\BepInEx.Unity.IL2CPP.dll'),
-  (Join-Path $plugins 'DoW4Painter.InGame.dll'),
-  (Join-Path $patchers 'DoW4Painter.Updater.dll')
+  (Join-Path $plugins 'DoW4Painter.InGame.dll')
 ) | Where-Object { -not (Test-Path -LiteralPath $_) }
 if ($missing -and -not $DryRun) {
   Stop-Installer ("These files are missing after the install: " + ($missing -join ', ') +
@@ -288,6 +292,6 @@ $steps = @('In the game, set the display mode to Borderless Window (the DoW4Pain
 if (-not $haveBepInEx) { $steps += 'The first start with BepInEx takes several minutes (a console window builds its files once). Let it finish.' }
 $steps += 'Open the Painter: next to Basic and Advanced there is a DoW4Painter.com tab, and the Studio panel on the right.'
 for ($i = 0; $i -lt $steps.Count; $i++) { Say "  $($i + 1). $($steps[$i])" }
-Say '  Updates install themselves from now on (the mod checks GitHub before the game starts).'
+Say '  Updates: run this helper again, or extract the new version from Nexus Mods over the old one.'
 Say "Help: https://dow4painter.com/mod/ (send $Log along if something doesn't work)."
 if (-not $NoPause) { Read-Host 'Press Enter to close' | Out-Null }
