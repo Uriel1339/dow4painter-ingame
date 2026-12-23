@@ -86,6 +86,28 @@ internal static class PatternLibrary
       lib._textures = list;
     }
   }
+  /// <summary>A pattern a bake is about to use, in its library. The patterns went in only when a style's surface type
+  /// list opened (Install), so a scheme shown or played before that baked them as nothing: the second colour's layer
+  /// found no texture (seen Dec 23). Free sizes as Ensure adds them.</summary>
+  internal static void Present(ArmyPainterResourceLibrary lib, string key)
+  {
+    var lookup = lib._textureLookupTable;
+    if (!Plugin.Cfg.PatternSurface.Value || lookup == null || lookup.ContainsKey(key) || Parse(key) == null)
+    {
+      return;
+    }
+    if (!lookup.ContainsKey(Prefix + DesignNames[0]))
+    {
+      Install();
+      if (!lookup.ContainsKey(Prefix + DesignNames[0]))
+      {
+        // Not among the libraries Install finds (made after it ran).
+        AddTo(lib);
+      }
+    }
+    Ensure(key);
+  }
+
   /// <summary>Adds the patterns to every resource library that doesn't have them yet.</summary>
   internal static void Install()
   {

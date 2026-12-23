@@ -19,12 +19,13 @@ namespace DoW4Painter.InGame;
 /// and stays. RetireUpdater switches off and deletes the updater (DoW4Painter.Updater) of 0.4.0 to 0.15.1 installs.
 /// 0.16.0 (Dec 23): Freehand 0.8.0 stencils; Mods in multiplayer rows in the game's Settings (MultiplayerSwitch, Shared/);
 /// God Machines 0.1.95 units and paint additions; Armoury pieces on squad looks; the CollectionDelete hook removed.
+/// 0.16.1 (Dec 23): patterns show in battles and fresh sessions (PatternPresent: the bake puts a used pattern in its library).
 /// </summary>
 [BepInPlugin(Guid, "DoW4 Painter In-Game", Version)]
 public partial class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.16.0";
+  public const string Version = "0.16.1";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -101,6 +102,14 @@ public partial class Plugin : BasePlugin
     {
       // Optional: without it the style editor keeps its own surface types.
       Logger.LogWarning("Pattern surface hook unavailable: " + e.Message);
+    }
+    try
+    {
+      harmony.PatchAll(typeof(PatternPresent));
+    }
+    catch (Exception e)
+    {
+      Logger.LogWarning("Pattern bake hook unavailable: " + e.Message);
     }
     try
     {
