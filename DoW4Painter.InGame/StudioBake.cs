@@ -235,6 +235,7 @@ internal static class Bake
     Studio.Parade.PainterClosed();
     // The game's own part masks back for everything outside the Painter.
     MaskClean.PainterClosed();
+    PatternSharp.PainterClosed();
   }
 
   /// <summary>Between the Painter scene's Show and Hide.</summary>
@@ -248,7 +249,7 @@ internal static class Bake
   // the Intercessor's LOD0 bake ran on another baker), but both read the same model data.
   static readonly HashSet<IntPtr> PainterModels = new();
 
-  static bool IsPainter(ArmyPainterModelBaker b) =>
+  internal static bool IsPainter(ArmyPainterModelBaker b) =>
     Painter.Contains(b.Pointer) || b._modelData is { } md && PainterModels.Contains(md.Pointer)
     // The scene's own bakers (as Freehand finds the Painter's bake): the one on show may have been allocated before the
     // Painter scene was shown (seen Dec 20), LOD0 and not a parade copy.

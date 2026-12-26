@@ -18,7 +18,7 @@ namespace DoW4Painter.InGame;
 /// </summary>
 internal static class PatternLibrary
 {
-  const int Size = 2048;
+  internal const int Size = 2048;
   const string Prefix = "dow4p_";
 
   internal static readonly string[] DesignNames = { "checks", "hazard", "stripes", "dots", "diamonds", "camo" };
@@ -276,9 +276,44 @@ internal static class PatternLibrary
     return on;
   }
 
+  /// <summary>Whether a point of a design takes the second colour, at any point (x, y in the design's pixels, wrapping
+  /// every Size): the same as On at whole pixels, so the sharp copies (PatternSharp) keep each design's layout.</summary>
+  internal static bool OnAt(string name, float x, float y, Func<float, float, float>? camo)
+  {
+    const float cell = Size / 8f;
+    x -= MathF.Floor(x / Size) * Size;
+    y -= MathF.Floor(y / Size) * Size;
+    switch (name)
+    {
+      case "checks":
+        return ((int)(x / cell) + (int)(y / cell)) % 2 == 1;
+      case "hazard":
+        return (int)((x + y) / cell) % 2 == 1;
+      case "stripes":
+        return (int)(x / cell) % 2 == 1;
+      case "dots":
+      {
+        float dx = x % cell - cell / 2f, dy = y % cell - cell / 2f;
+        return dx * dx + dy * dy < cell * cell * 0.09f;
+      }
+      case "diamonds":
+      {
+        var cx = x % cell - cell / 2f;
+        var cy = y % cell - cell / 2f;
+        var inside = MathF.Abs(cx) + MathF.Abs(cy) < cell / 2f;
+        var odd = ((int)(x / cell) + (int)(y / cell)) % 2 == 1;
+        return inside == odd;
+      }
+      case "camo":
+        return camo!(x / Size, y / Size) > 0.52f;
+      default:
+        return false;
+    }
+  }
+
   /// <summary>Seamless blotchy noise over the texture (u, v in 0..1): value noise on a wrapping lattice, two octaves.
-  /// The same seed every time, so tiles match the texture.</summary>
-  static Func<float, float, float> Camo()
+  /// The same seed every time, so tiles match the texture. Reads only after it is made (safe on worker threads).</summary>
+  internal static Func<float, float, float> Camo()
   {
     var rng = new System.Random(4040);
     float[] Lattice(int n)

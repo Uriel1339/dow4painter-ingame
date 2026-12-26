@@ -326,26 +326,37 @@ internal sealed class VfxPart : Part
   // Switches that turn on a glow whose colour is built into the effect (Necron scarab buff: GlowEnabled): off while
   // recoloured, since the glow can't take the colour.
   readonly List<int> _glowOff;
+  // Dec 26 (Andreas: "remaining fire after initial shot is still red"): colour textures of a flamer's effect. The burning
+  // on targets draws an orange flame sheet (Fire_Texture) times its gradient; flamer colours get a recoloured copy.
+  readonly List<(int Id, Texture Stock)> _maps;
 
   internal VfxPart(VisualEffect ve, List<(int, Vector4)> vectors, List<(int, Vector3)> vectors3, List<(int, GradSnap)> gradients,
-    List<int>? glowOff = null)
+    List<int>? glowOff = null, List<(int, Texture)>? maps = null)
   {
     _ve = ve;
     _vectors = vectors;
     _vectors3 = vectors3;
     _gradients = gradients;
     _glowOff = glowOff ?? new List<int>();
+    _maps = maps ?? new List<(int, Texture)>();
   }
 
   internal override bool Alive => Live(_ve);
 
   internal override string What => _glowOff.Count > 0 && _vectors.Count + _vectors3.Count + _gradients.Count == 0
     ? "VFX Graph (built-in green glow off)"
-    : $"VFX Graph ({_vectors.Count + _vectors3.Count} colours, {_gradients.Count} gradients)";
+    : $"VFX Graph ({_vectors.Count + _vectors3.Count} colours, {_gradients.Count} gradients{(_maps.Count > 0 ? $", {_maps.Count} textures" : "")})";
 
   internal override void Set(Target? t, float minSat)
   {
     var on = t != null && Colours.File.VfxGraph;
+    foreach (var (id, stock) in _maps)
+    {
+      if (stock != null && !stock.WasCollected)
+      {
+        _ve.SetTexture(id, on && Colours.File.RampTextures && Clones.IsFlame(t!) ? Clones.Map(stock, t!, minSat) ?? stock : stock);
+      }
+    }
     foreach (var (id, stock) in _vectors)
     {
       var c = new Color(stock.x, stock.y, stock.z, stock.w);

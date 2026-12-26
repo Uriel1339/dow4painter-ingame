@@ -90,13 +90,14 @@ internal static class PatternSize
     PatternLibrary.Ensure(__instance?.Pattern);
   }
 
-  /// <summary>Free sizes stay out of the picker's tiles (the slider sets them).</summary>
+  /// <summary>Free sizes stay out of the picker's tiles (the slider sets them), and so do the sharp copies the bake
+  /// uses (PatternSharp).</summary>
   internal static void Filter(ArmyPainterPatternPickerProperty picker)
   {
     var list = picker?.Patterns;
     for (var i = (list?.Count ?? 0) - 1; i >= 0; i--)
     {
-      if (list![i]?.Pattern?.Contains('@') == true)
+      if (list![i]?.Pattern is { } name && (name.Contains('@') || name.StartsWith("dow4ps_")))
       {
         list.RemoveAt(i);
       }

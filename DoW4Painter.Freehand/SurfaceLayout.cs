@@ -42,6 +42,40 @@ internal sealed class SurfaceLayout
   public readonly List<Piece> Pieces = new();
   public double Ms;
   internal static int ArapRounds = 8, CgSteps = 80;
+  /// <summary>A piece or panel of more triangles than this isn't unfolded before it is cut at every crease: each try takes
+  /// seconds and never came out even (God Machines' Gargant's leg, Dec 26: pieces of 26311 and 24071 triangles).</summary>
+  internal static int HugeTriangles = 10000;
+  /// <summary>Layouts of more triangles than this are worked out on several threads.</summary>
+  const int ManyTriangles = 2000;
+  /// <summary>Solvers of more rows than this multiply on several threads.</summary>
+  const int ManyRows = 20000;
+
+  /// <summary>How one layout is worked out: how long it may take, on how many threads, and when to stop.</summary>
+  internal sealed class Run
+  {
+    public double LimitMs = 15000;
+    public int Threads = Math.Max(1, Environment.ProcessorCount - 1);
+    /// <summary>Its threads give way to the game's.</summary>
+    public bool Background;
+    public CancellationToken Stop;
+    public readonly System.Diagnostics.Stopwatch Watch = System.Diagnostics.Stopwatch.StartNew();
+
+    public void Check()
+    {
+      Stop.ThrowIfCancellationRequested();
+      if (Watch.Elapsed.TotalMilliseconds > LimitMs)
+      {
+        throw new TooLongException($"not laid flat within {LimitMs / 1000:0.#} s");
+      }
+    }
+  }
+
+  /// <summary>A layout given up after Run.LimitMs.</summary>
+  internal sealed class TooLongException : Exception
+  {
+    public TooLongException(string message) : base(message) { }
+  }
+
   /// <summary>Unfolded from the rest pose (the same in every pose) rather than the pose on show.</summary>
   public bool FromRest;
 
@@ -76,11 +110,13 @@ internal sealed class SurfaceLayout
   /// <summary>
   /// Lays out the triangles <paramref name="tris"/> (vertex indices, 3 per triangle). <paramref name="shape"/>: the
   /// positions unfolded (the rest pose when known, else the pose on show); <paramref name="posed"/>: the pose on show
-  /// (the size in the world, and which way is up and out); <paramref name="up"/>: the model's up there.
+  /// (the size in the world, and which way is up and out); <paramref name="up"/>: the model's up there. Throws
+  /// TooLongException after the run's LimitMs, OperationCanceledException when it is stopped. Works on any thread.
   /// </summary>
-  internal static SurfaceLayout Build(V3[] shape, V3[] posed, int[] tris, V3 up)
+  internal static SurfaceLayout Build(V3[] shape, V3[] posed, int[] tris, V3 up, Run? run = null)
   {
-    var watch = System.Diagnostics.Stopwatch.StartNew();
+    run ??= new Run();
+    var began = run.Watch.Elapsed;
     var lay = new SurfaceLayout { Corner = new V2[tris.Length], PieceOf = new int[tris.Length / 3], FromRest = !ReferenceEquals(shape, posed) };
     var nt = tris.Length / 3;
     if (nt == 0)
@@ -149,25 +185,111 @@ internal sealed class SurfaceLayout
       list.Add(t);
     }
     // Biggest pieces first (their numbers stay the same from one fill to the next).
-    foreach (var group in groups.Values.OrderByDescending(g => g.Count).ThenBy(g => g[0]))
+    var ordered = groups.Values.OrderByDescending(g => g.Count).ThenBy(g => g[0]).ToList();
+    var pieces = new Piece[ordered.Count];
+    void One(int pi)
     {
-      var pi = lay.Pieces.Count;
-      var piece = LayPiece(group, tris, tw, weldPos, shape, posed, up, lay.Corner);
-      lay.Pieces.Add(piece);
-      foreach (var t in group)
+      run.Check();
+      pieces[pi] = LayPiece(run, ordered[pi], tris, tw, weldPos, shape, posed, up, lay.Corner);
+      foreach (var t in ordered[pi])
       {
         lay.PieceOf[t] = pi;
       }
     }
-    lay.Ms = watch.Elapsed.TotalMilliseconds;
+    // Many triangles: several pieces at a time (each writes its own triangles only; nothing of the game's is touched).
+    if (nt > ManyTriangles)
+    {
+      InParallel(run, ordered.Count, One);
+    }
+    else
+    {
+      for (var pi = 0; pi < ordered.Count; pi++)
+      {
+        One(pi);
+      }
+    }
+    lay.Pieces.AddRange(pieces);
+    lay.Ms = (run.Watch.Elapsed - began).TotalMilliseconds;
     return lay;
+  }
+
+  /// <summary><paramref name="one"/> for 0 to count - 1 on the run's threads, the first ones first; its first exception is
+  /// thrown as it was.</summary>
+  static void InParallel(Run run, int count, Action<int> one)
+  {
+    var next = -1;
+    Exception? failed = null;
+    void Work()
+    {
+      while (failed == null && Interlocked.Increment(ref next) is var i && i < count)
+      {
+        try
+        {
+          one(i);
+        }
+        catch (Exception e)
+        {
+          Interlocked.CompareExchange(ref failed, e, null);
+        }
+      }
+    }
+    var others = new Task[Math.Clamp(run.Threads - 1, 0, count - 1)];
+    for (var k = 0; k < others.Length; k++)
+    {
+      others[k] = Task.Run(run.Background ? () => GivingWay(Work) : Work);
+    }
+    Work();
+    Task.WaitAll(others);
+    if (failed != null)
+    {
+      System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed).Throw();
+    }
+  }
+
+  /// <summary>Work on this pool thread at a lower priority than the game's threads.</summary>
+  internal static void GivingWay(Action work)
+  {
+    var thread = Thread.CurrentThread;
+    var was = thread.Priority;
+    thread.Priority = ThreadPriority.BelowNormal;
+    try
+    {
+      work();
+    }
+    finally
+    {
+      thread.Priority = was;
+    }
+  }
+
+  /// <summary>0 to <paramref name="n"/> in one go, or (over ManyRows) in blocks on several threads; each number's work must
+  /// stand on its own, so the result is the same either way.</summary>
+  static void InBlocks(Run run, int n, Action<int, int> block)
+  {
+    if (n <= ManyRows)
+    {
+      block(0, n);
+      return;
+    }
+    const int blocks = 64;
+    InParallel(run, blocks, b => block((int)((long)n * b / blocks), (int)((long)n * (b + 1) / blocks)));
+  }
+
+  /// <summary>Hashes an edge's key (one vertex in each half). A long's own hash is one half XOR the other, nearly the same
+  /// for all edges between vertices numbered close together: the Gargant's hull (263354 triangles in one piece) spent over
+  /// 40 s looking edges up.</summary>
+  sealed class EdgeHash : IEqualityComparer<long>
+  {
+    public static readonly EdgeHash It = new();
+    public bool Equals(long a, long b) => a == b;
+    public int GetHashCode(long key) => (int)(((ulong)key * 0x9E3779B97F4A7C15UL) >> 32);
   }
 
   static float Area(V3 a, V3 b, V3 c) => V3.Cross(b - a, c - a).Length() / 2;
 
   /// <summary>One piece: unfolded (disc, band or bit), turned upright, centred, its lower edge found; its corners go
   /// into <paramref name="corner"/>.</summary>
-  static Piece LayPiece(List<int> group, int[] tris, int[] tw, List<int> weldPos, V3[] shape, V3[] posed, V3 up, V2[] corner)
+  static Piece LayPiece(Run run, List<int> group, int[] tris, int[] tw, List<int> weldPos, V3[] shape, V3[] posed, V3 up, V2[] corner)
   {
     var piece = new Piece { Triangles = group.Count };
     // Local vertices (welded) of the piece.
@@ -206,7 +328,7 @@ internal sealed class SurfaceLayout
     piece.Area = (float)aPosed;
     var scale = aShape > 1e-20 ? (float)Math.Sqrt(aPosed / aShape) : 1f;
     // Edges: boundary edges (used once) make the piece's rims.
-    var edgeUse = new Dictionary<long, int>();
+    var edgeUse = new Dictionary<long, int>(EdgeHash.It);
     long EdgeKey(int a, int b) => a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
     for (var g = 0; g < group.Count; g++)
     {
@@ -249,6 +371,7 @@ internal sealed class SurfaceLayout
       how = "laid flat (a small piece)";
     }
     var charted = false;
+    var huge = CreaseDegrees > 0 && group.Count > HugeTriangles;
     if (kind == Kind.Disc)
     {
       if (loops.Count == 0)
@@ -257,11 +380,11 @@ internal sealed class SurfaceLayout
         Planar(sp, uv);
         how = "laid flat (closed piece)";
       }
-      else
+      else if (!huge)
       {
         Planar(sp, uv);
-        var lscm = Lscm(sp, lt, uv);
-        Arap(sp, lt, uv, ArapRounds);
+        var lscm = Lscm(run, sp, lt, uv);
+        Arap(run, sp, lt, uv, ArapRounds);
         how = $"unfolded ({lscm})";
       }
       // Folds (Dec 23: checks smeared where a greave's shell turns into its knee plate and round its rims, stretch
@@ -269,12 +392,12 @@ internal sealed class SurfaceLayout
       // gentler ones only where a panel still doesn't; each panel is unfolded on its own and set beside the panels
       // laid already along the creases they share, so squares stay square on every panel and the rows run on over
       // the creases.
-      if (CreaseDegrees > 0 && group.Count >= 6 && (loops.Count == 0 || !Even(Distortion(sp, lt, uv))))
+      if (CreaseDegrees > 0 && group.Count >= 6 && (huge || loops.Count == 0 || !Even(Distortion(sp, lt, uv))))
       {
-        var charts = SplitCharts(sp, lt, Enumerable.Range(0, group.Count).ToList(), 0);
-        if (charts.Count > 1)
+        var charts = SplitCharts(run, sp, lt, Enumerable.Range(0, group.Count).ToList(), 0);
+        if (charts.Count > 1 || huge)
         {
-          how = UnfoldCharts(sp, lt, charts, tc);
+          how = UnfoldCharts(run, sp, lt, charts, tc);
           for (var k = 0; k < tc.Length; k++)
           {
             tc[k] *= scale;
@@ -401,10 +524,11 @@ internal sealed class SurfaceLayout
   /// <summary>
   /// The triangles <paramref name="tris"/> cut into panels at creases over Creases[level] (joined across every shared
   /// edge whose crease is gentler); a panel that doesn't unfold evenly on its own is cut again at the next crease, down
-  /// to CreaseDegrees. Panels of under 6 triangles are kept whole.
+  /// to CreaseDegrees. Panels of under 6 triangles are kept whole; those over HugeTriangles are cut again untried.
   /// </summary>
-  static List<Chart> SplitCharts(V3[] p, int[] lt, List<int> tris, int level)
+  static List<Chart> SplitCharts(Run run, V3[] p, int[] lt, List<int> tris, int level)
   {
+    run.Check();
     var result = new List<Chart>();
     var limit = MathF.Cos(Creases[level] * MathF.PI / 180f);
     var inSet = new HashSet<int>(tris);
@@ -438,18 +562,24 @@ internal sealed class SurfaceLayout
     if (parts.Count == 1 && deeper)
     {
       // No crease this sharp: unfolded as it was, so straight on to the next.
-      return SplitCharts(p, lt, tris, level + 1);
+      return SplitCharts(run, p, lt, tris, level + 1);
     }
     foreach (var part in parts)
     {
-      var chart = UnfoldChart(p, lt, part, out var dist);
+      if (deeper && part.Count > HugeTriangles)
+      {
+        result.AddRange(SplitCharts(run, p, lt, part, level + 1));
+        continue;
+      }
+      run.Check();
+      var chart = UnfoldChart(run, p, lt, part, out var dist);
       if (part.Count < 6 || !deeper || Even(dist))
       {
         result.Add(chart);
       }
       else
       {
-        result.AddRange(SplitCharts(p, lt, part, level + 1));
+        result.AddRange(SplitCharts(run, p, lt, part, level + 1));
       }
     }
     return result;
@@ -459,7 +589,7 @@ internal sealed class SurfaceLayout
   /// or -1.</summary>
   static Dictionary<long, (int A, int B)> EdgeTriangles(int[] lt, IEnumerable<int> tris)
   {
-    var edges = new Dictionary<long, (int, int)>();
+    var edges = new Dictionary<long, (int, int)>(EdgeHash.It);
     foreach (var t in tris)
     {
       for (var k = 0; k < 3; k++)
@@ -474,7 +604,7 @@ internal sealed class SurfaceLayout
 
   /// <summary>A panel unfolded on its own (LSCM + ARAP; one or two triangles: laid flat), as seen from the side its
   /// triangles face, and how evenly.</summary>
-  static Chart UnfoldChart(V3[] p, int[] lt, List<int> tris, out (float Mean, float Worst) dist)
+  static Chart UnfoldChart(Run run, V3[] p, int[] lt, List<int> tris, out (float Mean, float Worst) dist)
   {
     var chart = new Chart { Tris = tris };
     var local = new Dictionary<int, int>();
@@ -509,12 +639,12 @@ internal sealed class SurfaceLayout
       Planar(cp, cuv);
       if (tris.Count > 2)
       {
-        var said = Lscm(cp, clt, cuv);
+        var said = Lscm(run, cp, clt, cuv);
         if (said.StartsWith("LSCM ") && int.TryParse(said.Split(' ')[1], out var n))
         {
           chart.Steps = n;
         }
-        Arap(cp, clt, cuv, ArapRounds);
+        Arap(run, cp, clt, cuv, ArapRounds);
       }
     }
     // Counter-clockwise as the triangles face: a panel laid mirrored is turned over.
@@ -545,7 +675,7 @@ internal sealed class SurfaceLayout
   /// sharing the most crease length with those laid already, turned and moved so its corners on those creases fit
   /// theirs best (never mirrored). Returns how it went.
   /// </summary>
-  static string UnfoldCharts(V3[] p, int[] lt, List<Chart> charts, V2[] tc)
+  static string UnfoldCharts(Run run, V3[] p, int[] lt, List<Chart> charts, V2[] tc)
   {
     var nt = lt.Length / 3;
     var count = charts.Count;
@@ -558,6 +688,7 @@ internal sealed class SurfaceLayout
       }
     }
     // The creases between panels: per pair of panels, the length they share.
+    // (One panel at a time was compared with every pair and every panel before: 33 s for 3198 panels, Dec 26.)
     var shared = new Dictionary<(int, int), float>();
     foreach (var (a, b) in EdgeTriangles(lt, Enumerable.Range(0, nt)).Values)
     {
@@ -582,39 +713,63 @@ internal sealed class SurfaceLayout
       int ca = Math.Min(chartOf[a], chartOf[b]), cb = Math.Max(chartOf[a], chartOf[b]);
       shared[(ca, cb)] = shared.TryGetValue((ca, cb), out var had) ? had + len : len;
     }
-    var laid = new bool[count];
-    float SharedWithLaid(int c)
+    // Per panel its neighbours over creases, and per vertex the panels that have it (both in the order found, so sums
+    // come out the same each time).
+    var beside = new List<(int Other, float Len)>[count];
+    var having = new Dictionary<int, List<int>>();
+    for (var c = 0; c < count; c++)
     {
-      var s = 0f;
-      foreach (var ((a, b), len) in shared)
+      beside[c] = new List<(int, float)>();
+      foreach (var v in charts[c].At.Keys)
       {
-        if ((a == c && laid[b]) || (b == c && laid[a]))
-        {
-          s += len;
-        }
+        (having.TryGetValue(v, out var l) ? l : having[v] = new List<int>()).Add(c);
       }
-      return s;
+    }
+    foreach (var ((a, b), len) in shared)
+    {
+      beside[a].Add((b, len));
+      beside[b].Add((a, len));
+    }
+    var laid = new bool[count];
+    // Per panel the crease length it shares with those laid, kept up as each is laid.
+    var withLaid = new float[count];
+    void Lay(int c)
+    {
+      laid[c] = true;
+      foreach (var (other, _) in beside[c])
+      {
+        var s = 0f;
+        foreach (var (o, len) in beside[other])
+        {
+          if (laid[o])
+          {
+            s += len;
+          }
+        }
+        withLaid[other] = s;
+      }
     }
     var first = Enumerable.Range(0, count).OrderByDescending(c => charts[c].Area).First();
-    laid[first] = true;
+    Lay(first);
     var joined = 0;
     for (var round = 1; round < count; round++)
     {
+      run.Check();
       // The panel with the most crease length on those laid (else the biggest left: it keeps its own place).
       var next = -1;
       var best = 0f;
       for (var c = 0; c < count; c++)
       {
-        if (!laid[c] && SharedWithLaid(c) is var s && s > best)
+        if (!laid[c] && withLaid[c] > best)
         {
-          best = s;
+          best = withLaid[c];
           next = c;
         }
       }
       if (next < 0)
       {
         next = Enumerable.Range(0, count).Where(c => !laid[c]).OrderByDescending(c => charts[c].Area).First();
-        laid[next] = true;
+        Lay(next);
         continue;
       }
       // Its corners on those creases, where it has them and where the panels laid have them.
@@ -625,11 +780,11 @@ internal sealed class SurfaceLayout
       {
         var sum = V2.Zero;
         var n = 0;
-        for (var c = 0; c < count; c++)
+        foreach (var c in having[v])
         {
-          if (laid[c] && charts[c].At.TryGetValue(v, out var w))
+          if (laid[c])
           {
-            sum += w;
+            sum += charts[c].At[v];
             n++;
           }
         }
@@ -660,7 +815,7 @@ internal sealed class SurfaceLayout
         }
         joined++;
       }
-      laid[next] = true;
+      Lay(next);
     }
     // The panels as one mesh again, each with its own copies of the vertices on its creases, and those copies tied
     // together: the stronger the gentler the crease. One pass of ARAP then shares out what the cuts left: a little
@@ -718,7 +873,7 @@ internal sealed class SurfaceLayout
     var tied = cuv.ToArray();
     if (ties.Count > 0)
     {
-      Arap(cp.ToArray(), clt, tied, ArapRounds, ties.Select(x => (x.Key.Item1, x.Key.Item2, x.Value)).ToList());
+      Arap(run, cp.ToArray(), clt, tied, ArapRounds, ties.Select(x => (x.Key.Item1, x.Key.Item2, x.Value)).ToList());
     }
     for (var k = 0; k < lt.Length; k++)
     {
@@ -741,7 +896,7 @@ internal sealed class SurfaceLayout
       (next.TryGetValue(a, out var la) ? la : next[a] = new List<int>()).Add(b);
       (next.TryGetValue(b, out var lb) ? lb : next[b] = new List<int>()).Add(a);
     }
-    var used = new HashSet<long>();
+    var used = new HashSet<long>(EdgeHash.It);
     var loops = new List<List<int>>();
     foreach (var start in next.Keys.OrderBy(k => k))
     {
@@ -1127,7 +1282,7 @@ internal sealed class SurfaceLayout
   /// (Cauchy-Riemann), two corners far apart pinned; solved by conjugate gradients on the least squares (CGLS) from
   /// the start given in <paramref name="uv"/>. Returns a line on how it went.
   /// </summary>
-  static string Lscm(V3[] p, int[] lt, V2[] uv)
+  static string Lscm(Run run, V3[] p, int[] lt, V2[] uv)
   {
     var n = p.Length;
     var nt = lt.Length / 3;
@@ -1214,9 +1369,9 @@ internal sealed class SurfaceLayout
     {
       colNorm[j] = colNorm[j] > 1e-30 ? 1 / Math.Sqrt(colNorm[j]) : 0;
     }
-    void Mul(double[] x, double[] y)
+    void Mul(double[] x, double[] y) => InBlocks(run, rows, (from, to) =>
     {
-      for (var r = 0; r < rows; r++)
+      for (var r = from; r < to; r++)
       {
         double sum = 0;
         for (var k = 0; k < cnt[r]; k++)
@@ -1226,9 +1381,57 @@ internal sealed class SurfaceLayout
         }
         y[r] = sum;
       }
+    });
+    // Many rows: the entries by column too (each column's in row order, so its sum comes out the same), for MulT on
+    // several threads.
+    var colStart = Array.Empty<int>();
+    var colRow = Array.Empty<int>();
+    var colVal = Array.Empty<double>();
+    if (rows > ManyRows)
+    {
+      colStart = new int[m + 1];
+      for (var r = 0; r < rows; r++)
+      {
+        for (var k = 0; k < cnt[r]; k++)
+        {
+          colStart[colIdx[r * 6 + k] + 1]++;
+        }
+      }
+      for (var j = 0; j < m; j++)
+      {
+        colStart[j + 1] += colStart[j];
+      }
+      var fill = (int[])colStart.Clone();
+      colRow = new int[colStart[m]];
+      colVal = new double[colStart[m]];
+      for (var r = 0; r < rows; r++)
+      {
+        for (var k = 0; k < cnt[r]; k++)
+        {
+          var j = colIdx[r * 6 + k];
+          colRow[fill[j]] = r;
+          colVal[fill[j]++] = val[r * 6 + k] * colNorm[j];
+        }
+      }
     }
     void MulT(double[] y, double[] x)
     {
+      if (colStart.Length > 0)
+      {
+        InBlocks(run, m, (from, to) =>
+        {
+          for (var j = from; j < to; j++)
+          {
+            double sum = 0;
+            for (var k = colStart[j]; k < colStart[j + 1]; k++)
+            {
+              sum += colVal[k] * y[colRow[k]];
+            }
+            x[j] = sum;
+          }
+        });
+        return;
+      }
       Array.Clear(x);
       for (var r = 0; r < rows; r++)
       {
@@ -1270,6 +1473,10 @@ internal sealed class SurfaceLayout
     var maxIt = Math.Clamp(4 * (int)Math.Sqrt(n) * 10, 200, 3000);
     for (; it < maxIt && gamma > gamma0 * 1e-14 && gamma > 1e-40; it++)
     {
+      if ((it & 15) == 0)
+      {
+        run.Check();
+      }
       Mul(pv, q);
       var qq = Dot(q, q);
       if (qq <= 1e-60)
@@ -1336,7 +1543,7 @@ internal sealed class SurfaceLayout
   /// onto the layout, then the layout that fits all those turns best (cotangent weights, conjugate gradients from the
   /// layout so far). Squares on a dome then keep their size better than conformal alone.
   /// </summary>
-  static void Arap(V3[] p, int[] lt, V2[] uv, int rounds, List<(int I, int J, float W)>? ties = null)
+  static void Arap(Run run, V3[] p, int[] lt, V2[] uv, int rounds, List<(int I, int J, float W)>? ties = null)
   {
     var n = p.Length;
     var nt = lt.Length / 3;
@@ -1392,6 +1599,7 @@ internal sealed class SurfaceLayout
     }
     for (var round = 0; round < rounds; round++)
     {
+      run.Check();
       // Local: the best turn per triangle.
       for (var t = 0; t < nt; t++)
       {
@@ -1430,8 +1638,8 @@ internal sealed class SurfaceLayout
           by[j] -= w * ry;
         }
       }
-      Cg(diag, nbIdx, nbVal, bx, xu, CgSteps);
-      Cg(diag, nbIdx, nbVal, by, xv, CgSteps);
+      Cg(run, diag, nbIdx, nbVal, bx, xu, CgSteps);
+      Cg(run, diag, nbIdx, nbVal, by, xv, CgSteps);
     }
     for (var i = 0; i < n; i++)
     {
@@ -1440,16 +1648,16 @@ internal sealed class SurfaceLayout
   }
 
   /// <summary>Conjugate gradients (Jacobi preconditioned) on the Laplacian L x = b from x as it is.</summary>
-  static void Cg(double[] diag, int[][] nbIdx, double[][] nbVal, double[] b, double[] x, int maxIt)
+  static void Cg(Run run, double[] diag, int[][] nbIdx, double[][] nbVal, double[] b, double[] x, int maxIt)
   {
     var n = x.Length;
     var r = new double[n];
     var zv = new double[n];
     var pv = new double[n];
     var ap = new double[n];
-    void Lx(double[] v, double[] o)
+    void Lx(double[] v, double[] o) => InBlocks(run, n, (from, to) =>
     {
-      for (var i = 0; i < n; i++)
+      for (var i = from; i < to; i++)
       {
         var s = diag[i] * v[i];
         var ix = nbIdx[i];
@@ -1460,7 +1668,7 @@ internal sealed class SurfaceLayout
         }
         o[i] = s;
       }
-    }
+    });
     Lx(x, r);
     for (var i = 0; i < n; i++)
     {

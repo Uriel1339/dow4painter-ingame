@@ -18,7 +18,10 @@ namespace DoW4Painter.InGame;
 /// {"v":1,"units":{"spm_intercessor":{"order":"fixed","looks":["&lt;scheme id&gt;",...]}}}. The base itself is look 1.
 /// Andreas's rules (Dec 21): looks per unit type; In order or Random is the scheme creator's switch per unit type (In
 /// order by default); the sergeant is in the rotation like any member; one code carries every look ("army" code, the
-/// site's extras kind "squad").
+/// site's extras kind "squad"). Dec 25 (a player: "Can we also force for the sergeant to always have different shoulders?";
+/// Andreas: the same picker as the Armoury's "Apply clicks to"): each look can be for the whole unit (default), its
+/// troopers or its sergeants (Unit.Roles). A model whose role has looks of its own takes only those; otherwise the
+/// whole-unit looks (the base when none is left).
 /// In battle each model of a unit type with looks gets one look when it spawns (ModelInstance.RefreshID) and keeps it:
 /// the game calls RefreshID again on living models, and every later call gets the same pick. In order: a new model takes
 /// the look its squad's living members have least of (a reinforcement refills the lost one); each new squad starts one
@@ -36,6 +39,33 @@ public static class SquadLooks
   {
     public string Order { get; set; } = "fixed";
     public List<string> Looks { get; set; } = new();
+    /// <summary>Dec 25: per scheme id (the base or a look) "troopers" or "sergeants"; missing = the whole unit. Older
+    /// versions of the mod ignore it (every look for everyone).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? Roles { get; set; }
+  }
+
+  internal const string Troopers = "troopers", Sergeants = "sergeants";
+
+  /// <summary>A sergeant's model (its identifier, "spm_infiltratsgt_boltcarbine"), as the Armoury tells them.</summary>
+  static readonly System.Text.RegularExpressions.Regex SergeantName = new("sgt(_|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+  internal static bool IsSergeant(string identifier) => SergeantName.IsMatch(identifier ?? "");
+
+  static string RoleOf(Unit? u, string id) => u?.Roles != null && u.Roles.TryGetValue(id, out var r) && (r == Troopers || r == Sergeants) ? r : "";
+
+  /// <summary>The looks (indexes into keys or ids) a model of this role may take: its role's own looks if it has any,
+  /// else the whole-unit looks, else the base alone.</summary>
+  static int[] Pool(string[] roles, bool sergeant)
+  {
+    var mine = sergeant ? Sergeants : Troopers;
+    var own = Enumerable.Range(0, roles.Length).Where(i => roles[i] == mine).ToArray();
+    if (own.Length > 0)
+    {
+      return own;
+    }
+    var all = Enumerable.Range(0, roles.Length).Where(i => roles[i] == "").ToArray();
+    return all.Length > 0 ? all : new[] { 0 };
   }
 
   internal sealed class Record
@@ -220,6 +250,8 @@ public static class SquadLooks
   sealed class Plan
   {
     public FactionSchemeID[] Keys = Array.Empty<FactionSchemeID>();
+    /// <summary>Per key: "" (whole unit), "troopers" or "sergeants".</summary>
+    public string[] Roles = Array.Empty<string>();
     public bool Random;
     public string Base = "";
   }
@@ -345,16 +377,17 @@ public static class SquadLooks
       return key;
     }
     var n = plan.Keys.Length;
+    var pool = Pool(plan.Roles, IsSergeant(identifier));
     int index;
     int? squad = null;
     if (plan.Random)
     {
-      index = (int)(Mix(_seed ^ (uint)entity) % (uint)n);
+      index = pool[(int)(Mix(_seed ^ (uint)entity) % (uint)pool.Length)];
     }
     else
     {
       squad = SquadOf(entity);
-      index = squad is { } u ? InOrder(entity, u, came, arch, n) : Next(came, arch) % n;
+      index = squad is { } u ? InOrder(entity, u, came, arch, n, pool) : pool[Next(came, arch) % pool.Length];
     }
     var look = plan.Keys[index];
     Picks[entity] = (came, index, look);
@@ -380,8 +413,9 @@ public static class SquadLooks
     return c;
   }
 
-  /// <summary>The look the squad's living members have least of, counting from the squad's start on a tie.</summary>
-  static int InOrder(int entity, int squad, int came, string arch, int n)
+  /// <summary>The look of the pool (the model's role's) the squad's living members have least of, counting from the
+  /// squad's start on a tie.</summary>
+  static int InOrder(int entity, int squad, int came, string arch, int n, int[] pool)
   {
     if (!SquadStart.TryGetValue(squad, out var start))
     {
@@ -399,10 +433,11 @@ public static class SquadLooks
         }
       }
     }
-    var best = start;
-    for (var k = 0; k < n; k++)
+    var first = start % pool.Length;
+    var best = pool[first];
+    for (var k = 0; k < pool.Length; k++)
     {
-      var i = (start + k) % n;
+      var i = pool[(first + k) % pool.Length];
       if (counts[i] < counts[best])
       {
         best = i;
@@ -480,12 +515,14 @@ public static class SquadLooks
       && Read(id) is { } r && r.Units.TryGetValue(arch, out var unit))
     {
       var keys = new List<FactionSchemeID> { key };
+      var roles = new List<string> { RoleOf(unit, id) };
       foreach (var look in unit.Looks)
       {
         var fs = svc.GetSchemeIdentifier(look);
         if (fs.Index >= 0 && svc.GetCustomScheme(look) != null)
         {
           keys.Add(fs);
+          roles.Add(RoleOf(unit, look));
         }
         else
         {
@@ -494,8 +531,9 @@ public static class SquadLooks
       }
       if (keys.Count > 1)
       {
-        plan = new Plan { Keys = keys.ToArray(), Random = unit.Order == "random", Base = id };
-        Plugin.Logger.LogInfo($"Squad looks: {d.Title} ({id}), {arch}: {keys.Count} looks, {(plan.Random ? "random" : "in order")}");
+        plan = new Plan { Keys = keys.ToArray(), Roles = roles.ToArray(), Random = unit.Order == "random", Base = id };
+        var split = roles.Any(r => r != "") ? $" (roles {string.Join(",", roles.Select(r => r == "" ? "unit" : r))})" : "";
+        Plugin.Logger.LogInfo($"Squad looks: {d.Title} ({id}), {arch}: {keys.Count} looks, {(plan.Random ? "random" : "in order")}{split}");
       }
     }
     Plans[k] = plan;
@@ -636,6 +674,55 @@ public static class SquadLooks
 
   internal static string OrderLabel => Ids(out _, out var u) != null && u?.Order == "random" ? "Random" : "In order";
 
+  /// <summary>Dec 25: the button naming who the look on show is for.</summary>
+  internal static string RoleLabel
+  {
+    get
+    {
+      if (Ids(out _, out var u) is not { } ids || ids.Count < 2)
+      {
+        return "For: whole unit";
+      }
+      var r = RoleOf(u, ids[Math.Clamp(_shown, 0, ids.Count - 1)]);
+      return r == Sergeants ? "For: sergeants" : r == Troopers ? "For: troopers" : "For: whole unit";
+    }
+  }
+
+  /// <summary>Dec 25: the look on show goes to the whole unit, then its troopers, then its sergeants.</summary>
+  internal static void ToggleRole()
+  {
+    if (Ids(out var baseId, out var unit) is not { } ids || baseId == null)
+    {
+      return;
+    }
+    if (unit == null || unit.Looks.Count == 0)
+    {
+      StudioPanel.Say("Make a look first (+ New look)");
+      return;
+    }
+    var r = Read(baseId)!;
+    var u = r.Units[Arch];
+    var id = ids[Math.Clamp(_shown, 0, ids.Count - 1)];
+    var next = RoleOf(u, id) switch { "" => Troopers, Troopers => Sergeants, _ => "" };
+    u.Roles ??= new();
+    if (next == "")
+    {
+      u.Roles.Remove(id);
+    }
+    else
+    {
+      u.Roles[id] = next;
+    }
+    if (u.Roles.Count == 0)
+    {
+      u.Roles = null;
+    }
+    Write(baseId, r);
+    StudioPanel.Say(next == Sergeants ? $"Look {_shown + 1} is for sergeants: sergeants take only sergeant looks"
+      : next == Troopers ? $"Look {_shown + 1} is for troopers: sergeants won't wear it"
+      : $"Look {_shown + 1} is for the whole unit");
+  }
+
   /// <summary>"Look 2 of 3 of Blood Ravens, Intercessor" while a look is on show, else null.</summary>
   internal static string? LookOnShow(out string back)
   {
@@ -772,6 +859,10 @@ public static class SquadLooks
     var id = ids[_shown];
     var r = Read(baseId)!;
     r.Units[Arch].Looks.Remove(id);
+    if (r.Units[Arch].Roles is { } roles && roles.Remove(id) && roles.Count == 0)
+    {
+      r.Units[Arch].Roles = null;
+    }
     Write(baseId, r);
     _shown--;
     // A look-only scheme no base lists any more goes back into your scheme list (else nothing would reach it).
@@ -825,7 +916,21 @@ public static class SquadLooks
     }
     var n = Math.Max(5, ids.Count);
     var seed = (uint)Environment.TickCount;
-    var order = Enumerable.Range(0, n).Select(i => unit?.Order == "random" ? ids[(int)(Mix(seed ^ (uint)i) % (uint)ids.Count)] : ids[i % ids.Count]).ToList();
+    // Dec 25: with roles, the first copy stands in for the sergeant, the rest for troopers (each from its role's pool).
+    var roles = ids.Select(id => RoleOf(unit, id)).ToArray();
+    var sgt = Pool(roles, true);
+    var trp = Pool(roles, false);
+    var split = roles.Any(r => r != "");
+    var order = Enumerable.Range(0, n).Select(i =>
+    {
+      var pool = split ? (i == 0 ? sgt : trp) : Enumerable.Range(0, ids.Count).ToArray();
+      var k = split && i > 0 ? i - 1 : i;
+      return ids[unit?.Order == "random" ? pool[(int)(Mix(seed ^ (uint)i) % (uint)pool.Length)] : pool[k % pool.Length]];
+    }).ToList();
+    if (split)
+    {
+      StudioPanel.Say("Squad preview: the first copy wears the sergeant's look");
+    }
     var home = SchemeExtras.Current ?? baseId;
     Studio.Parade.Squad(order, home);
     _preview = (home, Arch);
@@ -1377,6 +1482,10 @@ public static class SquadLooks
       case "order":
         ToggleOrder();
         return OrderLabel;
+      case "role":
+        // role: the "For:" button (whole unit, troopers, sergeants), Dec 25
+        ToggleRole();
+        return RoleLabel + " | " + Line;
       case "preview":
         Preview();
         return "ok";

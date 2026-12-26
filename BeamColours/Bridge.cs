@@ -128,7 +128,7 @@ internal static class Bridge
         var which = Arg(a, 2).ToLowerInvariant();
         var cats = which == "all"
           ? Enum.GetValues(typeof(Category)).Cast<Category>().ToArray()
-          : new[] { Enum.TryParse<Category>(which, true, out var one) ? one : throw new ArgumentException("category: beam, projectile, muzzle, impact or all") };
+          : new[] { Enum.TryParse<Category>(which, true, out var one) ? one : throw new ArgumentException("category: beam, projectile, muzzle, impact, flame or all") };
         var value = Arg(a, 3);
         foreach (var c in cats)
         {
@@ -198,6 +198,20 @@ internal static class Bridge
           .ToList();
         return $"{rows.Count} tracked:\n" + string.Join("\n", rows);
       }
+      case "seen":
+        // Round 19 (flamer fire): seen on|off|clear, or seen [text] for the noted effects.
+        if (Arg(a, 1) is "on" or "off")
+        {
+          Seen.On = Arg(a, 1) == "on";
+          return "seen " + Arg(a, 1);
+        }
+        return Seen.List(Arg(a, 1));
+      case "dump":
+        return Seen.Dump(Arg(a, 1));
+      case "scan":
+        return Seen.Scan(Arg(a, 1));
+      case "find":
+        return Seen.Find(Arg(a, 1));
       case "patches":
         return string.Join("\n", Hooks.Report);
       case "selftest":

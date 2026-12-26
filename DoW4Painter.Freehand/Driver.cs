@@ -25,6 +25,8 @@ internal class Driver : MonoBehaviour
     Guard(SelfTest.Tick);
     // Before the brush: whether the Text tool's box has the keyboard.
     Guard(TextTool.Tick);
+    // Big zones' surface layouts from the worker thread, and the stamps that waited for them.
+    Guard(StampRecords.Tick);
     Guard(Brush.Tick);
     Guard(EditGuard.Tick);
     if (Time.unscaledTime >= _nextWatch)
@@ -33,6 +35,8 @@ internal class Driver : MonoBehaviour
       Guard(Watch);
     }
   }
+
+  void OnApplicationQuit() => StampRecords.StopLayouts();
 
   void LateUpdate()
   {

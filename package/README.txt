@@ -38,6 +38,23 @@ MORE FOR THE PAINTER (0.6.0)
   AI army a scheme. Settings: BepInEx\config\com.dow4painter.schemepicker.cfg.
 
 
+NEW IN 0.17.0
+
+- Multiplayer: other players see the decals you moved, resized or added, the same as without the mod. On by default;
+  Settings > Game > Multiplayer & Co-op turns it off (see WHAT IT DOESN'T TOUCH below). Not tested with two players yet.
+- God Machines 0.2.0: the new Ork Gargant with its own parts and decal places. All God Machines units are at the
+  bottom of the unit list.
+- Alpha Squig (Orks) in the Painter.
+- Squad looks: each look can be for the whole unit, only its troopers or only its sergeants.
+- Poster shots: every unit of your army as a picture with a transparent background, ready for the poster maker on
+  dow4painter.com.
+- Freehand 0.9.0: works on the Gargant, and stencils on very large units are laid flat across the plates ("Laid" button:
+  auto, surface, flat). The stylus and mouse side button functions are gone; the slider and [ ] - = still work.
+- Beam Colours: flamers have a colour of their own.
+- Scheme Picker 0.4.0: Random army (faction, hero and scheme) in single-player skirmishes; the "Invite friend" box
+  on the home menu is no longer squeezed.
+
+
 NEW IN 0.16.0
 
 - Freehand 0.8.0, Stencil (K, or Stencil on the brush bar): stamp flames, lightning, wings, teeth, a heart and more
@@ -49,8 +66,9 @@ NEW IN 0.16.0
   clans) and by purpose (flames, skulls, numbers, squad markings...), with pictures and a search box. Decals with
   two or three colour zones get Colour 2 and Colour 3 buttons. The Fire Lords flame can be stamped without the fist.
 - Mods in multiplayer, at your own risk: tick boxes in Settings > Game > Multiplayer & Co-op turn the Painter's looks
-  (decals, Freehand paint, scheme extras) and Beam Colours on in multiplayer battles. Only you see them; other players
-  see the game's own. Off until you tick them; the first tick asks. After the game closes in a multiplayer battle
+  (Freehand paint, scheme extras, squad looks) and Beam Colours on in multiplayer battles. Only you see them; other
+  players see the game's own. Off until you tick them; the first tick asks. Moved decals have their own box, see
+  WHAT IT DOESN'T TOUCH below. After the game closes in a multiplayer battle
   with a box ticked, that mod stays off for the next session.
 - God Machines 0.1.95: the Painter knows all eight of its units, and scheme codes made before 0.1.95 no longer say
   "Your paint changed too" because of the colours God Machines adds.
@@ -239,10 +257,14 @@ Steam sign-in shares your Steam ID with dow4painter.com, as Steam's sign-in page
 WHAT IT DOESN'T TOUCH
 
 The mod works in the Army Painter and the skirmish lobby. It changes no units, rules, multiplayer
-or save files, and doesn't talk to the game's servers. Multiplayer battles stay as the game draws them
-unless you tick a box in Settings > Game > Multiplayer & Co-op (then only your screen changes). The only change in a battle is the scheme a
+or save files, and doesn't talk to the game's servers. The only change in a battle is the scheme a
 skirmish AI army wears, when you picked one for it. My Palette only adds styles to the scheme open
 in the Painter.
+In multiplayer, other players see the decals you moved, resized or added, as they do without the mod.
+The game's makers haven't said whether that is allowed. To turn it off, untick "Other players see your
+moved decals" in Settings > Game > Multiplayer & Co-op before you join a lobby; then nobody sees them in
+multiplayer, you included. The mod's other looks stay off in multiplayer until you tick the Painter's box
+there, and then only you see them.
 Modding is not allowed by the game's EULA. That applies to every BepInEx mod. Use at your own risk.
 A game update can break the mod until a new version is out.
 

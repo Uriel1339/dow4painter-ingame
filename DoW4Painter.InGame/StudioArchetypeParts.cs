@@ -105,17 +105,14 @@ internal static class ArchetypeParts
   /// in the mask (fewer parts to paint on the Titan), each one joins the style lists of its nearest Knight part in the
   /// Titan's own data: base colours and Advanced styles alike. Only while none of those parts is in any list yet: once
   /// one is (filled here, or painted by the player), the data is left alone. Returns a note for the log, "" if nothing.
+  /// Units copied from another donor (the Gargant and Stompas from the Gorkanaut, the Astraeus from the Repulsor, the
+  /// Megalith from the Monolith) have no part table here: the parts their copied base colours name count as the donor's,
+  /// and only parts no style names at all are filled (Dec 26).
   /// </summary>
   internal static string Fill(Assets.Code.ArmyPainter.Serialization.ArmyPainterArchetypeData data, string archetype, HashSet<int> modelParts, string[] materialNames)
   {
-    if (Studio.Titans.DonorOf(archetype) is not { } donor || Of(donor) is not { } known)
+    if (Studio.Titans.DonorOf(archetype) is not { } donor)
     {
-      return "";
-    }
-    var extra = modelParts.Where(p => p > 0 && !known.Contains(p)).ToList();
-    if (extra.Count == 0)
-    {
-      Once(archetype, $"all {modelParts.Count} parts of its masks are parts the {donor} has too: its styles reach them");
       return "";
     }
     var lists = new List<Il2CppSystem.Collections.Generic.List<UnityEngine.Vector2Int>>();
@@ -127,6 +124,8 @@ internal static class ArchetypeParts
         lists.Add(l);
       }
     }
+    var known = Of(donor) ?? Named(lists);
+    var named = Of(donor) == null;
     var advanced = data.AdvancedTargets;
     for (var i = 0; advanced != null && i < advanced.Count; i++)
     {
@@ -134,6 +133,19 @@ internal static class ArchetypeParts
       {
         lists.Add(l);
       }
+    }
+    if (known.Count == 0)
+    {
+      Once(archetype, "no base colours in its data to take styles from");
+      return "";
+    }
+    var listed = named ? Named(lists) : known;
+    var extra = modelParts.Where(p => p > 0 && !listed.Contains(p)).ToList();
+    if (extra.Count == 0)
+    {
+      Once(archetype, named ? $"all {modelParts.Count} parts of its masks have a style already"
+        : $"all {modelParts.Count} parts of its masks are parts the {donor} has too: its styles reach them");
+      return "";
     }
     var extraSet = new HashSet<int>(extra);
     foreach (var l in lists)
@@ -174,6 +186,20 @@ internal static class ArchetypeParts
       }
     }
     return added == 0 ? "" : $"{mapped.Count} of its {extra.Count} parts the {donor} lacks take the styles of the nearest {donor} part ({added} list entries: {string.Join(" ", mapped)})";
+  }
+
+  /// <summary>Every part the style lists name.</summary>
+  static HashSet<int> Named(List<Il2CppSystem.Collections.Generic.List<UnityEngine.Vector2Int>> lists)
+  {
+    var parts = new HashSet<int>();
+    foreach (var l in lists)
+    {
+      for (var i = 0; i < l.Count; i++)
+      {
+        parts.Add(l[i].x * 32 + l[i].y);
+      }
+    }
+    return parts;
   }
 
   static readonly HashSet<string> Told = new();

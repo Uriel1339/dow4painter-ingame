@@ -130,8 +130,9 @@ internal static partial class MultiplayerMenu
       // A tick box like the group's own rows (the game's On/Off buttons are for other groups and read badly here).
       // The window lists a group's rows last first (its own three show in reverse), so each new row goes to the front
       // and the order runs down (Painter, Beam Effects, Armoury under the game's rows), whichever of the two decides.
+      // No tooltip (Dec 26): the game would look up "tooltip_setting_<key>_title" and show that key as the text.
       var setting = new BoolSetting(key, false, SettingCategory.Game, SettingSubCategory.MultiplayerCoop, -Order(s),
-        BoolSettingType.BinaryCheck, true, "", null);
+        BoolSettingType.BinaryCheck, false, "", null);
       Hold(setting, get);
       group.AddSetting(setting);
       BinaryCheckSettingViewModel? view = null;
@@ -174,13 +175,15 @@ internal static partial class MultiplayerMenu
 
   static string Name(Row row)
   {
-    var name = Str(row.Section, "title") + " mod in multiplayer";
+    var name = Str(row.Section, "name") is { Length: > 0 } own ? own : Str(row.Section, "title") + " mod in multiplayer";
     return Note(row.Section) != "" ? name + " <color=#F27366>(off this session)</color>" : name;
   }
 
   static string Content(Row row)
   {
-    var text = Str(row.Section, "about") + "\n\n" + Warning;
+    // The section's own warning (may be empty), or the common one for a mod from before Dec 26.
+    var warning = row.Section.ContainsKey("warning") ? Str(row.Section, "warning") : Warning;
+    var text = Str(row.Section, "about") + (warning == "" ? "" : "\n\n" + warning);
     return Note(row.Section) is { Length: > 0 } note ? $"<color=#F27366>{note}</color>\n\n{text}" : text;
   }
 
@@ -241,7 +244,7 @@ internal static partial class MultiplayerMenu
       _log?.LogInfo($"Mods in multiplayer: {Str(s, "title")} off");
       return;
     }
-    if (Accepted())
+    if (Accepted() || s.TryGetValue("ask", out var ask) && ask is false)
     {
       set(true);
       row.Got = true;

@@ -1045,6 +1045,149 @@ internal static partial class Studio
       }
     }
 
+    /// <summary>The poster page the Poster shots open (Dec 25: built on the site, not live yet).</summary>
+    internal const string PosterPage = "https://dow4painter.com/poster/";
+
+    /// <summary>
+    /// Poster shots (Andreas, Dec 25: the poster maker "has everything we need", next is getting it into the game): every
+    /// unit of the army on show, one after the other, in the scheme on show, as transparent PNGs (the Photo studio's
+    /// Transparent background: over black and over white) into one new folder, Pictures\DoW4 Painter\Poster &lt;scheme&gt;
+    /// &lt;time&gt;; then the folder and the poster page open. Buildings are left out. The background and the unit on show come
+    /// back afterwards. Stop ends it at the next unit.
+    /// </summary>
+    internal static void PosterShots()
+    {
+      if (Busy || Painter == null || Scene == null)
+      {
+        StudioPanel.Say(Painter == null ? "Open the Painter first." : "Wait for the running job, or press Stop.");
+        return;
+      }
+      Driver.Instance?.StartCoroutine(PosterRun());
+    }
+
+    static IEnumerator PosterRun()
+    {
+      Begin("Poster shots…");
+      var home = CurrentArchetype;
+      var background = PhotoStudio.BackgroundName;
+      var title = Painter?.SelectedPreset?.SchemeData?.Title ?? "Scheme";
+      var bad = Path.GetInvalidFileNameChars();
+      var safe = new string(title.Select(ch => bad.Contains(ch) ? '_' : ch).ToArray()).Trim();
+      var folder = Path.Combine(Photo.Folder, $"Poster {(safe == "" ? "Scheme" : safe)} {DateTime.Now:yyyy-MM-dd HH-mm-ss}");
+      var saved = 0;
+      var failed = 0;
+      try
+      {
+        Directory.CreateDirectory(folder);
+        PhotoStudio.UseBackground("Transparent");
+        // Dec 25 in game: the unit already on show came out empty (alpha 0 everywhere) after 0.6 s; the others were fine
+        yield return new WaitForSecondsRealtime(1.5f);
+        var units = Roster().Where(e => !e.Structure && e.Archetype != "").ToList();
+        for (var i = 0; i < units.Count && !_cancel && Painter != null; i++)
+        {
+          var e = units[i];
+          Activity = $"Poster shots: {i + 1} of {units.Count} ({SquadLooks.UnitName(e.Archetype)})…";
+          if (CurrentArchetype != e.Archetype)
+          {
+            yield return GoTo(e.Archetype, null);
+          }
+          if (_cancel || CurrentArchetype != e.Archetype)
+          {
+            failed++;
+            continue;
+          }
+          yield return ArmouryOn();
+          // the fill pass and the backdrop's hiding catch up with the new unit (PhotoStudio.Tick runs twice a second)
+          yield return new WaitForSecondsRealtime(0.6f);
+          PhotoStudio.Refresh();
+          yield return null;
+          var png = PosterPng();
+          if (png != null && png.Length < EmptyPng)
+          {
+            // nothing drawn yet (an empty 2560x1440 picture is about 64 KB, a unit 450 KB and up): one more try
+            yield return new WaitForSecondsRealtime(1f);
+            png = PosterPng();
+          }
+          if (png == null || png.Length < EmptyPng)
+          {
+            failed++;
+            continue;
+          }
+          // the Painter's own unit name ("Assault Intercessor"), the archetype's as the fallback
+          var name = new string((e.Name != "" ? e.Name : SquadLooks.UnitName(e.Archetype)).Select(ch => bad.Contains(ch) ? '_' : ch).ToArray()).Trim();
+          File.WriteAllBytes(Path.Combine(folder, $"{i + 1:00} {name}.png"), png);
+          saved++;
+        }
+      }
+      finally
+      {
+        PhotoStudio.UseBackground(background);
+        End(saved == 0 ? "Poster shots: no picture could be made" : $"Poster shots: {saved} transparent pictures in Pictures\\DoW4 Painter\\{Path.GetFileName(folder)}{(failed > 0 ? $" ({failed} skipped)" : "")}");
+      }
+      if (home != "" && CurrentArchetype != home)
+      {
+        yield return GoTo(home, null);
+      }
+      if (saved > 0)
+      {
+        try
+        {
+          System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+          Plugin.Logger.LogInfo("Poster shots: folder not opened: " + ex.Message);
+        }
+        Native.OpenInBrowser(PosterPage);
+      }
+    }
+
+    /// <summary>Below this many bytes a poster picture holds no unit (an empty full-screen PNG is about 64 KB).</summary>
+    const int EmptyPng = 120_000;
+
+    /// <summary>The unit on show over black and over white: a PNG with alpha (PhotoStudio.TransparentPng), or null.</summary>
+    static byte[]? PosterPng()
+    {
+      var scene = Scene;
+      if (scene == null)
+      {
+        return null;
+      }
+      var temp = Path.Combine(Path.GetTempPath(), "DoW4Painter");
+      Directory.CreateDirectory(temp);
+      var wasOff = Vignettes.Hidden;
+      Vignettes.Hide();
+      var n = 0;
+      try
+      {
+        return PhotoStudio.TransparentPng(() =>
+        {
+          var tmp = "poster-" + DateTime.Now.Ticks + "-" + n++;
+          var tex = scene.CaptureScreenShotNoFraming(Screen.width, Screen.height, tmp, temp);
+          try
+          {
+            File.Delete(Path.Combine(temp, tmp + ".png"));
+          }
+          catch (Exception)
+          {
+          }
+          return tex;
+        });
+      }
+      catch (Exception ex)
+      {
+        Plugin.Logger.LogWarning("Poster shots: " + ex.Message);
+        return null;
+      }
+      finally
+      {
+        if (!wasOff)
+        {
+          Vignettes.Show();
+        }
+      }
+    }
+
     /// <summary>A unit in the Painter's list, known without loading it.</summary>
     internal sealed class Entry
     {

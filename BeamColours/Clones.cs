@@ -18,6 +18,8 @@ internal static class Clones
     internal string Reason = "";
     internal readonly List<(int Id, string Name)> Colours = new();
     internal readonly List<(int Id, string Name)> Ramps = new();
+    /// <summary>Round 19: colour maps (main, base or flipbook textures); recoloured for flamer colours only.</summary>
+    internal readonly List<(int Id, string Name)> Maps = new();
     internal float MaxSat;
   }
 
@@ -27,6 +29,13 @@ internal static class Clones
   static readonly Dictionary<IntPtr, (Texture Tex, Color32[]? Pixels)> Pixels = new();
   static readonly List<Object> Owned = new();
   static bool _full;
+  /// <summary>Round 19 (flamer fire on targets, Dec 26): the big fire is an orange fire texture under a white tint, so
+  /// none of its colours count. Set while a flamer's effect is captured: materials with a colour map count too, and a
+  /// flamer colour recolours those maps (a copy per texture and colour, at most MaxMapSide pixels a side).</summary>
+  internal static bool FlameCapture;
+  const int MaxMapSide = 1024;
+  const int MaxMapCopies = 48;
+  static int _maps;
 
   internal static int MaterialCopies => Owned.Count(o => o.TryCast<Material>() != null);
 
@@ -75,6 +84,10 @@ internal static class Clones
           {
             plan.Ramps.Add((id, name));
           }
+          else if (ColourMap(name))
+          {
+            plan.Maps.Add((id, name));
+          }
           break;
         case ShaderPropertyType.Float:
         case ShaderPropertyType.Range:
@@ -98,8 +111,25 @@ internal static class Clones
   internal static bool MayRecolour(Material m, float sat)
   {
     var plan = PlanOf(m);
-    return plan.Reason == "" && (plan.MaxSat >= sat || (Colours.File.RampTextures && plan.Ramps.Count > 0));
+    return plan.Reason == "" && (plan.MaxSat >= sat || (Colours.File.RampTextures && (plan.Ramps.Count > 0 || FlameCapture && plan.Maps.Count > 0)));
   }
+
+  /// <summary>A texture property that holds colour (not normals, noise, masks, distortion or flow).</summary>
+  internal static bool ColourMap(string name)
+  {
+    var n = name.ToLowerInvariant();
+    if (n.Contains("normal") || n.Contains("bump") || n.Contains("noise") || n.Contains("mask") || n.Contains("distort")
+      || n.Contains("flow") || n.Contains("dissolve") || n.Contains("erosion") || n.Contains("depth") || n.Contains("height")
+      || n.Contains("lut") || n.Contains("cube") || n.Contains("camera") || n.Contains("shadow") || n.Contains("light"))
+    {
+      return false;
+    }
+    return n.Contains("main") || n.Contains("base") || n.Contains("albedo") || n.Contains("color") || n.Contains("colour")
+      || n.Contains("flipbook") || n.Contains("diffuse") || n.Contains("emiss") || n.Contains("fire") || n.Contains("flame")
+      || n == "_tex" || n == "_texture";
+  }
+
+  internal static bool IsFlame(Target t) => t.Key.Contains(".Flame=", StringComparison.Ordinal);
 
   /// <summary>The recoloured copy of a material for a colour (the material itself when nothing in it changes).</summary>
   internal static Material? Get(Material src, Target t, float minSat)
@@ -141,6 +171,20 @@ internal static class Clones
         {
           copy ??= NewCopy(src, t);
           copy.SetTexture(id, ramp);
+          changed.Add($"{name} ({tex!.name})");
+        }
+      }
+    }
+    if (Colours.File.RampTextures && plan.Maps.Count > 0 && IsFlame(t))
+    {
+      foreach (var (id, name) in plan.Maps)
+      {
+        var tex = src.GetTexture(id);
+        var map = tex != null ? Map(tex, t, minSat) : null;
+        if (map != null)
+        {
+          copy ??= NewCopy(src, t);
+          copy.SetTexture(id, map);
           changed.Add($"{name} ({tex!.name})");
         }
       }
@@ -193,7 +237,7 @@ internal static class Clones
     {
       return null; // HDR ramps would lose range through an 8-bit read
     }
-    var px = Read(tex);
+    var px = Read(tex, tex.width, tex.height);
     if (px == null)
     {
       return null;
@@ -229,17 +273,85 @@ internal static class Clones
     return copy;
   }
 
+  /// <summary>A recoloured, downscaled (MaxMapSide) copy of a colour map for a flamer colour, or null when nothing in it
+  /// changes (a grey fire texture tinted by its particle colour is already handled by the colour parts).</summary>
+  internal static Texture2D? Map(Texture tex, Target t, float minSat)
+  {
+    var key = (tex.Pointer, $"map/{t.Key}/{minSat:0.###}");
+    if (Ramps.TryGetValue(key, out var done) && (done == null || !done.WasCollected))
+    {
+      return done;
+    }
+    if (_full)
+    {
+      return null;
+    }
+    Ramps[key] = null;
+    if (_maps >= MaxMapCopies || tex.TryCast<Texture2D>() is not { } tex2 || tex.width > 8192 || tex.height > 8192 || Recolour.SkipName(tex.name))
+    {
+      return null;
+    }
+    var format = tex2.format.ToString();
+    if (format.Contains("Half") || format.Contains("Float") || format.Contains("BC6H"))
+    {
+      return null;
+    }
+    var scale = Math.Min(1f, (float)MaxMapSide / Math.Max(tex.width, tex.height));
+    int w = Math.Max(1, (int)(tex.width * scale)), h = Math.Max(1, (int)(tex.height * scale));
+    var px = Read(tex, w, h);
+    if (px == null)
+    {
+      return null;
+    }
+    var srgb = tex.isDataSRGB;
+    var outPx = new Color32[px.Length];
+    var changed = 0;
+    for (var i = 0; i < px.Length; i++)
+    {
+      var c = px[i];
+      if (c.a == 0)
+      {
+        outPx[i] = c;
+        continue;
+      }
+      var n = Hue.Apply(new Color(c.r / 255f, c.g / 255f, c.b / 255f, c.a / 255f), t, minSat);
+      var o = new Color32(To8(n.r), To8(n.g), To8(n.b), c.a);
+      if (o.r != c.r || o.g != c.g || o.b != c.b)
+      {
+        changed++;
+      }
+      outPx[i] = o;
+    }
+    if (changed < px.Length / 200)
+    {
+      return null;
+    }
+    var copy = new Texture2D(w, h, TextureFormat.RGBA32, true, !srgb)
+    {
+      name = $"{tex.name} (Beam Colours {t.Key})",
+      wrapMode = tex.wrapMode,
+      filterMode = tex.filterMode,
+    };
+    copy.hideFlags = HideFlags.DontUnloadUnusedAsset;
+    copy.SetPixels32(outPx);
+    copy.Apply(true, true);
+    Keep(copy);
+    _maps++;
+    Ramps[key] = copy;
+    Host.Logger.LogInfo($"Beam Colours: colour map copy of {tex.name} ({tex.width}x{tex.height} -> {w}x{h}, {changed * 100 / px.Length}% changed) for {t.Key}");
+    return copy;
+  }
+
   static byte To8(float v) => (byte)Math.Clamp((int)MathF.Round(v * 255f), 0, 255);
 
   /// <summary>The texture's pixels through a GPU copy (stock textures are not CPU readable). Cached per texture.</summary>
-  static Color32[]? Read(Texture tex)
+  static Color32[]? Read(Texture tex, int w, int h)
   {
-    if (Pixels.TryGetValue(tex.Pointer, out var known) && known.Tex == tex)
+    if (Pixels.TryGetValue(tex.Pointer, out var known) && known.Tex == tex && (known.Pixels == null || known.Pixels.Length == w * h))
     {
       return known.Pixels;
     }
     Color32[]? result = null;
-    int w = tex.width, h = tex.height;
     var srgb = tex.isDataSRGB;
     var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, srgb ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
     var before = RenderTexture.active;
@@ -279,6 +391,7 @@ internal static class Clones
   /// <summary>Destroys every copy. Only call after every tracked instance is back on its stock materials.</summary>
   internal static void Clear()
   {
+    _maps = 0;
     foreach (var o in Owned)
     {
       if (o != null && !o.WasCollected)

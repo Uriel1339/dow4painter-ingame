@@ -154,6 +154,59 @@ internal static class Battle
     return faction != Faction.Neutral;
   }
 
+  /// <summary>The battle slot of the unit standing at a point of the world (its nearest model or vehicle within reach
+  /// metres), or -1.</summary>
+  internal static int SlotAt(UnityEngine.Vector3 at, float reach)
+  {
+    try
+    {
+      var view = Game?.BattleView;
+      var units = view?.UnitSystemActor;
+      var space = view?.SpatialSystemActor;
+      if (units == null || space == null)
+      {
+        return -1;
+      }
+      var best = reach * reach;
+      var unit = -1;
+      float Away(int id)
+      {
+        if (!space.HasSpatialModel(id, out var sid))
+        {
+          return float.MaxValue;
+        }
+        var p = space.GetSpatialModelActor(sid).Position;
+        var (dx, dy) = ((float)p.X - at.x, (float)p.Y - at.z);
+        return dx * dx + dy * dy;
+      }
+      foreach (var id in units.GetAllUnitEntityIDs())
+      {
+        if (!units.IsUnit(id, out var uid) || units.GetUnitActor(uid)?.MemberIds is not { } members)
+        {
+          continue;
+        }
+        foreach (var m in members)
+        {
+          var d = Away(m);
+          if (d < best)
+          {
+            (best, unit) = (d, id);
+          }
+          if (d > 1600f)
+          {
+            break; // the squad is more than 40 m away
+          }
+        }
+      }
+      return unit > 0 && TryShooter(unit, out _, out var slot) ? slot : -1;
+    }
+    catch (Exception e)
+    {
+      Engine.Told(e);
+      return -1;
+    }
+  }
+
   /// <summary>The army in a battle slot of this battle (Neutral when unknown).</summary>
   internal static Faction FactionOfSlot(int slot)
   {

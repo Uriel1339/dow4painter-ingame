@@ -77,6 +77,7 @@ internal static class StudioPanel
   // selects then.
   static GameObject? _decalBlocker;
   static TextMeshProUGUI? _formationLabel;
+  static TextMeshProUGUI? _squadRoleLabel;
   static TextMeshProUGUI? _squadLabel, _squadOrderLabel, _squadLookLabel, _squadBackLabel, _squadPreviewLabel, _squadPickTitle, _squadPageLabel;
   static GameObject? _squadBack, _squadPick;
   static readonly (Image img, TextMeshProUGUI label)[] _squadPickRows = new (Image, TextMeshProUGUI)[SquadLooks.PickRows];
@@ -613,6 +614,9 @@ internal static class StudioPanel
     var studio = Section(body, "Photo studio", false);
     var backgroundRow = Row(studio, 26);
     _backgroundLabel = Btn(backgroundRow, "", Studio.PhotoStudio.NextBackground, 0, Look.Normal).label;
+    // Dec 25: every unit of the army as a transparent PNG for the site's poster page (Studio.Parade.PosterShots).
+    var posterRow = Row(studio, 26);
+    Btn(posterRow, "Poster shots", Studio.Parade.PosterShots, 0, Look.Normal);
     var addRow = Row(studio, 26);
     Btn(addRow, "+ Light", () => Studio.PhotoStudio.Add(false), 0, Look.Normal);
     Btn(addRow, "+ Spot", () => Studio.PhotoStudio.Add(true), 0, Look.Normal);
@@ -683,6 +687,9 @@ internal static class StudioPanel
     var squad3 = Row(squad, 26);
     _squadOrderLabel = Btn(squad3, "In order", SquadLooks.ToggleOrder, 0, Look.Normal).label;
     _squadPreviewLabel = Btn(squad3, "Preview squad", () => SquadNow(SquadLooks.Preview), 0, Look.Normal).label;
+    // Dec 25 (Dan, Andreas): who the look on show is for, as the Armoury's "Apply clicks to".
+    var squadRole = Row(squad, 26);
+    _squadRoleLabel = Btn(squadRole, "For: whole unit", SquadLooks.ToggleRole, 0, Look.Normal).label;
     var squad4 = Row(squad, 26);
     Btn(squad4, "Use existing", () => SquadNow(SquadLooks.UseExisting), 0, Look.Normal);
     Btn(squad4, "Look schemes", () => SquadNow(SquadLooks.LookSchemes), 0, Look.Normal);
@@ -1663,6 +1670,10 @@ internal static class StudioPanel
     _squadAt = Time.unscaledTime + 0.5f;
     _squadLabel.text = SquadLooks.Line;
     _squadOrderLabel!.text = SquadLooks.OrderLabel;
+    if (_squadRoleLabel != null)
+    {
+      _squadRoleLabel.text = SquadLooks.RoleLabel;
+    }
     var look = SquadLooks.LookOnShow(out var back);
     _squadBack?.SetActive(look != null);
     _squadLookLabel!.text = look ?? "";

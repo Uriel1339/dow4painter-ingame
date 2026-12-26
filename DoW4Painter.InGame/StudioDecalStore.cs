@@ -1408,17 +1408,20 @@ internal static partial class Studio
       }
     }
 
-    // Multiplayer (Andreas, Dec 12: rumours of bans for custom decals in multiplayer): the mod's decal changes never reach
-    // other players or multiplayer battles. A scheme the game packs for the lobby is packed again without them (Packed);
-    // schemes unpacked from the lobby or for a multiplayer battle get none laid (_foreign); a multiplayer battle builds
-    // its units' decals without them (Building, DecalFinish.Built). Dec 22: [Multiplayer] Painter on (the Mods in
-    // multiplayer menu) lets the battle build them on this PC; packing and unpacking for other players stay as they are.
+    // Multiplayer (Dec 12 to Dec 26 the mod's decal changes never reached other players or multiplayer battles; since Dec
+    // 26 [Multiplayer] Decals decides, on by default). Off: a scheme the game packs for the lobby is packed again without
+    // them (Packed). Either way schemes unpacked from the lobby or for a multiplayer battle get none laid (_foreign), and
+    // a multiplayer battle builds its units' decals from the places in the packed copies alone (Building and
+    // DecalFinish.Built add nothing and take nothing away). Dec 26 (GreyMagno: with BepInEx moved away he and his friend
+    // see the decals, with the mod and its switch on neither does): a multiplayer battle builds every army, your
+    // own too, from the packed copies, so with Decals on the game's own pack is left alone (FullPack). That copy holds
+    // the places the scheme file holds, the same as without the mod.
     static int _foreign;
     static bool _packing;
     static bool _toldMultiplayer;
 
     /// <summary>No decal changes now: a multiplayer battle (unless [Multiplayer] Painter is on), or a scheme being packed
-    /// or unpacked for other players (always).</summary>
+    /// or unpacked for other players (always: the packed copy brings its own places, the record isn't laid over it).</summary>
     internal static bool Off()
     {
       if (_foreign > 0 || _packing)
@@ -1459,13 +1462,31 @@ internal static partial class Studio
     [HarmonyFinalizer, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.TryGetCompressedLobbyScheme))]
     static void UnpackedLobby() => _foreign = Math.Max(0, _foreign - 1);
 
-    /// <summary>A scheme packed for other players (lobby, multiplayer): unpacked without the mod's places and packed again.</summary>
+    /// <summary>[Multiplayer] Decals on, outside the Painter: the lobby gets the scheme as the game packs it, with its
+    /// decal places, as without the mod. While the Painter is open packs are scheme codes, copies and paint hashes, which
+    /// stay without the places (codes carry them in their own record).</summary>
+    static bool FullPack => MultiplayerSwitch.DecalsOn && !Driver.PainterOpen;
+
+    /// <summary>The player has decal changes recorded in any scheme (DecalNotice).</summary>
+    internal static bool Any => All.Values.Any(units => units.Values.Any(l => l.Count > 0));
+
+    /// <summary>A scheme packed for other players (lobby, multiplayer): unpacked without the mod's places and packed again,
+    /// unless [Multiplayer] Decals is on (FullPack).</summary>
     [HarmonyPostfix, HarmonyPatch(typeof(ArmyPainterSchemeService), nameof(ArmyPainterSchemeService.GetCompressedSchemeAsBytes))]
     static void Packed(ArmyPainterSchemeService __instance, ArmyPainterSchemeData scheme, ref Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte> __result)
     {
       using var perf = Perf.Measure(Perf.SchemePack);
       if (_packing || __result == null || scheme?.Identifier is not { } id || !All.ContainsKey(id))
       {
+        return;
+      }
+      if (FullPack)
+      {
+        Session.MarkOnce("packedfull", "scheme packed for other players with its decal places ([Multiplayer] Decals on)");
+        if (Logged.Add("packedfull|" + id))
+        {
+          Plugin.Logger.LogInfo($"Decals: '{scheme.Title}' packed for other players with its decal places, as the game packs it ([Multiplayer] Decals is on)");
+        }
         return;
       }
       _packing = true;

@@ -10,24 +10,30 @@ internal static partial class Studio
   /// God Machines' Titans (LJC's mod, Nexus 63): 0.1.5 had the Warlord, 0.1.9 (Dec 16) adds the Reaver and the Warhound,
   /// each a unit type of its own ("warlord", "reaver", "warhound") that starts from the Knight Castellan's paint data (its
   /// donor) and shows in the Painter at a scale of its own. 0.1.95 (Dec 22) adds the Ork Stompa and Mega Stompa, the
-  /// Necron Megalith and the Astraeus. Read from God Machines' own list (ModBuild.Archetypes, by reflection; nothing of
-  /// its files changes), so a unit it adds later gets the same treatment; the list as of 0.1.95 when that can't be read.
+  /// Necron Megalith and the Astraeus; 0.2.0 (Dec 26) ships the Gargant's model and lists five Knights. Read from God Machines' own list (ModBuild.Archetypes, by reflection; nothing of
+  /// its files changes), so a unit it adds later gets the same treatment; the list as of 0.2.0 when that can't be read.
   /// </summary>
   internal static class Titans
   {
     internal sealed record Titan(string Id, string Name, float PainterScale, string Donor);
 
-    // God Machines 0.1.95's ModBuild.Archetypes (ids, names, Painter scales, donors as it has them).
+    // God Machines 0.2.0's ModBuild.Archetypes (ids, names, Painter scales, donors as it has them). Only the Titans, the
+    // Gargant and the Astraeus come with a model so far.
     static readonly Titan[] Known =
     {
       new("warlord", "Warlord", 0.25f, "adm_knightcastellan"),
       new("reaver", "Reaver", 0.38f, "adm_knightcastellan"),
       new("warhound", "Warhound", 0.7f, "adm_knightcastellan"),
-      new("ork_gargant", "Ork Gargant", 0.284f, "ork_gorkanaut"),
-      new("ork_stompa", "Ork Stompa", 0.868f, "ork_gorkanaut"),
-      new("ork_mega_stompa", "Ork Mega Stompa", 0.6f, "ork_gorkanaut"),
+      new("knight_asterius", "Knight Asterius", 0.74f, "adm_knightcastellan"),
+      new("knight_porphyrion", "Knight Porphyrion", 0.73f, "adm_knightcastellan"),
+      new("ork_gargant", "Gargant", 0.284f, "ork_gorkanaut"),
+      new("ork_stompa", "Stompa", 0.868f, "ork_gorkanaut"),
+      new("ork_mega_stompa", "Mega Stompa", 0.6f, "ork_gorkanaut"),
       new("megalith", "Megalith", 0.207f, "nec_monolith"),
       new("astraeus", "Astraeus", 0.65f, "spm_repulsor"),
+      new("knight_armiger", "Knight Armiger", 2.21f, "adm_knightcastellan"),
+      new("knight_partisan", "Knight Partisan", 1.98f, "adm_knightcastellan"),
+      new("questoris_knight", "Questoris Knight", 1.14f, "adm_knightcastellan"),
     };
 
     static Titan[]? _all;
@@ -76,11 +82,11 @@ internal static partial class Studio
               return _all;
             }
           }
-          Source = "God Machines' list not found (changed?): the 0.1.95 list";
+          Source = "God Machines' list not found (changed?): the 0.2.0 list";
         }
         catch (Exception e)
         {
-          Source = "God Machines' list unreadable (" + e.Message + "): the 0.1.95 list";
+          Source = "God Machines' list unreadable (" + e.Message + "): the 0.2.0 list";
         }
         _all = Known;
         Plugin.Logger.LogInfo("Titans: " + Source);
@@ -98,8 +104,7 @@ internal static partial class Studio
     internal static Titan? OnShow => Of(Scene?._archetype?.Identifier);
 
     /// <summary>The site's "Made with mods" tag of a God Machines unit; null for anything else. The site drops tags it
-    /// doesn't know (DoW4_Mods::slugs): as of Dec 23 it knows the three Titans only, the others show once its TERMS
-    /// list has them.</summary>
+    /// doesn't know (DoW4_Mods::slugs, whose TERMS list has the ones below; the Knights of 0.2.0 have none yet).</summary>
     internal static string? Tag(string? archetype) => archetype switch
     {
       "warlord" => "warlord-titan",
@@ -142,10 +147,13 @@ internal static partial class Studio
       get
       {
         var t = Titans.OnShow;
-        var name = t != null ? t.Name + " Titan" : "Titans";
+        var name = t != null ? Called(t) : "Titans";
         return Full ? name + ": full size" : name + ": smaller (" + Fraction(t) + ")";
       }
     }
+
+    /// <summary>"Warlord Titan", but "Gargant", "Astraeus", "Knight Asterius": only the Imperial three are Titans by name.</summary>
+    static string Called(Titans.Titan t) => t.Id is "warlord" or "reaver" or "warhound" ? t.Name + " Titan" : t.Name;
 
     static string Fraction(Titans.Titan? t) =>
       t == null ? "as God Machines shows them"
@@ -193,7 +201,7 @@ internal static partial class Studio
       // model at 0.25) shrank it twice with 0.1.9, which scales the root.
       Hold();
       var t = Titans.OnShow;
-      var name = t != null ? "The " + t.Name + " Titan" : "God Machines' Titans";
+      var name = t != null ? "The " + Called(t) : "God Machines' Titans";
       StudioPanel.Say(Full
         ? name + " at full size (as next to other units in a battle). Battlefield or the free camera (F8) frames it."
         : name + " smaller (" + Fraction(t) + " of its size), as God Machines shows it in the Painter.");

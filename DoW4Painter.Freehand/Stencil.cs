@@ -19,6 +19,8 @@ namespace DoW4Painter.Freehand;
 /// - Edit: a click selects a stamp or fill (outlined); the panel then changes it (colour from the brush, second colour,
 ///   size, turn, stretch, shape, count, flames, squares, angle, shift, zone), drag moves a stamp, and it can be brought
 ///   forward, sent back or deleted. With Stay in part the brush paints inside the selected stamp only.
+/// Stamps are laid on the surface of the piece clicked, or flat from the camera across separate pieces (Laid; auto takes
+/// flat for titans and other very broken up parts, StampLaidKind).
 /// Stamps and fills stay objects (StampRecords): their paint is made from them, so all of this works after placing;
 /// each change is one undo step, only in Edit scheme, saved with the paint (Discard Changes and scheme codes carry
 /// them). The eraser still stamps and fills straight into the paint (Brush.StampStencil, Brush.FillPattern).
@@ -67,6 +69,13 @@ internal static class Stencil
   /// the camera (surfaces seen edge-on stretch it). Box: from the camera, its sides and above (seams where they meet).</summary>
   internal enum LaidKind { Surface, Flat, Box }
   internal static LaidKind Laid;
+  /// <summary>How a stamp is laid. Surface: on the one connected piece clicked, unfolded. Flat: from the camera onto
+  /// everything of the zone that shows under it, across separate pieces. Auto: flat where the zone is very broken up or
+  /// huge (titans, the Gargant), else on the surface. Repeat, rows and flame bands are always on the surface.</summary>
+  internal enum StampLaidKind { Auto, Surface, Flat }
+  internal static StampLaidKind StampLaid;
+  // What auto took last, and for which model.
+  static (int Model, bool Flat)? _autoTook;
 
   /// <summary>Repeat: a click runs the shape round the part clicked or along it instead of stamping it once; Band: flames
   /// rising from the part's lower edge all round.</summary>
@@ -119,6 +128,7 @@ internal static class Stencil
     else
     {
       EndDrag();
+      StampRecords.DropWaiting();
     }
   }
 
@@ -153,6 +163,7 @@ internal static class Stencil
   internal static string SetMode(ToolMode m)
   {
     EndDrag();
+    StampRecords.DropWaiting();
     Mode = m;
     if (m != ToolMode.Edit)
     {
@@ -249,7 +260,7 @@ internal static class Stencil
     var kinds = Shape.Flame ? 4 : 3;
     var i = Math.Min((int)Repeat, kinds - 1);
     Repeat = (RepeatKind)(((i + by) % kinds + kinds) % kinds);
-    return Edited("repeat " + RepeatName);
+    return Edited("repeat " + RepeatName + (Repeat != RepeatKind.Off && StampLaid != StampLaidKind.Surface ? " (on the surface: flat isn't available with Repeat)" : ""));
   }
 
   internal static string RepeatName => Repeat switch { RepeatKind.Around => "around the part", RepeatKind.Along => "along the part", RepeatKind.Band => "flame band", _ => "off" };
@@ -298,6 +309,141 @@ internal static class Stencil
   }
 
   internal static string StepLaid() => SetLaid((LaidKind)(((int)Laid + 1) % 3));
+
+  /// <summary>Stamps: auto, surface, flat, round; in Edit the selected stamp from one to the other.</summary>
+  internal static string StepStampLaid() => SetStampLaid(EditMode
+    ? StampRecords.Selected is { FromCamera: true } ? StampLaidKind.Surface : StampLaidKind.Flat
+    : (StampLaidKind)(((int)StampLaid + 1) % 3));
+
+  internal static string SetStampLaid(StampLaidKind k)
+  {
+    if (!EditMode)
+    {
+      StampLaid = k;
+      _autoTook = null;
+      return LastResult = "stamps laid " + k switch
+      {
+        StampLaidKind.Flat => "flat: from the camera, across separate pieces" + (Repeat != RepeatKind.Off ? " (not with Repeat: that stays on the surface)" : ""),
+        StampLaidKind.Surface => "on the surface of the piece clicked",
+        _ => "auto: on the surface, flat where a zone is very broken up or huge",
+      };
+    }
+    if (StampRecords.Selected is not { Kind: "stamp" } sel || StampRecords.SelPaint is not { } mp)
+    {
+      return LastResult = "edit: select a stamp first (fills have their own Laid; a flame band is always on the surface)";
+    }
+    var flat = k == StampLaidKind.Auto && StampRecords.MeshOf(mp, sel.Mesh) is { } p ? StampRecords.AutoFlat(mp, p, sel.Zone == "part" ? "part" : "colour", sel.ZoneKey).Flat : k == StampLaidKind.Flat;
+    if (flat == sel.FromCamera)
+    {
+      return LastResult = "already laid " + (flat ? "flat" : "on the surface");
+    }
+    return LastResult = flat ? Flatten(mp, sel) : Unflatten(mp, sel);
+  }
+
+  /// <summary>The Laid button's text for stamps.</summary>
+  internal static string StampLaidText => EditMode ? StampRecords.Selected is { FromCamera: true } ? "Laid: flat" : "Laid: surface"
+    : StampLaid switch
+    {
+      StampLaidKind.Flat => "Laid: flat",
+      StampLaidKind.Surface => "Laid: surface",
+      _ => _autoTook is { } a && a.Model == Game.Model?.GetInstanceID() ? $"Laid: auto ({(a.Flat ? "flat" : "surface")})" : "Laid: auto",
+    };
+
+  /// <summary>The camera as a record keeps it, with the point its paint is laid through.</summary>
+  static bool FromHere(StampRecord r, V3 at)
+  {
+    if (Game.Cam is not { } cam)
+    {
+      return false;
+    }
+    var t = cam.transform;
+    r.Plane = new[] { t.right.x, t.right.y, t.right.z, t.up.x, t.up.y, t.up.z, t.forward.x, t.forward.y, t.forward.z };
+    r.Eye = new[] { t.position.x, t.position.y, t.position.z };
+    r.Origin = new[] { at.X, at.Y, at.Z };
+    r.Stood = null;
+    r.Held = null;
+    r.HeldBy = null;
+    return true;
+  }
+
+  /// <summary>A record made a flat stamp seen from the camera now, through a point of a mesh; the side seen is painted.</summary>
+  static bool FlatHere(StampRecord r, Part p, int tri, V3 at)
+  {
+    if (!FromHere(r, at))
+    {
+      return false;
+    }
+    V3 a = p.V[p.Tri[3 * tri]], n = V3.Cross(p.V[p.Tri[3 * tri + 1]] - a, p.V[p.Tri[3 * tri + 2]] - a);
+    r.Side = V3.Dot(n, new V3(r.Eye![0], r.Eye[1], r.Eye[2]) - at) >= 0 ? 1 : -1;
+    r.Laid = "flat";
+    r.Flip = false;
+    return true;
+  }
+
+  static V3? PointOf(Part p, StampRecord r)
+  {
+    if (r.Tri < 0 || r.Tri >= p.Tri.Length / 3)
+    {
+      return null;
+    }
+    return p.V[p.Tri[3 * r.Tri]] * (1 - r.B1 - r.B2) + p.V[p.Tri[3 * r.Tri + 1]] * r.B1 + p.V[p.Tri[3 * r.Tri + 2]] * r.B2;
+  }
+
+  static (V3 Right, V3 Up)? ViewNow() => Game.Cam?.transform is { } t ? (new V3(t.right.x, t.right.y, t.right.z), new V3(t.up.x, t.up.y, t.up.z)) : null;
+
+  /// <summary>Edit: the selected stamp from the surface to flat, as it is seen from the camera now.</summary>
+  static string Flatten(ModelPaint mp, StampRecord sel)
+  {
+    if (sel.Repeat != "")
+    {
+      return "copies and rows stay on the surface (Repeat: off for flat)";
+    }
+    if (StampRecords.MeshOf(mp, sel.Mesh) is not { } p || PointOf(p, sel) is not { } at)
+    {
+      return "its place isn't on show";
+    }
+    // Its turn on the surface as a turn on screen (the surface's own up may lie any way there).
+    var (zero, flip) = TurnOn(mp, sel, ViewNow(), 0);
+    var turn = zero == 0 && !flip ? sel.Rot : flip ? zero - sel.Rot : sel.Rot - zero;
+    turn -= MathF.Round(turn / 360f) * 360f;
+    return Change(mp, sel.Id, r =>
+    {
+      if (FlatHere(r, p, r.Tri, at))
+      {
+        r.Rot = turn;
+      }
+    });
+  }
+
+  /// <summary>Edit: the selected flat stamp onto the surface of the piece at its middle, its up as it was seen.</summary>
+  static string Unflatten(ModelPaint mp, StampRecord sel)
+  {
+    var n = StampRecords.GroupOf(mp, sel).Count;
+    if (n > 1 || sel.Tri < 0)
+    {
+      return $"it lies over {n} models of the unit; for the surface delete it and place it again with Laid: surface";
+    }
+    var pl = sel.Plane!;
+    (V3, V3) view = (new V3(pl[0], pl[1], pl[2]), new V3(pl[3], pl[4], pl[5]));
+    var turn = sel.Rot;
+    if (StampRecords.Edited(mp, sel.Id, r => r.ToSurface(), out var why) is not { } list)
+    {
+      return why;
+    }
+    return OrWhenReady(() =>
+    {
+      foreach (var (m, r) in list)
+      {
+        (r.Rot, r.Flip) = TurnOn(m, r, view, turn);
+      }
+      var said = StampRecords.Change(sel.Id, list);
+      if (said != StampRecords.Working)
+      {
+        Load();
+      }
+      return said;
+    }, NotNow(list), true);
+  }
 
   internal static string LaidName => Laid switch { LaidKind.Flat => "flat (from the camera)", LaidKind.Box => "box (camera, sides, above)", _ => "on the surface" };
 
@@ -544,6 +690,11 @@ internal static class Stencil
     {
       return Fill(at);
     }
+    if (shift && !Brush.Eraser && StampRecords.Awaited)
+    {
+      // The last stamp isn't placed yet, so there is nothing to make a row from.
+      return StampRecords.Working;
+    }
     if (shift && !Brush.Eraser && StampRecords.LastPlaced is ({ } mp, var id) && mp.Records.Any(r => r.Id == id && r.Kind == "stamp"))
     {
       return RowTo(mp, id, at);
@@ -558,7 +709,75 @@ internal static class Stencil
   static string Done(string said, Stopwatch watch)
   {
     LastMs = watch.Elapsed.TotalMilliseconds;
-    return LastResult = Brush.LastStamp = $"{said} ({LastMs:0} ms)";
+    return LastResult = Brush.LastStamp = said == StampRecords.Working ? said : $"{said} ({LastMs:0} ms)";
+  }
+
+  // --- Waiting for a big zone's layout ---
+
+  /// <summary>What <paramref name="go"/> says; when it says Working (nothing done, StampRecords) it goes again once the
+  /// layout is there, unless <paramref name="notNow"/> says why not by then.</summary>
+  static string OrWhenReady(Func<string> go, Func<string?> notNow, bool alone = false)
+  {
+    var said = go();
+    if (said == StampRecords.Working)
+    {
+      StampRecords.WhenReady(() =>
+      {
+        var watch = Stopwatch.StartNew();
+        Done(notNow() is { } why ? "stencil: not done, " + why : OrWhenReady(go, notNow, alone), watch);
+      }, alone);
+    }
+    return said;
+  }
+
+  /// <summary>Why something that waited for its layout isn't done any more: the tool, its mode or zone, the scheme's paint
+  /// or the mesh isn't what it was. Null: all as it was.</summary>
+  static Func<string?> NotNow(List<(ModelPaint Mp, StampRecord Rec)> list)
+  {
+    var mode = Mode;
+    var zone = EffectiveZone;
+    var selected = StampRecords.SelId;
+    return () =>
+    {
+      if (!On || Brush.Eraser || Mode != mode || EffectiveZone != zone || (mode == ToolMode.Edit && StampRecords.SelId != selected))
+      {
+        return "the tool, its zone or the selection changed meanwhile";
+      }
+      foreach (var (mp, rec) in list)
+      {
+        if (mp.Scheme != Game.SchemeId || mp.Current != null || Store.Get(mp.Scheme, mp.Model, false) != mp || StampRecords.MeshOf(mp, rec.Mesh)?.Name != rec.Mesh)
+        {
+          return "the scheme's paint or the unit changed meanwhile";
+        }
+      }
+      return null;
+    };
+  }
+
+  /// <summary>A record changed now, or once its layout is there; in Edit its settings are back in the panel after it.</summary>
+  static string Change(ModelPaint mp, int id, Action<StampRecord> edit)
+  {
+    void Shown()
+    {
+      if (Mode == ToolMode.Edit)
+      {
+        Load();
+      }
+    }
+    if (StampRecords.Edited(mp, id, edit, out var why) is not { } list)
+    {
+      Shown();
+      return why;
+    }
+    return OrWhenReady(() =>
+    {
+      var said = StampRecords.Change(id, list);
+      if (said != StampRecords.Working)
+      {
+        Shown();
+      }
+      return said;
+    }, NotNow(list), true);
   }
 
   /// <summary>The surface under a screen point (on the Armoury piece picked to paint alone while there is one) and a
@@ -647,22 +866,19 @@ internal static class Stencil
   }
 
   /// <summary>How the shape is turned on the surface's layout at a hit (its up as on screen, turned by Rotation), and
-  /// whether it must be mirrored there (the surface seen from behind).</summary>
-  static (float Rot, bool Flip) TurnOn(ModelPaint mp, StampRecord rec)
+  /// whether it must be mirrored there (the surface seen from behind); view: the camera's right and up at the click.</summary>
+  static (float Rot, bool Flip) TurnOn(ModelPaint mp, StampRecord rec, (V3 Right, V3 Up)? view, float turn)
   {
-    if (Game.Cam is not { } cam)
+    if (view is not var (right, up))
     {
-      return (Rotation, false);
+      return (turn, false);
     }
-    var t = cam.transform;
-    var right = new V3(t.right.x, t.right.y, t.right.z);
-    var up = new V3(t.up.x, t.up.y, t.up.z);
-    var a = Rotation * MathF.PI / 180f;
+    var a = turn * MathF.PI / 180f;
     var shapeUp = up * MathF.Cos(a) - right * MathF.Sin(a);
     var shapeRight = right * MathF.Cos(a) + up * MathF.Sin(a);
     if (StampRecords.LayoutAngleOf(mp, rec, shapeUp) is not { } fu)
     {
-      return (Rotation, false);
+      return (turn, false);
     }
     var flip = false;
     if (StampRecords.LayoutAngleOf(mp, rec, shapeRight) is { } fr)
@@ -694,6 +910,15 @@ internal static class Stencil
       return Done("stencil: " + why, watch);
     }
     var zone = EffectiveZone;
+    // A huge unit (titans, the Gargant) on auto: one colour there is scattered bits of plate, so a stamp kept to it came
+    // out in shreds with Stay in part on, as it is by default (Dec 26 in game). The stamp goes over all it covers; Laid
+    // set to flat or surface by hand keeps to the zone.
+    var huge = StampLaid == StampLaidKind.Auto && Repeat == RepeatKind.Off && zone == TextTool.TextZone.Colour
+      && Mesh3D.Current.Sum(x => x.Tri.Length / 3) > FlatPaint.HugeUnit;
+    if (huge)
+    {
+      zone = TextTool.TextZone.Unit;
+    }
     ushort? key = null;
     if (zone != TextTool.TextZone.Unit && (key = Brush.KeyAt(h)) == null)
     {
@@ -708,9 +933,43 @@ internal static class Stencil
     rec.Repeat = band ? "" : Repeat switch { RepeatKind.Around => "around", RepeatKind.Along => "along", _ => "" };
     rec.Copies = Copies;
     rec.Spacing = Spacing;
-    (rec.Rot, rec.Flip) = TurnOn(mp, rec);
+    var auto = "";
+    if (rec.Kind == "stamp" && rec.Repeat == "")
+    {
+      var flat = StampLaid == StampLaidKind.Flat;
+      if (huge)
+      {
+        flat = true;
+        _autoTook = (Game.Model?.GetInstanceID() ?? 0, true);
+        auto = " (auto: laid flat over all it covers on a unit this big; Laid: flat or surface keeps it to one colour)";
+      }
+      else if (StampLaid == StampLaidKind.Auto)
+      {
+        // The whole unit goes by the colour zone clicked.
+        var (broken, triangles, pieces) = StampRecords.AutoFlat(mp, h.Part, rec.Zone == "part" ? "part" : "colour", Brush.KeyAt(h) ?? -1);
+        flat = broken;
+        _autoTook = (Game.Model?.GetInstanceID() ?? 0, flat);
+        auto = flat ? $" (auto: this part has {triangles} triangles in {pieces} pieces)" : "";
+      }
+      if (flat && FlatHere(rec, h.Part, h.Tri, h.Pos))
+      {
+        rec.Rot = Rotation;
+        _lastAt = at;
+        StampRecords.Hold(mp, rec);
+        var all = new List<(ModelPaint, StampRecord)> { (mp, rec) };
+        all.AddRange(StampRecords.Others(mp, rec));
+        return Done(StampRecords.Place(all) + auto + (rec.Zone == "colour" ? "; only this colour takes it (Zone: whole unit for all that shows)" : ""), watch);
+      }
+    }
+    // As seen at the click, also when it is placed later (its layout wasn't ready).
+    var view = ViewNow();
+    var turn = Rotation;
     _lastAt = at;
-    return Done(StampRecords.Place(mp, rec), watch);
+    return Done(OrWhenReady(() =>
+    {
+      (rec.Rot, rec.Flip) = TurnOn(mp, rec, view, turn);
+      return StampRecords.Place(mp, rec);
+    }, NotNow(new() { (mp, rec) })), watch);
   }
 
   /// <summary>Repeat: the shape round the part clicked or along it, or a flame band (StampAt with the panel's Repeat).</summary>
@@ -729,9 +988,13 @@ internal static class Stencil
     {
       return Done("stencil row: the end is on another mesh than the last stamp", watch);
     }
+    if (rec.FromCamera)
+    {
+      return Done("stencil row: the last stamp is laid flat, and rows follow the surface; set Laid: surface and stamp again for a row", watch);
+    }
     var (_, tri, b1, b2) = StampRecords.PlaceOf(h);
     _lastAt = at;
-    return Done(StampRecords.Change(mp, id, r =>
+    return Done(Change(mp, id, r =>
     {
       r.Repeat = "row";
       r.EndTri = tri;
@@ -748,6 +1011,10 @@ internal static class Stencil
       return OldStampRow(from, to);
     }
     var first = StampAt(from);
+    if (first == StampRecords.Working)
+    {
+      return first;
+    }
     return StampRecords.LastPlaced is ({ } mp, var id) && id != 0 ? RowTo(mp, id, to) : first;
   }
 
@@ -809,13 +1076,18 @@ internal static class Stencil
       {
         (_, rec.Tri, rec.B1, rec.B2) = StampRecords.PlaceOf(h);
       }
+      StampRecords.Hold(mp, rec);
       list.Add((mp, rec));
     }
     if (list.Count == 0)
     {
       return Done("pattern: " + string.Join("; ", skipped), watch);
     }
-    return Done(StampRecords.Place(list) + (skipped.Count > 0 ? " (" + string.Join("; ", skipped) + ")" : ""), watch);
+    return Done(OrWhenReady(() =>
+    {
+      var said = StampRecords.Place(list);
+      return said + (skipped.Count > 0 && said != StampRecords.Working ? " (" + string.Join("; ", skipped) + ")" : "");
+    }, NotNow(list)), watch);
   }
 
   // --- Edit ---
@@ -874,7 +1146,10 @@ internal static class Stencil
     }
     _dragNext = Time.unscaledTime + 0.1f;
     Mesh3D.Build();
-    Mesh3D.Only = p => p.Key == mp.Model && p.Name == rec.Mesh;
+    // A flat one moves over every mesh it can lie on, seen from the camera now.
+    var over = rec.FromCamera;
+    var piece = over ? StampRecords.MeshOf(mp, rec.Mesh)?.Piece : null;
+    Mesh3D.Only = p => over && rec.Zone == "unit" ? p.Piece == piece && p.Key != "" && p.AnyBaker != null : p.Key == mp.Model && (over || p.Name == rec.Mesh);
     var h = Brush.HitAt(at, out _);
     Mesh3D.Only = null;
     if (h is not { } hit)
@@ -884,6 +1159,17 @@ internal static class Stencil
     var (_, tri, b1, b2) = StampRecords.PlaceOf(hit);
     var said = StampRecords.DragTo(r =>
     {
+      if (over)
+      {
+        FlatHere(r, hit.Part, hit.Tri, hit.Pos);
+        if (hit.Part.Key != mp.Model || (r.Mesh != hit.Part.Name && StampRecords.GroupOf(mp, rec).Count > 1))
+        {
+          // Its middle is on another model: this one keeps its own mesh, held by its nearest triangle.
+          r.Tri = -1;
+          return;
+        }
+        r.Mesh = hit.Part.Name;
+      }
       r.Tri = tri;
       r.B1 = b1;
       r.B2 = b2;
@@ -907,11 +1193,16 @@ internal static class Stencil
   static string EndDrag()
   {
     _pressed = false;
-    var said = StampRecords.EndDrag();
+    var said = StampRecords.EndDrag(out var late);
     if (said != "")
     {
       LastResult = said;
       Load();
+    }
+    if (late is { } l)
+    {
+      // Let go before the layout at the last place was ready: it moves there once it is.
+      said = LastResult = Change(l.Mp, l.Id, l.Edit);
     }
     return said;
   }
@@ -920,9 +1211,10 @@ internal static class Stencil
   static (float Size, float Sx, float Sy, float W, float H, float Fh)? _base;
 
   /// <summary>The selected record's settings into the panel's (Edit), so its controls show and change them; again after
-  /// undo and redo.</summary>
+  /// undo and redo. A change that still waits for its layout is let go (the panel no longer shows it).</summary>
   internal static void Load()
   {
+    StampRecords.DropWaiting();
     _base = null;
     if (Mode != ToolMode.Edit || StampRecords.Selected is not { } r)
     {
@@ -1001,7 +1293,19 @@ internal static class Stencil
       return said;
     }
     var shape = Shape;
-    var res = StampRecords.Change(mp, sel.Id, r =>
+    if (sel.Kind == "stamp" && sel.FromCamera && Repeat != RepeatKind.Off)
+    {
+      Repeat = RepeatKind.Off;
+      return LastResult = "Repeat and flame bands lie on the surface; this stamp is laid flat (Laid: surface first)";
+    }
+    // A fill turned from the surface to flat or box: from the camera now, through the point it was clicked at.
+    V3? through = null;
+    if (sel.Kind == "fill" && Laid != LaidKind.Surface && !sel.FromCamera)
+    {
+      through = StampRecords.GroupOf(mp, sel).Select(x => StampRecords.MeshOf(x.Mp, x.Rec.Mesh) is { } p ? PointOf(p, x.Rec) : null).FirstOrDefault(x => x != null)
+        ?? StampRecords.MeshOf(mp, sel.Mesh)?.Centre;
+    }
+    return LastResult = Change(mp, sel.Id, r =>
     {
       r.Zone = ZoneId(Zone);
       r.Variation = FlameVariation;
@@ -1018,7 +1322,18 @@ internal static class Stencil
         r.Angle = Rotation;
         r.OffX = OffsetX;
         r.OffY = OffsetY;
-        r.Laid = Laid.ToString().ToLowerInvariant();
+        if (Laid == LaidKind.Surface)
+        {
+          r.ToSurface();
+        }
+        else
+        {
+          if (through is { } q)
+          {
+            FromHere(r, q);
+          }
+          r.Laid = Laid.ToString().ToLowerInvariant();
+        }
         SecondTo(r, Second, SecondName, SecondMetal);
         return;
       }
@@ -1055,8 +1370,6 @@ internal static class Stencil
         r.MetalC = false;
       }
     });
-    Load();
-    return LastResult = res;
   }
 
   /// <summary>Edit: the brush's colour and technique onto the selected record.</summary>
@@ -1066,9 +1379,7 @@ internal static class Stencil
     {
       return LastResult = "edit: select a stamp or fill first (Mode: Edit, click it)";
     }
-    var res = StampRecords.Change(mp, sel.Id, FromBrush);
-    Load();
-    return LastResult = res;
+    return LastResult = Change(mp, sel.Id, FromBrush);
   }
 
   internal static string DeleteSelected()
@@ -1330,7 +1641,7 @@ internal static class Stencil
     {
       ToolMode.Fill => $"Fill: {(s.Pattern is { } k ? Shapes.PatternName(k) : "-")}, squares {Cell * 100:0.##} cm, angle {Rotation:0.#} deg, shift {OffsetX:0.##},{OffsetY:0.##}, second {(Second is { } c2 ? $"{SecondName} #{c2.r:X2}{c2.g:X2}{c2.b:X2}{(SecondMetal ? " metal" : "")}" : "none")}, laid {LaidName}",
       ToolMode.Edit => StampRecords.Selected is { } sel ? $"Edit: #{sel.Id} {sel.Title} selected on {StampRecords.SelPaint?.ModelName}" : "Edit: nothing selected",
-      _ => $"Stamp: {s.Name}{(Count > 0 ? $" x{Count}" : "")}, size {Size:0.#} px, turn {Rotation:0.#} deg, stretch {StretchX:0.##} x {StretchY:0.##} ({b.W}x{b.H} px), repeat {RepeatName}{(Repeat is RepeatKind.Around or RepeatKind.Along ? $" ({Copies} copies, spacing {SpacingText})" : "")}{flames}{inner}",
+      _ => $"Stamp: {s.Name}{(Count > 0 ? $" x{Count}" : "")}, size {Size:0.#} px, turn {Rotation:0.#} deg, stretch {StretchX:0.##} x {StretchY:0.##} ({b.W}x{b.H} px), {StampLaidText.ToLowerInvariant()}, repeat {RepeatName}{(Repeat is RepeatKind.Around or RepeatKind.Along ? $" ({Copies} copies, spacing {SpacingText})" : "")}{flames}{inner}",
     };
     return $"stencil {(On ? "on" : "off")} (brush {(Brush.On ? "on" : "off")}{(Brush.Eraser ? ", eraser" : "")}), zone {ZoneName}; {mode}; last: {LastResult}";
   }

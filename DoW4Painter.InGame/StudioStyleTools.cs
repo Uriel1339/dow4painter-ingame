@@ -121,7 +121,148 @@ internal static partial class Studio
       var source = Source(module, slot);
       var surface = Words(m.MaterialType.ToString());
       var line2 = string.Join(", ", new[] { surface == "" ? "" : char.ToUpperInvariant(surface[0]) + surface.Substring(1), source, parts == 1 ? "1 part" : $"{parts} parts" }.Where(x => x != ""));
-      return $"<b>{name}</b>\n<size=85%>{line2}</size>";
+      var used = UsedOn(slot.Identifier);
+      return $"<b>{name}</b>\n<size=85%>{line2}</size>" + (used == "" ? "" : $"\n<size=80%>{used}</size>");
+    }
+
+    static string _usedId = "", _usedText = "";
+    static float _usedAt = -10f;
+
+    /// <summary>
+    /// Dec 25 (Dan: "a list of where a style is used"): the unit types of the scheme being edited whose data puts this
+    /// style on parts, base colour or Advanced, with their part counts, most parts first: "Used on: Intercessor (14),
+    /// Captain (6) +3 more". Cached per style for a second (the label is drawn every frame). "" when none or no scheme.
+    /// </summary>
+    internal static string UsedOn(string? id)
+    {
+      if (string.IsNullOrEmpty(id))
+      {
+        return "";
+      }
+      if (id == _usedId && Time.unscaledTime - _usedAt < 1f)
+      {
+        return _usedText;
+      }
+      _usedId = id;
+      _usedAt = Time.unscaledTime;
+      _usedText = "";
+      try
+      {
+        var counts = UseCounts(id);
+        if (counts.Count == 0)
+        {
+          return _usedText;
+        }
+        var top = counts.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key).ToList();
+        // the Painter's own unit names ("Assault Intercessor"); archetype words for units not in its list
+        var names = new Dictionary<string, string>();
+        foreach (var e in Parade.Roster())
+        {
+          names.TryAdd(e.Archetype, e.Name);
+        }
+        var shown = string.Join(", ", top.Take(4).Select(kv => $"{(names.TryGetValue(kv.Key, out var n) ? n : SquadLooks.UnitName(kv.Key))} ({kv.Value})"));
+        _usedText = $"Used on: {shown}" + (top.Count > 4 ? $" +{top.Count - 4} more" : "");
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogWarning($"Style tools: used-on list failed: {e.Message}");
+      }
+      return _usedText;
+    }
+
+    /// <summary>The row of the Advanced painter's style lists (custom, army, unit) the mouse is on: the game's own
+    /// hover flag on the row, read, not hooked.</summary>
+    static AbstractStyleSlotViewModel? RowUnder(ArmyPainterAdvancedSlotModule module)
+    {
+      var custom = module.AdvancedSlots?.Slots;
+      var root = module.RootSlots?.Slots;
+      var unit = module.BaseSlots?.Slots;
+      return Hover(custom?.Count ?? 0, i => custom![i]?.TryCast<AbstractStyleSlotViewModel>()) ?? Hover(root?.Count ?? 0, i => root![i]?.TryCast<AbstractStyleSlotViewModel>()) ?? Hover(unit?.Count ?? 0, i => unit![i]?.TryCast<AbstractStyleSlotViewModel>());
+    }
+
+    static AbstractStyleSlotViewModel? Hover(int count, Func<int, AbstractStyleSlotViewModel?> at)
+    {
+      for (var i = 0; i < count; i++)
+      {
+        if (at(i) is { } s && !s.WasCollected && s.IsHovered)
+        {
+          return s;
+        }
+      }
+      return null;
+    }
+
+    /// <summary>Unit type -> parts that the scheme being edited gives this style.</summary>
+    /// <summary>Dev bridge "usedon" with no id: every style id the scheme on show uses, with its part count.</summary>
+    internal static string AllUses()
+    {
+      var all = new Dictionary<string, int>();
+      var dict = Palette.Scheme?.ArchetypeDataDictionary;
+      if (dict == null)
+      {
+        return "no scheme";
+      }
+      foreach (var kv in dict)
+      {
+        var data = kv.Value;
+        var bases = data?.BaseMaterialTargets;
+        for (var i = 0; bases != null && i < bases.Count; i++)
+        {
+          if (bases[i]?.AssignedMaterialIdentifier is { Length: > 0 } id)
+          {
+            all[id] = all.GetValueOrDefault(id) + (bases[i].MaterialTargets?.Count ?? 0);
+          }
+        }
+        var advanced = data?.AdvancedTargets;
+        for (var i = 0; advanced != null && i < advanced.Count; i++)
+        {
+          if (advanced[i]?.MaterialIdentifier is { Length: > 0 } id)
+          {
+            all[id] = all.GetValueOrDefault(id) + (advanced[i].TargetList?.Count ?? 0);
+          }
+        }
+      }
+      return all.Count + " styles: " + string.Join(", ", all.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key} {kv.Value}"));
+    }
+
+    internal static Dictionary<string, int> UseCounts(string id)
+    {
+      var counts = new Dictionary<string, int>();
+      var dict = Palette.Scheme?.ArchetypeDataDictionary;
+      if (dict == null)
+      {
+        return counts;
+      }
+      foreach (var kv in dict)
+      {
+        var data = kv.Value;
+        if (data == null || string.IsNullOrEmpty(kv.Key))
+        {
+          continue;
+        }
+        var n = 0;
+        var bases = data.BaseMaterialTargets;
+        for (var i = 0; bases != null && i < bases.Count; i++)
+        {
+          if (bases[i]?.AssignedMaterialIdentifier == id)
+          {
+            n += bases[i].MaterialTargets?.Count ?? 0;
+          }
+        }
+        var advanced = data.AdvancedTargets;
+        for (var i = 0; advanced != null && i < advanced.Count; i++)
+        {
+          if (advanced[i]?.MaterialIdentifier == id)
+          {
+            n += advanced[i].TargetList?.Count ?? 0;
+          }
+        }
+        if (n > 0)
+        {
+          counts[kv.Key] = n;
+        }
+      }
+      return counts;
     }
 
     /// <summary>Each frame in the Painter: the label at the cursor, or none.</summary>
@@ -137,6 +278,16 @@ internal static partial class Studio
         && !StudioPanel.Over(cursor) && !HideUi.On;
       var slot = show ? Hovered(out _) : null;
       var module = Palette.Module;
+      // Dec 25 (Dan, Dec 17: "hover a style ... see which units have it, so you can spot the unused ones"): a row of
+      // the style lists under the cursor gets a label too, its units or "Not used on any unit".
+      if (slot == null && module != null && On && Plugin.Cfg.StyleLabel.Value && painter != null && !HideUi.On
+        && RowUnder(module) is { } row)
+      {
+        var used = UsedOn(row.Identifier);
+        var text = $"<b>{NameOf(row.ArmyPainterMaterial, row.Identifier)}</b>\n<size=85%>{(used == "" ? "Not used on any unit of this scheme" : used)}</size>";
+        StudioPanel.ShowTip(Palette.SwatchColors(row).main, text, cursor);
+        return;
+      }
       if (slot == null || module == null)
       {
         // Over the Studio panel: a button's hover text, if it has one.

@@ -189,7 +189,7 @@ internal static class DevBridge
         return $"pretend multiplayer {DoW4.Shared.MultiplayerMenu.Pretend}; in battle {SchemeExtras.BattleHook.InBattle}, real multiplayer "
           + $"{SchemeExtras.BattleHook.Multiplayer}, Painter stock {SchemeExtras.BattleHook.Stock}, decals off {Studio.DecalStore.Off()}";
       case "mpmenu":
-        return DoW4.Shared.MultiplayerMenu.Describe();
+        return DoW4.Shared.MultiplayerMenu.Describe() + "\n" + DecalNotice.Describe();
       case "quit":
         Application.Quit();
         return "quitting";
@@ -366,6 +366,48 @@ internal static class DevBridge
         Studio.Painter?.SetPreviewDirty();
         return $"pattern {data.Pattern} colour {data.Color} strength {data.Strength}";
       }
+      case "patsharp":
+        // patsharp [off|aa|copy|probe|mips|config]: how the Painter's bake draws the mod's patterns (PatternSharp), then a
+        // re-bake
+        if (arg != "")
+        {
+          PatternSharp.ModeOverride = arg == "config" ? null : arg;
+          PatternSharp.Rebake();
+        }
+        return PatternSharp.Status();
+      case "patforce":
+        // patforce <pattern>|none: every layer with one of the mod's patterns bakes with this one (a size without
+        // repainting), then a re-bake
+        PatternSharp.Force = arg == "" || arg == "none" ? null : arg;
+        PatternSharp.Rebake();
+        return PatternSharp.Status();
+      case "patdensity":
+        // patdensity <pixels>: the aa copies' design pixels per bake texel at size L, then a re-bake
+        PatternSharp.Density = float.Parse(arg, System.Globalization.CultureInfo.InvariantCulture);
+        PatternSharp.Rebake();
+        return PatternSharp.Status();
+      case "patenc":
+        // patenc auto|full|hard|half|low: how a copy texel's coverage becomes the shader's value
+        if (arg != "")
+        {
+          PatternSharp.Encoding = arg;
+          PatternSharp.Rebake();
+        }
+        return PatternSharp.Status();
+      case "pattest":
+      {
+        // pattest <pattern> [#main] [#second] [strength]: a Pattern style with one of the mod's patterns, painted on the
+        // selected parts (selectat / selectall first; the Advanced painter open)
+        var t = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var main = t.Length > 1 ? t[1] : "#1E3A8A";
+        var second = t.Length > 2 ? t[2] : "#F2EFE6";
+        var strength = t.Length > 3 ? t[3] : "1";
+        PatternLibrary.Ensure(t[0]);
+        var json = "{\"type\":\"Pattern\",\"color\":\"" + main + "\",\"smoothness\":0.3,\"pattern\":{\"name\":\"" + t[0] + "\",\"color\":\"" + second + "\",\"strength\":" + strength + "}}";
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        Palette.AddBuilt($"Pat {t[0]}", doc.RootElement.Clone());
+        return "pattern style built: " + json;
+      }
       case "patsize":
         PatternSize.SetScale(float.Parse(arg, System.Globalization.CultureInfo.InvariantCulture));
         PatternSize.Tick();
@@ -402,6 +444,12 @@ internal static class DevBridge
       }
       case "partmasks": return Studio.Parts.DescribeMasks();
       case "unitsinfo": return Units.Describe();
+      // unitcoverage: every unit of the game and mods vs the Painter's unit menu (report: unit-coverage.txt)
+      case "unitcoverage": return UnitCoverage.Run();
+      // postershots: the Photo Studio's Poster shots button (Dec 25)
+      case "postershots": Studio.Parade.PosterShots(); return "poster shots started";
+      // usedon <style id>: the style label's "Used on" line and counts for a style of the scheme being edited (Dec 25)
+      case "usedon": return arg == "" ? Studio.StyleTools.AllUses() : Studio.StyleTools.UsedOn(arg) + " | " + string.Join(", ", Studio.StyleTools.UseCounts(arg).Select(kv => $"{kv.Key} {kv.Value}"));
       // campaignunits: Nulpherus-1 (archetype, army bases, Painter entries, preview clip)
       case "campaignunits": return Units.CampaignDescribe();
       case "guardsetup": return Units.GuardSetup();

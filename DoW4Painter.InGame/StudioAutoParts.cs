@@ -24,7 +24,8 @@ internal static class AutoParts
   // Model data that get parts this way (the Guard's units, The Lion).
   // The campaign character (Nulpherus-1; Dec 19) only in the Painter: his game masks are empty, and his dialogue
   // portraits and campaign battles keep the game's look.
-  internal static bool Wanted(string name) => name.StartsWith("adm_tchpriestuniq") ? Driver.PainterOpen
+  // The Alpha Squig (Dec 26) the same way: his masks name no part either.
+  internal static bool Wanted(string name) => name.StartsWith("adm_tchpriestuniq") || name.StartsWith("ork_alphasquiguniq") ? Driver.PainterOpen
     : name.StartsWith("imp_") || name.StartsWith("spm_primarch");
 
   static readonly Dictionary<string, Texture2D> Made = new();

@@ -13,6 +13,9 @@ internal enum Category
   Projectile,
   Muzzle,
   Impact,
+  /// <summary>Dec 25 (Discord via Andreas: "flamers count as beams and get recoloured"): flamers, burnas, skorchas and
+  /// heat rays are beam weapons to the game; they are their own kind here, stock unless given a flamer colour.</summary>
+  Flame,
 }
 
 /// <summary>A resolved colour: hue and saturation of the pick (sRGB HSV), its value (kept for reference; brightness
@@ -41,12 +44,14 @@ internal sealed class FactionColours
   public ColourSlot Projectile { get; set; } = new();
   public ColourSlot Muzzle { get; set; } = new();
   public ColourSlot Impact { get; set; } = new();
+  public ColourSlot Flame { get; set; } = new();
 
   internal ColourSlot Get(Category c) => c switch
   {
     Category.Beam => Beam,
     Category.Projectile => Projectile,
     Category.Muzzle => Muzzle,
+    Category.Flame => Flame,
     _ => Impact,
   };
 }
@@ -192,7 +197,7 @@ internal static class Colours
   internal static void Refresh()
   {
     AnyActive = File.Enabled && File.Factions.Values.Any(f => f.Enabled &&
-      new[] { f.Beam, f.Projectile, f.Muzzle, f.Impact }.Any(s => Parse(s.Colour) != null));
+      new[] { f.Beam, f.Projectile, f.Muzzle, f.Impact, f.Flame }.Any(s => Parse(s.Colour) != null)); // r19: flamer-only files count too
   }
 
   static string Validate(ColourFile f)
@@ -242,8 +247,14 @@ internal static class Colours
     var key = KeyOf(faction);
     // The army's scheme colour (DoW4 Painter's per-scheme rows) first: a beam weapon's beam colour, a gun's shot colour,
     // and their muzzle flashes and impacts unless colours.json gives those a colour of their own or switches follow off.
-    var weapon = kind == Category.Beam ? Category.Beam : Category.Projectile;
-    var schemeShot = weapon == Category.Beam ? SchemeColours.BeamOf(battleSlot) : SchemeColours.ShotOf(battleSlot);
+    // Flamers (Dec 25): their own scheme row and colours.json slot; never the beam colour, stock while those are empty.
+    var weapon = kind is Category.Beam or Category.Flame ? kind : Category.Projectile;
+    var schemeShot = weapon switch
+    {
+      Category.Beam => SchemeColours.BeamOf(battleSlot),
+      Category.Flame => SchemeColours.FlameOf(battleSlot),
+      _ => SchemeColours.ShotOf(battleSlot),
+    };
     if (schemeShot == null && weapon == Category.Projectile && faction == Faction.Necron && File.NecronGlow && Host.NecronGlow())
     {
       // Necron gauss shots are green glow too: with no shot colour of their own they follow the scheme's beam colour.
@@ -332,7 +343,8 @@ internal static class Colours
   /// <summary>Written when colours.json is missing: every army stock, with notes (comments are allowed in the file).</summary>
   const string DefaultText = @"// DoW4 Beam Colours: weapon effect colours per army.
 // Categories: beam, projectile (bullets, bolts, tracers), muzzle (muzzle flashes, charge and cool-down glows),
-// impact (impacts and explosions of that army's weapons).
+// impact (impacts and explosions of that army's weapons), flame (flamers, burnas, skorchas, heat rays: stock unless
+// given a colour; their flashes and impacts follow it).
 //   ""colour"": ""#RRGGBB"" recolours the category; null keeps the stock look.
 //   ""follow"": true (muzzle, impact) uses the weapon's own colour (its beam or projectile colour) while ""colour"" is null.
 //   ""intensity"": brightness on top of the stock brightness (1 = stock).

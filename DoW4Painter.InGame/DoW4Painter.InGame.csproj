@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>DoW4Painter.InGame</AssemblyName>
-    <Version>0.16.1</Version>
+    <Version>0.17.0</Version>
     <Product>DoW4 Painter In-Game</Product>
     <Company>dow4painter.com</Company>
     <RootNamespace>DoW4Painter.InGame</RootNamespace>
@@ -49,6 +49,8 @@
     <Reference Include="UnityEngine.AnimationModule"><HintPath>$(GameDir)\BepInEx\interop\UnityEngine.AnimationModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.RTSCamera.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.RTSCamera.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Dow4.Data.Entities.Model"><HintPath>$(GameDir)\BepInEx\interop\Dow4.Data.Entities.Model.dll</HintPath><Private>false</Private></Reference>
+    <!-- UnitData (Dec 25: unit coverage, StudioUnitCoverage.cs). -->
+    <Reference Include="Dow4.Data.Entities.Standalone"><HintPath>$(GameDir)\BepInEx\interop\Dow4.Data.Entities.Standalone.dll</HintPath><Private>false</Private></Reference>
     <!-- Battle units for the anime look's boxes (BattleAnime.cs): Game, BattleView, the spatial service. -->
     <Reference Include="KingArt.GameLib.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.GameLib.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Dow4.Entities"><HintPath>$(GameDir)\BepInEx\interop\Dow4.Entities.dll</HintPath><Private>false</Private></Reference>
@@ -96,6 +98,9 @@
     <Reference Include="KingArt.Ui.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Ui.Public.dll</HintPath><Private>false</Private></Reference>
     <!-- Mods in multiplayer rows: the game's setting types (BoolSetting, categories). -->
     <Reference Include="KingArt.GameSettings.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.GameSettings.Public.dll</HintPath><Private>false</Private></Reference>
+    <!-- The lobby's visibility and the matchmaking search (DecalNotice.cs). -->
+    <Reference Include="KingArt.KaosClient.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.KaosClient.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Kaos.DoW.ClientApi.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.Kaos.DoW.ClientApi.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.GameCore.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.GameCore.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.localization.Internal"><HintPath>$(GameDir)\BepInEx\interop\KingArt.localization.Internal.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.localization.Public"><HintPath>$(GameDir)\BepInEx\interop\KingArt.localization.Public.dll</HintPath><Private>false</Private></Reference>

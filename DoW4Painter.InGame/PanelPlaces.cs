@@ -26,6 +26,7 @@ internal static class PanelPlaces
   internal const string Studio = "studio";
   internal const string Site = "site";
   internal const string Campaign = "campaign";
+  internal const string DecalNotice = "decal-notice";
   internal const string Desk = "desk";
 
   /// <summary>Goes up by one with each reset; Freehand forgets its places when it changes.</summary>

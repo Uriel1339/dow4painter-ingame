@@ -23,6 +23,11 @@ internal static class Units
   // What TryAddArchetype was asked to add in the last faction refresh (archetype, data id, variants).
   internal static readonly List<string> Added = new();
 
+  /// <summary>Dec 25 (unit coverage, UnitCoverage): every archetype the Painter's unit lists showed this session, with
+  /// the army whose list it was in, and the armies whose lists were built.</summary>
+  internal static readonly Dictionary<string, string> Listed = new();
+  internal static readonly HashSet<Faction> ListsBuilt = new();
+
   [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.RefreshModelsForFaction))]
   static void Refreshing(ArmyPainterViewModel __instance)
   {
@@ -38,12 +43,16 @@ internal static class Units
   static bool _centreFound;
   static Vector3 _centreOffset, _baseLocal, _lastSet;
   static Transform? _centreBone;
+  // Dec 26: the Alpha Squig's preview clip does the same (9.5 m off the pivot); his fifteen battle animations don't, so
+  // the offset is measured again for each pose.
+  static string _centrePose = "";
+  static float _centreAt;
 
-  /// <summary>LateUpdate while the Painter is open: Nulpherus-1's body over the model's pivot.</summary>
+  /// <summary>LateUpdate while the Painter is open: Nulpherus-1's and the Alpha Squig's bodies over the model's pivot.</summary>
   internal static void HoldCentre()
   {
     var model = Studio.Model;
-    if (model == null || Studio.Scene?._archetype?.Identifier != Nulpherus)
+    if (model == null || Studio.Scene?._archetype?.Identifier is not (Nulpherus or AlphaSquig))
     {
       _centred = IntPtr.Zero;
       return;
@@ -53,9 +62,26 @@ internal static class Units
       _centred = model.Pointer;
       _centreFound = false;
       _centreBone = null;
+      _centrePose = Studio.Pose.Name;
+      _centreAt = 0f;
+    }
+    if (_centrePose != Studio.Pose.Name)
+    {
+      _centrePose = Studio.Pose.Name;
+      if (_centreFound && _centreBone != null && !_centreBone.WasCollected && _centreBone.localPosition == _lastSet)
+      {
+        _centreBone.localPosition = _baseLocal;
+      }
+      _centreFound = false;
+      // Past the blend into the new pose.
+      _centreAt = Time.unscaledTime + 0.4f;
     }
     if (!_centreFound)
     {
+      if (Time.unscaledTime < _centreAt)
+      {
+        return;
+      }
       // Measured once the clip has moved him (the bind pose stands on the pivot).
       var smr = model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false).FirstOrDefault()?.Cast<SkinnedMeshRenderer>();
       if (smr == null || smr.rootBone == null)
@@ -67,11 +93,11 @@ internal static class Units
       {
         return;
       }
-      _centreOffset = new Vector3(c.x, 0f, c.z);
+      _centreOffset = new Vector3(c.x, Studio.Scene?._archetype?.Identifier == AlphaSquig ? Sunk(model) : 0f, c.z);
       _centreBone = smr.rootBone;
       _centreFound = true;
       _lastSet = new Vector3(float.NaN, 0f, 0f);
-      Plugin.Logger.LogInfo($"Units: Nulpherus-1 moved {_centreOffset.magnitude:0.00} m onto the turning point ({_centreBone.name})");
+      Plugin.Logger.LogInfo($"Units: {Studio.Scene?._archetype?.Identifier} moved {new Vector2(_centreOffset.x, _centreOffset.z).magnitude:0.00} m onto the turning point and {-_centreOffset.y:0.00} m up ({_centreBone.name})");
     }
     var bone = _centreBone;
     if (bone == null || bone.WasCollected)
@@ -90,35 +116,96 @@ internal static class Units
     bone.localPosition = _lastSet;
   }
 
-  /// <summary>Nulpherus-1 last in the unit list, below the Titans (Andreas, Dec 20: "kinda useless and just for fun"):
-  /// he goes in with the first unit added and the list keeps that order, so his entry moves to the end afterwards.</summary>
+  /// <summary>How far the posed body reaches below the model's own ground, as a height (0 or less). Dec 26 (Andreas: "stuck
+  /// in the ground"): the Alpha Squig's preview clip also holds him too low. Never above 0: a pose in the air stays there.</summary>
+  static float Sunk(Transform model)
+  {
+    var low = 0f;
+    foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
+    {
+      var smr = c.Cast<SkinnedMeshRenderer>();
+      if (smr == null || !smr.enabled || smr.sharedMesh == null)
+      {
+        continue;
+      }
+      var mesh = new Mesh();
+      try
+      {
+        smr.BakeMesh(mesh, true);
+        // The copy holds the scale already: only its place and turn are left.
+        var at = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
+        var toModel = model.worldToLocalMatrix * at;
+        foreach (var v in mesh.vertices)
+        {
+          low = Math.Min(low, toModel.m10 * v.x + toModel.m11 * v.y + toModel.m12 * v.z + toModel.m13);
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo($"Units: {smr.name} not measured against the ground: {e.Message}");
+      }
+      finally
+      {
+        UnityEngine.Object.Destroy(mesh);
+      }
+    }
+    return low;
+  }
+
+  /// <summary>The end of the unit list: God Machines' units (Andreas, Dec 26: "all titan units should be on the bottom of
+  /// the list, not on top"; the Gargant came first), then the campaign units this mod adds (Dec 20: Nulpherus-1 below the
+  /// Titans, "kinda useless and just for fun"). The list keeps the order the units went in, so they move afterwards.</summary>
   [HarmonyPostfix, HarmonyPriority(Priority.Last), HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.RefreshModelsForFaction))]
   static void Refreshed(ArmyPainterViewModel __instance)
   {
     try
     {
-      if (!CampaignOn || __instance.AvailableModels is not { } list || !NameKeys.TryGetValue(Nulpherus, out var key))
+      if (__instance.AvailableModels is not { } list || __instance._currentConfigDataDictionary is not { } configs)
       {
         return;
       }
-      var name = Text(key, Nulpherus);
-      for (var i = 0; i < list.Count - 1; i++)
+      var titans = new List<string>();
+      var campaign = new List<string>();
+      for (var i = 0; i < list.Count; i++)
       {
-        if (list[i] == name)
+        var name = list[i];
+        if (name == null || !configs.TryGetValue(name, out var config) || config == null)
         {
-          list.Move(i, list.Count - 1);
-          // The game picks the first entry before this runs: keep the faction's own first unit selected.
-          if (i == 0 && __instance.SelectedModel == name)
-          {
-            __instance.SelectedModel = list[0];
-          }
-          break;
+          continue;
         }
+        var id = config.Identifier;
+        if (Studio.Titans.Of(id) != null)
+        {
+          titans.Add(name);
+        }
+        else if (CampaignUnits.Any(u => u.Id == id))
+        {
+          campaign.Add(name);
+        }
+      }
+      var last = titans.Concat(campaign).ToList();
+      if (last.Count == 0 || last.Count == list.Count)
+      {
+        return;
+      }
+      var first = list[0];
+      foreach (var name in last)
+      {
+        var from = list.IndexOf(name);
+        if (from >= 0 && from < list.Count - 1)
+        {
+          list.Move(from, list.Count - 1);
+        }
+      }
+      // The game picks the first entry before this runs: keep the faction's own first unit selected.
+      if (last.Contains(first) && __instance.SelectedModel == first)
+      {
+        __instance.SelectedModel = list[0];
       }
     }
     catch (Exception e)
     {
-      Plugin.Logger.LogInfo("Units: Nulpherus-1 not moved to the end: " + e.Message);
+      Plugin.Logger.LogInfo("Units: Titans and campaign units not moved to the end: " + e.Message);
     }
   }
 
@@ -155,6 +242,10 @@ internal static class Units
       else if (CampaignOn && currentFaction == Faction.AdeptusMechanicus)
       {
         Inject.Add((Nulpherus, "adm_tchpriestuniq_base"));
+      }
+      else if (CampaignOn && currentFaction == Faction.Ork)
+      {
+        Inject.Add((AlphaSquig, AlphaSquigData));
       }
     }
     if (!_injecting && !_injected)
@@ -210,6 +301,11 @@ internal static class Units
       Plugin.Logger.LogInfo($"Units: {archetypeConfig.Identifier} shown in the Painter");
     }
     Added.Add($"{archetypeConfig?.Identifier} data {dataIdentifier} variants {puppetVariants?.Count} show {archetypeConfig?.ShowInArmyPainter} faction {archetypeConfig?.Faction} (refresh for {currentFaction})");
+    ListsBuilt.Add(currentFaction);
+    if (archetypeConfig is { ShowInArmyPainter: true } shown && !string.IsNullOrEmpty(shown.Identifier))
+    {
+      Listed[shown.Identifier] = currentFaction.ToString();
+    }
   }
 
   /// <summary>
@@ -245,6 +341,10 @@ internal static class Units
         if (sub != null && sub.ModelIdentifier == dataIdentifier && (sub.OverridePrefab == null || !sub.OverridePrefab.RuntimeKeyIsValid()))
         {
           sub.OverridePrefab = vehicle.PuppetPrefab;
+          if (archetypeConfig.Identifier == AlphaSquig && _squigClip != null)
+          {
+            sub.OverrideClip = _squigClip;
+          }
           Added.Add($"inject: {dataIdentifier} gets its battle puppet {vehicle.PuppetPrefab.RuntimeKey}");
         }
       }
@@ -401,6 +501,8 @@ internal static class Units
     ["nec_scarabs"] = "unit_nec_scarabs_standard_default_name",
     // "Nulpherus-1" (the unit's name).
     ["adm_tchpriestuniq"] = "unit_adm_tchpriestuniq_default_name",
+    // "Alpha Squig" (CampaignSetup adds the text; the game's own name for him is "Squigosaur", which the list has).
+    ["ork_alphasquiguniq"] = "dow4painter_alphasquig_name",
   };
 
   static bool _setUp;
@@ -587,6 +689,29 @@ internal static class Units
   // portrait bust. She had no unit data; her prefab was imp_governor_base.prefab, GUID 44372a040d86b764ca09185ecf31f64b,
   // on the Commander's archetype (83 of her 84 bone paths are his).
   internal const string Nulpherus = "adm_tchpriestuniq";
+  // The Alpha Squig (Andreas, Dec 26: "so same as Nulpherus-1... just add them...? lol"): a campaign vehicle with
+  // Painter model data (ork_alphasquiguniq_LOD0/LOD3), no Painter archetype and masks that name no part (AutoParts).
+  // Archetype and army base configs start from the Squigosaur's; his battle puppet is his prefab (AddedVehicle), his
+  // preview his own ui_idle clip. Painter only, as Nulpherus-1: battles keep the game's look.
+  internal const string AlphaSquig = "ork_alphasquiguniq";
+  const string AlphaSquigData = "ork_alphasquiguniq_base";
+  const string AlphaSquigClipGuid = "64f0dd67054183f4b96c217d4933bc1d";
+
+  // The added campaign units: archetype, the one it is copied from, and that one's stand-in.
+  static readonly (string Id, string From, string Also)[] CampaignUnits =
+  {
+    (Nulpherus, "adm_tchnoarch", "adm_skimarshal"),
+    (AlphaSquig, "ork_beastbosssquig", "ork_squighogboy"),
+  };
+
+  /// <summary>A unit this mod adds to the Painter without touching its unit data: its archetype and army.</summary>
+  internal static (string Archetype, Faction Faction)? OwnUnit(string data) => !CampaignOn ? null : data switch
+  {
+    "adm_tchpriestuniq_base" => (Nulpherus, Faction.AdeptusMechanicus),
+    AlphaSquigData => (AlphaSquig, Faction.Ork),
+    _ => null,
+  };
+
   internal static bool CampaignOn;
   // Unit data ids with the prefab to load (GUID; null: the unit data's own).
   static readonly Dictionary<string, string?> CampaignPrefabs = new()
@@ -599,12 +724,16 @@ internal static class Units
   static string _clipState = "not asked for";
   static readonly List<string> CampaignNotes = new();
 
-  /// <summary>The campaign character's archetype, cloned from the Technoarcheologist's.</summary>
+  /// <summary>The campaign units' archetypes, each cloned from a unit of the same army (CampaignUnits).</summary>
   internal static string CampaignSetup()
   {
     var lines = new List<string>();
     var archetypes = Archetypes();
-    foreach (var (id, from, also) in new[] { (Nulpherus, "adm_tchnoarch", "adm_skimarshal") })
+    if (Texts() is { } texts && !texts.ContainsKey(NameKeys[AlphaSquig]))
+    {
+      texts[NameKeys[AlphaSquig]] = new KingArt.Localization.Internal.Text.LocalizedTextData("Alpha Squig");
+    }
+    foreach (var (id, from, also) in CampaignUnits)
     {
       if (archetypes.ContainsKey(id))
       {
@@ -622,27 +751,31 @@ internal static class Units
       cfg.ShowInArmyPainter = true;
       cfg.hideFlags = HideFlags.DontUnloadUnusedAsset;
       cfg.LocalizationKeyOverride = NameKeys[id];
-      if (id == Nulpherus)
-      {
-        // The Technoarcheologist's own animations for his models aren't his.
-        cfg.AnimationOverrides = new Il2CppSystem.Collections.Generic.List<AnimationOverride>();
-      }
+      // The source unit's own animations for its models aren't his.
+      cfg.AnimationOverrides = new Il2CppSystem.Collections.Generic.List<AnimationOverride>();
       AllBodyParts(cfg);
       // Dec 19 in game: Nulpherus-1 (5.3 m with his staff) touched the top of the screen at the Technoarcheologist's 14 m.
       if (id == Nulpherus)
       {
         cfg.CameraDistance = Math.Max(cfg.CameraDistance, 18f);
       }
+      // Dec 26 in game: the squig (4.5 m, no rider) sat at the bottom of the picture at the Squigosaur's 30 m and 3.7 m.
+      if (id == AlphaSquig)
+      {
+        cfg.CameraDistance = 24f;
+        cfg.FocalPointHeight = 1.9f;
+      }
       lines.Add($"{id}: archetype from {source.Identifier} ({Text(NameKeys[id], id)}), camera distance {cfg.CameraDistance}, focal height {cfg.FocalPointHeight}");
     }
     CampaignOn = true;
     LoadNulpherusClip();
+    LoadSquigClip();
     CampaignNotes.Clear();
     CampaignNotes.AddRange(lines);
     return string.Join("\n", lines);
   }
 
-  /// <summary>Nulpherus's config in every Adeptus Mechanicus army base (like the Technoarcheologist's).</summary>
+  /// <summary>The campaign units' configs in every army base of their army (like the unit they are copied from).</summary>
   internal static string CampaignRoots()
   {
     var svc = Vm?.ArmyPainterSchemeService;
@@ -652,7 +785,7 @@ internal static class Units
     }
     var archetypes = Archetypes();
     var lines = new List<string>();
-    foreach (var (id, like1, like2) in new[] { (Nulpherus, "adm_tchnoarch", "adm_skimarshal") })
+    foreach (var (id, like1, like2) in CampaignUnits)
     {
       if (!archetypes.TryGetValue(id, out var cfg))
       {
@@ -733,6 +866,52 @@ internal static class Units
     }
   }
 
+  static AnimationClip? _squigClip;
+  static bool _squigClipAsked;
+
+  static void LoadSquigClip()
+  {
+    if (_squigClipAsked || Driver.Instance == null)
+    {
+      return;
+    }
+    _squigClipAsked = true;
+    Driver.Instance.StartCoroutine(LoadSquig());
+  }
+
+  static System.Collections.IEnumerator LoadSquig()
+  {
+    AsyncOperationHandle<AnimationClip> h;
+    try
+    {
+      h = new AssetReferenceT<AnimationClip>(AlphaSquigClipGuid).LoadAssetAsync();
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogInfo("Units: the Alpha Squig's preview clip failed: " + e.Message);
+      yield break;
+    }
+    var waited = 0f;
+    while (!h.IsDone && waited < 15f)
+    {
+      waited += Time.unscaledDeltaTime;
+      yield return null;
+    }
+    if (!h.IsDone || h.Status != AsyncOperationStatus.Succeeded || h.Result == null)
+    {
+      Plugin.Logger.LogInfo("Units: the Alpha Squig's preview clip " + (h.IsDone ? "failed: " + h.Status : "timed out"));
+      yield break;
+    }
+    _squigClip = h.Result;
+    _squigClip.hideFlags = HideFlags.DontUnloadUnusedAsset;
+    if (Archetypes().TryGetValue(AlphaSquig, out var cfg))
+    {
+      cfg.PreviewAnimation = _squigClip;
+      cfg.DecalPreviewAnimation = _squigClip;
+    }
+    Plugin.Logger.LogInfo($"Units: the Alpha Squig's preview clip loaded ({_squigClip.name}, {_squigClip.length:0.0} s)");
+  }
+
   static void LoadNulpherusClip()
   {
     if (_nulpherusClip != null || _clipState == "loading" || Driver.Instance == null)
@@ -785,7 +964,7 @@ internal static class Units
     var lines = new List<string> { $"campaign units {(CampaignOn ? "set up" : "not set up (ExtraUnits off or the Painter not opened yet)")}" };
     lines.AddRange(CampaignNotes);
     var archetypes = Archetypes();
-    foreach (var id in new[] { Nulpherus })
+    foreach (var (id, _, _) in CampaignUnits)
     {
       if (!archetypes.TryGetValue(id, out var cfg))
       {
@@ -801,7 +980,7 @@ internal static class Units
       foreach (var kv in map)
       {
         var arch = kv.Key?.Identifier;
-        if (arch != Nulpherus || kv.Value == null)
+        if (arch != Nulpherus && arch != AlphaSquig || kv.Value == null)
         {
           continue;
         }
@@ -812,7 +991,7 @@ internal static class Units
         }
       }
     }
-    lines.AddRange(Added.Where(a => a.Contains("tchpriestuniq")));
+    lines.AddRange(Added.Where(a => a.Contains("tchpriestuniq") || a.Contains(AlphaSquig)));
     return string.Join("\n", lines);
   }
 

@@ -198,6 +198,7 @@ internal class Driver : MonoBehaviour
       {
         open = _painterOpen;
       }
+      Guard(() => DecalNotice.Tick(ui));
       _painterOpen = open;
       if (!open)
       {

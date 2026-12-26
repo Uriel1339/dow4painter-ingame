@@ -162,7 +162,63 @@ internal static partial class Studio
       var kinds = Kinds();
       int? body = _bodyPick >= 0 && _bodyPick < bodies.Count ? bodies[_bodyPick] : null;
       var kind = _kindPick >= 0 && _kindPick < kinds.Count ? kinds[_kindPick] : null;
-      return List().Where(p => (body == null || p.x == body) && (kind == null || KindOf(p.y) == kind)).ToList();
+      var bare = _kindPick == kinds.Count ? Styled() : null;
+      return List().Where(p => (body == null || p.x == body) && (kind == null || KindOf(p.y) == kind) && (bare == null || !bare.Contains(p))).ToList();
+    }
+
+    /// <summary>
+    /// Dec 25 (Dan: a way to see "which parts have no style"): the parts of the unit on show that the scheme being edited
+    /// gives a style, base (BaseMaterialTargets) or Advanced (AdvancedTargets), in its data for this unit type. The
+    /// kind cycler's last choice, "Unpainted", is every other part (Armoury pieces' parts included, and a Titan's parts
+    /// its donor lacks). Empty when the scheme has no data for the unit (then every part counts as unpainted).
+    /// </summary>
+    static HashSet<Vector2Int> Styled()
+    {
+      var set = new HashSet<Vector2Int>();
+      // The Advanced painter's own part-to-style map when it's open (what the style label reads): parts the scheme's
+      // base mapping paints count as styled there too. Dec 25 in game: the data lists alone called 51 of the stock
+      // Ultramarines Intercessor's 114 parts unpainted.
+      var module = Palette.Module;
+      if (module != null && module.IsActive && module._targetToSlot is { } map)
+      {
+        foreach (var kv in map)
+        {
+          if (kv.Value?.TryCast<Assets.Code.UI.com.kingart.dow.ui.ViewModels.AbstractStyleSlotViewModel>()?.ArmyPainterMaterial != null)
+          {
+            set.Add(kv.Key);
+          }
+        }
+        return set;
+      }
+      var arch = Scene?._archetype?.Identifier ?? "";
+      var dict = Palette.Scheme?.ArchetypeDataDictionary;
+      if (arch == "" || dict == null || !dict.ContainsKey(arch) || dict[arch] is not { } data)
+      {
+        return set;
+      }
+      var bases = data.BaseMaterialTargets;
+      for (var i = 0; bases != null && i < bases.Count; i++)
+      {
+        if (bases[i]?.MaterialTargets is { } l && !string.IsNullOrEmpty(bases[i].AssignedMaterialIdentifier))
+        {
+          for (var j = 0; j < l.Count; j++)
+          {
+            set.Add(l[j]);
+          }
+        }
+      }
+      var advanced = data.AdvancedTargets;
+      for (var i = 0; advanced != null && i < advanced.Count; i++)
+      {
+        if (advanced[i]?.TargetList is { } l && !string.IsNullOrEmpty(advanced[i].MaterialIdentifier))
+        {
+          for (var j = 0; j < l.Count; j++)
+          {
+            set.Add(l[j]);
+          }
+        }
+      }
+      return set;
     }
 
     internal static void PickBody(int by)
@@ -174,8 +230,9 @@ internal static partial class Studio
 
     internal static void PickKind(int by)
     {
+      // All materials (-1), each kind, then Unpainted (n, Dec 25)
       var n = Kinds().Count;
-      _kindPick = n == 0 ? -1 : ((_kindPick + 1 + by) % (n + 1) + n + 1) % (n + 1) - 1;
+      _kindPick = n == 0 ? -1 : ((_kindPick + 1 + by) % (n + 2) + n + 2) % (n + 2) - 1;
       Preview();
     }
 
@@ -252,7 +309,7 @@ internal static partial class Studio
           return "All materials";
         }
         var kinds = Kinds();
-        var kind = _kindPick >= 0 && _kindPick < kinds.Count ? "All " + kinds[_kindPick] : "All materials";
+        var kind = _kindPick >= 0 && _kindPick < kinds.Count ? "All " + kinds[_kindPick] : _kindPick == kinds.Count ? "Unpainted" : "All materials";
         return $"{kind} ({Matching().Count})";
       }
     }

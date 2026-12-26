@@ -36,11 +36,22 @@ internal sealed class StampRecord
   public float Angle { get; set; }
   public float OffX { get; set; }
   public float OffY { get; set; }
-  /// <summary>surface (the zone laid flat on its own), flat (from the camera that placed it) or box.</summary>
+  /// <summary>surface (the zone laid flat on its own), flat (from the camera that placed it) or box (fills only).</summary>
   public string Laid { get; set; } = "surface";
   /// <summary>Flat and box: the placing camera's right, up and forward (9 numbers) and the pattern's origin (3).</summary>
   public float[]? Plane { get; set; }
   public float[]? Origin { get; set; }
+  /// <summary>Flat stamps: where the placing camera stood (3), and which way the surfaces it paints are wound (1: facing
+  /// it; -1: the one clicked was seen from behind).</summary>
+  public float[]? Eye { get; set; }
+  public int Side { get; set; } = 1;
+  /// <summary>Flat and box: how the meshes stood when it was placed, so its paint comes out the same in any pose. Stood:
+  /// per mesh what carries its rest pose there (FlatPaint.Stood, 12 numbers). Meshes without: from their pose of the
+  /// moment, carried back by points of the record's mesh (HeldBy, vertex numbers) to where they were (Held, 3 each).
+  /// Neither in records from before Dec 26: the pose of the moment as it is.</summary>
+  public Dictionary<string, float[]>? Stood { get; set; }
+  public int[]? HeldBy { get; set; }
+  public float[]? Held { get; set; }
   // Where (stamp): the mesh, the triangle and the point in it (weights of its corners 1 and 2).
   public string Mesh { get; set; } = "";
   public int Tri { get; set; } = -1;
@@ -94,7 +105,26 @@ internal sealed class StampRecord
     var c = (StampRecord)MemberwiseClone();
     c.Plane = Plane?.ToArray();
     c.Origin = Origin?.ToArray();
+    c.Eye = Eye?.ToArray();
+    c.Held = Held?.ToArray();
+    c.HeldBy = HeldBy?.ToArray();
+    c.Stood = Stood?.ToDictionary(x => x.Key, x => x.Value.ToArray());
     return c;
+  }
+
+  /// <summary>Laid flat (or box) from the camera that placed it: no surface layout is needed.</summary>
+  [System.Text.Json.Serialization.JsonIgnore]
+  public bool FromCamera => Laid != "surface" && Plane is { Length: 9 } && Origin is { Length: 3 }
+    && (Kind == "fill" || (Kind == "stamp" && Repeat == "" && Eye is { Length: 3 }));
+
+  /// <summary>Back onto the surface: nothing of the camera kept.</summary>
+  public void ToSurface()
+  {
+    Laid = "surface";
+    Plane = Origin = Eye = Held = null;
+    Stood = null;
+    Side = 1;
+    HeldBy = null;
   }
 
   [System.Text.Json.Serialization.JsonIgnore]
@@ -119,7 +149,7 @@ internal sealed class StampRecord
 /// Stamps and fills as objects: placing, making their paint, selecting, changing, moving, deleting and reordering them,
 /// each one undo step (Store.RecordStep). A record's paint is laid on the zone's surface layout (SurfaceLayout: the zone
 /// unfolded on its own, from the mesh, never the camera), so it is the same from every view and can be made again after
-/// any change. Brush paint over a record covers it as paint covers paint; the covered share stays covered when the
+/// any change; or flat from the camera that placed it (FlatPaint), which needs no layout and crosses separate pieces. Brush paint over a record covers it as paint covers paint; the covered share stays covered when the
 /// record is made again (PaintLayer.Eroded). The selected record is outlined in the bake and, with Stay in part, is the
 /// area the brush keeps to (Brush.BeginStroke); Protect leaves it open then.
 /// </summary>
@@ -170,6 +200,115 @@ internal static class StampRecords
   }
 
   static readonly Dictionary<string, List<Region>> Layouts = new();
+  // Layouts given up (SurfaceLayout.Run.LimitMs), with what to tell the player: not tried again on every call.
+  static readonly Dictionary<string, string> GivenUp = new();
+
+  /// <summary>Zones of more triangles than this are laid out on a worker thread (smaller ones took 135 ms at most, on
+  /// 681 zones of Space Marines and the Gargant, Dec 26).</summary>
+  const int BigZone = 2000;
+  /// <summary>The longest a layout may take on the worker thread: the game runs on meanwhile, so a slower PC gets the
+  /// Gargant's hull too (263354 triangles in one piece).</summary>
+  const double WorkerLimitMs = 180000;
+  /// <summary>What a call says when a layout it needs is being worked out; nothing was changed then.</summary>
+  internal const string Working = "Working out this part's surface...";
+
+  /// <summary>A zone's regions laid out, or why not, and the log's lines.</summary>
+  sealed record Worked(List<Region>? Regions, string Why, List<string> Log);
+
+  static readonly LayoutQueue<Worked> Queue = new();
+  static int _queueModel, _saidSeconds;
+  // The change that waits for its layout: the next change to the same record goes on from it.
+  static List<(ModelPaint Mp, StampRecord Rec)>? _waitingEdit;
+
+  /// <summary>A stamp, fill or change waits for its layout.</summary>
+  internal static bool Awaited => Queue.Awaited;
+
+  /// <summary>After a call that said Working: what to do once that layout is done. A change (<paramref name="alone"/>)
+  /// takes the place of any other that waits: it has them in it (Edited).</summary>
+  internal static void WhenReady(Action then, bool alone) => Queue.WhenReady(() =>
+  {
+    _waitingEdit = null;
+    then();
+  }, alone);
+
+  /// <summary>Whatever waits for a layout is let go (the layout itself is still finished and kept).</summary>
+  internal static void DropWaiting()
+  {
+    _waitingEdit = null;
+    if (Queue.Drop())
+    {
+      Stencil.LastResult = "stencil: the one that waited was let go";
+    }
+  }
+
+  /// <summary>Layouts under way stopped (another unit, the Painter left, the game quits).</summary>
+  internal static void StopLayouts()
+  {
+    _waitingEdit = null;
+    if (Queue.Stop())
+    {
+      Stencil.LastResult = "stencil: not placed, its unit is no longer on show";
+    }
+  }
+
+  /// <summary>Every frame: a layout that is done is kept, and what waited for it goes on.</summary>
+  internal static void Tick()
+  {
+    if (!Queue.Busy)
+    {
+      // Only between calls: a fill over many meshes needs all of its layouts at once.
+      if (Layouts.Count > 48)
+      {
+        Layouts.Clear();
+        GivenUp.Clear();
+      }
+      return;
+    }
+    if (!Game.PainterOpen || Game.Model?.GetInstanceID() != _queueModel)
+    {
+      StopLayouts();
+      return;
+    }
+    Queue.Tick((key, task) =>
+    {
+      if (task.IsCompletedSuccessfully)
+      {
+        Take(key, task.Result, out _);
+      }
+    });
+    if (Queue.Awaited && (int)Queue.Seconds is var s && s != _saidSeconds)
+    {
+      _saidSeconds = s;
+      if (s > 0)
+      {
+        Stencil.LastResult = $"{Working} {s} s";
+      }
+    }
+  }
+
+  /// <summary>A zone's layouts kept (or that they were given up) and what they said logged.</summary>
+  static List<Region>? Take(string key, Worked made, out string why)
+  {
+    foreach (var line in made.Log)
+    {
+      if (made.Regions == null)
+      {
+        Plugin.Logger.LogWarning(line);
+      }
+      else
+      {
+        Plugin.Logger.LogInfo(line);
+      }
+    }
+    why = made.Why;
+    if (made.Regions == null)
+    {
+      GivenUp[key] = made.Why;
+      return null;
+    }
+    Layouts[key] = made.Regions;
+    return made.Regions;
+  }
 
   internal static Func<ushort, bool> ZoneTest(string zone, int key) =>
     k => k != ushort.MaxValue && (zone == "unit" || key < 0 || (zone == "colour" ? k == key : k / 32 == key / 32));
@@ -216,7 +355,9 @@ internal static class StampRecords
     return kept;
   }
 
-  static List<Region> RegionsFor(Part p, ModelMaps maps, StampRecord rec, out string why)
+  /// <summary>The regions (see above); null with Working while a big zone's are worked out on the worker thread, and null
+  /// with what to tell the player when their surface can't be laid flat.</summary>
+  static List<Region>? RegionsFor(Part p, ModelMaps maps, StampRecord rec, out string why)
   {
     why = "";
     var local = rec.Kind == "stamp" && rec.Zone == "unit" && rec.Repeat == "" && rec.Tri >= 0;
@@ -226,9 +367,15 @@ internal static class StampRecords
     {
       return cached;
     }
-    if (Layouts.Count > 48)
+    if (GivenUp.TryGetValue(key, out var gaveUp))
     {
-      Layouts.Clear();
+      why = gaveUp;
+      return null;
+    }
+    if (Queue.Has(key))
+    {
+      why = Working;
+      return null;
     }
     var test = ZoneTest(rec.Zone, rec.ZoneKey);
     var uvs = p.Uv;
@@ -289,46 +436,80 @@ internal static class StampRecords
       var with = groups.Where(g => g.Value.Contains(rec.Tri)).Select(g => g.Key).ToList();
       groups = groups.Where(g => with.Contains(g.Key)).ToDictionary(g => g.Key, g => g.Value);
     }
+    if (groups.Sum(g => g.Value.Count) <= BigZone)
+    {
+      return Take(key, LayOut(p, groups, rec.Tri, size, $"{rec.Zone} {rec.ZoneKey}", new SurfaceLayout.Run()), out why);
+    }
+    // The part's arrays are .NET copies made once per pose and never written again (Mesh3D), so the worker reads them.
+    int clicked = rec.Tri;
+    var zone = $"{rec.Zone} {rec.ZoneKey}";
+    _queueModel = Game.Model?.GetInstanceID() ?? 0;
+    Queue.Ask(key, stop => LayOut(p, groups, clicked, size, zone, new SurfaceLayout.Run
+    {
+      LimitMs = WorkerLimitMs, Threads = Math.Max(1, Environment.ProcessorCount / 2), Background = true, Stop = stop,
+    }));
+    why = Working;
+    return null;
+  }
+
+  /// <summary>Groups of a mesh's triangles each laid out as a region. Works on any thread: it reads the part's .NET arrays
+  /// only, nothing of Unity's.</summary>
+  static Worked LayOut(Part p, Dictionary<int, List<int>> groups, int clicked, int size, string zone, SurfaceLayout.Run run)
+  {
+    var log = new List<string>();
+    var tri = p.Tri;
+    var v = p.V;
     var regions = new List<Region>();
-    foreach (var (_, all) in groups.OrderBy(g => g.Key))
+    var count = 0;
+    try
     {
-      // A face modelled twice, back to back (God Machines' Titan draws its faces from both sides this way), folds the
-      // layout over itself: one of each pair is laid out; the other shares its texels.
-      var list = OneOfEachFace(p, all, rec.Tri, out var twins);
-      if (twins > 0)
+      foreach (var (_, all) in groups.OrderBy(g => g.Key))
       {
-        Plugin.Logger.LogInfo($"Freehand: layout of {p.Name}: {twins} faces modelled twice left out");
+        // A face modelled twice, back to back (God Machines' Titan draws its faces from both sides this way), folds the
+        // layout over itself: one of each pair is laid out; the other shares its texels.
+        var list = OneOfEachFace(p, all, clicked, out var twins);
+        if (twins > 0)
+        {
+          log.Add($"Freehand: layout of {p.Name}: {twins} faces modelled twice left out");
+        }
+        count = list.Count;
+        var flat = new int[list.Count * 3];
+        for (var i = 0; i < list.Count; i++)
+        {
+          flat[3 * i] = tri[3 * list[i]];
+          flat[3 * i + 1] = tri[3 * list[i] + 1];
+          flat[3 * i + 2] = tri[3 * list[i] + 2];
+        }
+        var shape = RestFits(p, list) ? p.Rest! : v;
+        var lay = SurfaceLayout.Build(shape, v, flat, V3.UnitY, run);
+        var r = new Region { P = p, Tris = list.ToArray(), Layout = lay };
+        double area3 = 0, areaUv = 0;
+        for (var i = 0; i < list.Count; i++)
+        {
+          r.Slot[list[i]] = i;
+          int ia = flat[3 * i], ib = flat[3 * i + 1], ic = flat[3 * i + 2];
+          area3 += V3.Cross(v[ib] - v[ia], v[ic] - v[ia]).Length() / 2;
+          var e1 = (p.Uv[ib] - p.Uv[ia]) * size;
+          var e2 = (p.Uv[ic] - p.Uv[ia]) * size;
+          areaUv += MathF.Abs(e1.X * e2.Y - e1.Y * e2.X) / 2;
+        }
+        r.TexelWorld = areaUv > 0 ? (float)Math.Sqrt(area3 / areaUv) : 0.001f;
+        regions.Add(r);
+        log.Add($"Freehand: layout of {p.Name} {zone}: {lay.Describe()}");
       }
-      var flat = new int[list.Count * 3];
-      for (var i = 0; i < list.Count; i++)
-      {
-        flat[3 * i] = tri[3 * list[i]];
-        flat[3 * i + 1] = tri[3 * list[i] + 1];
-        flat[3 * i + 2] = tri[3 * list[i] + 2];
-      }
-      var shape = RestFits(p, list) ? p.Rest! : p.V;
-      var lay = SurfaceLayout.Build(shape, p.V, flat, V3.UnitY);
-      var r = new Region { P = p, Tris = list.ToArray(), Layout = lay };
-      double area3 = 0, areaUv = 0;
-      for (var i = 0; i < list.Count; i++)
-      {
-        r.Slot[list[i]] = i;
-        int ia = flat[3 * i], ib = flat[3 * i + 1], ic = flat[3 * i + 2];
-        area3 += V3.Cross(v[ib] - v[ia], v[ic] - v[ia]).Length() / 2;
-        var e1 = (p.Uv[ib] - p.Uv[ia]) * size;
-        var e2 = (p.Uv[ic] - p.Uv[ia]) * size;
-        areaUv += MathF.Abs(e1.X * e2.Y - e1.Y * e2.X) / 2;
-      }
-      r.TexelWorld = areaUv > 0 ? (float)Math.Sqrt(area3 / areaUv) : 0.001f;
-      regions.Add(r);
-      Plugin.Logger.LogInfo($"Freehand: layout of {p.Name} {rec.Zone} {rec.ZoneKey}: {lay.Describe()}");
     }
-    if (regions.Count == 0)
+    catch (OperationCanceledException)
     {
-      why = "no triangles of the zone found";
+      throw;
     }
-    Layouts[key] = regions;
-    return regions;
+    catch (Exception e)
+    {
+      log.Add($"Freehand: layout of {p.Name} {zone} given up: {count} triangles, {e.GetType().Name}: {e.Message}");
+      return new Worked(null, e is SurfaceLayout.TooLongException
+        ? $"this part's surface is too detailed for stencils ({count} triangles); the brush works there"
+        : "this part's surface can't be laid flat (see the log); the brush works there", log);
+    }
+    return new Worked(regions, regions.Count == 0 ? "no triangles of the zone found" : "", log);
   }
 
   /// <summary>The rest pose fits the triangles (their sizes against the pose's agree: the part isn't bent by skinning),
@@ -379,16 +560,11 @@ internal static class StampRecords
 
   internal readonly record struct Raster(byte[] A, byte[]? B, byte[]? C, int X0, int Y0, int X1, int Y1, int Texels, string Info);
 
-  /// <summary>
-  /// A record's paint on its model: per texel of its regions, the shape, pattern or flames there (layout u, v), its
-  /// first colour's share (A) and second's (B: a fill's other squares take the whole zone under the pattern, the flames'
-  /// core goes over them), through the zone, Protect (paint under the record), the technique's masks, stipple and
-  /// chips, and its opacity. Null with the reason when it can't be made (no mesh, no masks).
-  /// </summary>
-  internal static Raster? Make(ModelPaint mp, StampRecord rec, out string why)
+  /// <summary>The mesh a record is on, its model's masks, and the meshes it is laid on: a stamp or band on its own, a fill
+  /// or flat stamp on every mesh of the model. Null with the reason when they aren't known.</summary>
+  static (Part P, ModelMaps Maps, List<Part> On)? PartsFor(ModelPaint mp, StampRecord rec, out string why)
   {
     why = "";
-    var watch = System.Diagnostics.Stopwatch.StartNew();
     if (MeshOf(mp, rec.Mesh) is not { } p || p.AnyBaker?._modelData is not { } md)
     {
       why = "its model isn't on show";
@@ -400,15 +576,61 @@ internal static class StampRecords
       why = "the model's masks aren't known";
       return null;
     }
+    return (p, maps, rec.Kind != "fill" && !rec.FromCamera ? new List<Part> { p } : MeshesOf(mp));
+  }
+
+  /// <summary>Whether every layout the records need is there (or known to fail, which Make then says). False: the first
+  /// one missing is being worked out, and WhenReady means it.</summary>
+  static bool Ready(IEnumerable<(ModelPaint Mp, StampRecord Rec)> list)
+  {
+    foreach (var (mp, rec) in list)
+    {
+      if (rec.FromCamera || PartsFor(mp, rec, out _) is not { } on)
+      {
+        continue;
+      }
+      foreach (var part in on.On)
+      {
+        if (RegionsFor(part, on.Maps, rec, out var why) == null && why == Working)
+        {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /// <summary>
+  /// A record's paint on its model: per texel of its regions, the shape, pattern or flames there (layout u, v), its
+  /// first colour's share (A) and second's (B: a fill's other squares take the whole zone under the pattern, the flames'
+  /// core goes over them), through the zone, Protect (paint under the record), the technique's masks, stipple and
+  /// chips, and its opacity. Null with the reason when it can't be made (no mesh, no masks).
+  /// </summary>
+  internal static Raster? Make(ModelPaint mp, StampRecord rec, out string why)
+  {
+    why = "";
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    if (PartsFor(mp, rec, out why) is not { } on)
+    {
+      return null;
+    }
+    var (p, maps, parts) = on;
     if (rec.Mask == "Low" && maps.Low.Length == 0 && p.Baker != null)
     {
       PrimerMap.Low(maps, p.Baker);
     }
-    // A stamp or band lies on its mesh; a fill on every mesh of the model.
-    var regions = new List<Region>();
-    foreach (var part in rec.Kind != "fill" ? new List<Part> { p } : MeshesOf(mp))
+    if (rec.FromCamera)
     {
-      regions.AddRange(RegionsFor(part, maps, rec, out why));
+      return MakeFlat(mp, rec, maps, parts, out why);
+    }
+    var regions = new List<Region>();
+    foreach (var part in parts)
+    {
+      if (RegionsFor(part, maps, rec, out why) is not { } found)
+      {
+        return null;
+      }
+      regions.AddRange(found);
     }
     if (regions.Count == 0)
     {
@@ -420,41 +642,7 @@ internal static class StampRecords
     var c3 = rec.HasThird ? new byte[size * size] : null;
     var flags = new byte[size * size];
     var test = ZoneTest(rec.Zone, rec.ZoneKey);
-    // Protect: texels the paint under the record already covers stay as they are.
-    var first = mp.Layers.FindIndex(l => l.Record == rec.Id);
-    var under = rec.Protect ? mp.Layers.Where((l, i) => l.Record != rec.Id && (first < 0 || i < first) && l.Kind == global::DoW4Painter.Freehand.LayerKind.Paint).Select(l => l.Cov).ToArray() : Array.Empty<byte[]>();
-    var mask = Enum.TryParse<MaskKind>(rec.Mask, out var mk) ? mk : MaskKind.None;
-    float Filter(int idx)
-    {
-      foreach (var cov in under)
-      {
-        if (cov[idx] > 40)
-        {
-          return 0;
-        }
-      }
-      var f = Math.Clamp(rec.Opacity, 0f, 1f);
-      if (mask != MaskKind.None)
-      {
-        var m = mask switch
-        {
-          MaskKind.Edges => maps.Edge[idx] / 255f,
-          MaskKind.Recesses => maps.Cavity[idx] / 255f,
-          _ => maps.Low.Length > idx ? maps.Low[idx] / 255f : 0f,
-        };
-        var t = Math.Clamp((m - rec.Lo) / MathF.Max(1e-4f, rec.Hi - rec.Lo), 0f, 1f);
-        f *= rec.Floor + (1 - rec.Floor) * t * t * (3 - 2 * t);
-      }
-      if (rec.Stipple > 0 && ModelPaint.Hash(idx % size / 3, idx / size / 3, rec.StyleSeed) >= rec.Stipple)
-      {
-        return 0;
-      }
-      if (rec.Chips > 0 && ModelPaint.ChipNoise(idx % size, idx / size, rec.StyleSeed) < rec.Chips)
-      {
-        return 0;
-      }
-      return f;
-    }
+    var Filter = FilterFor(mp, rec, maps);
     var sampler = SamplerFor(rec, regions, out var info, out var near);
     if (sampler == null)
     {
@@ -574,6 +762,384 @@ internal static class StampRecords
       }
     }
     return new Raster(a, b, c3, x0, y0, x1, y1, texels, $"{info}, {texels} texels, {regions.Count} region(s): {string.Join(" | ", regions.Select(r => r.Layout.Describe()))} ({watch.Elapsed.TotalMilliseconds:0} ms)");
+  }
+
+  /// <summary>How much of a record's paint a texel takes: Protect, the technique's masks, stipple and chips, and the
+  /// record's opacity.</summary>
+  static Func<int, float> FilterFor(ModelPaint mp, StampRecord rec, ModelMaps maps)
+  {
+    var size = mp.Size;
+    // Protect: texels the paint under the record already covers stay as they are.
+    var first = mp.Layers.FindIndex(l => l.Record == rec.Id);
+    var under = rec.Protect ? mp.Layers.Where((l, i) => l.Record != rec.Id && (first < 0 || i < first) && l.Kind == global::DoW4Painter.Freehand.LayerKind.Paint).Select(l => l.Cov).ToArray() : Array.Empty<byte[]>();
+    var mask = Enum.TryParse<MaskKind>(rec.Mask, out var mk) ? mk : MaskKind.None;
+    return idx =>
+    {
+      foreach (var cov in under)
+      {
+        if (cov[idx] > 40)
+        {
+          return 0;
+        }
+      }
+      var f = Math.Clamp(rec.Opacity, 0f, 1f);
+      if (mask != MaskKind.None)
+      {
+        var m = mask switch
+        {
+          MaskKind.Edges => maps.Edge[idx] / 255f,
+          MaskKind.Recesses => maps.Cavity[idx] / 255f,
+          _ => maps.Low.Length > idx ? maps.Low[idx] / 255f : 0f,
+        };
+        var t = Math.Clamp((m - rec.Lo) / MathF.Max(1e-4f, rec.Hi - rec.Lo), 0f, 1f);
+        f *= rec.Floor + (1 - rec.Floor) * t * t * (3 - 2 * t);
+      }
+      if (rec.Stipple > 0 && ModelPaint.Hash(idx % size / 3, idx / size / 3, rec.StyleSeed) >= rec.Stipple)
+      {
+        return 0;
+      }
+      if (rec.Chips > 0 && ModelPaint.ChipNoise(idx % size, idx / size, rec.StyleSeed) < rec.Chips)
+      {
+        return 0;
+      }
+      return f;
+    };
+  }
+
+  // --- Laid flat from the camera: no layout ---
+
+  static V3 Vec(float[] a, int at) => new(a[at], a[at + 1], a[at + 2]);
+
+  static FlatView ViewOf(StampRecord rec) =>
+    new(Vec(rec.Plane!, 0), Vec(rec.Plane!, 3), Vec(rec.Plane!, 6), Vec(rec.Eye!, 0), Vec(rec.Origin!, 0), rec.Width, rec.Height, rec.Rot);
+
+  /// <summary>The meshes by the names Stood knows them by: their own, a second one of the same name with its number.</summary>
+  static List<(string Name, Part P)> Named(IEnumerable<Part> parts)
+  {
+    var seen = new Dictionary<string, int>();
+    var list = new List<(string, Part)>();
+    foreach (var p in parts)
+    {
+      var n = seen[p.Name] = seen.GetValueOrDefault(p.Name) + 1;
+      list.Add((n == 1 ? p.Name : $"{p.Name}#{n}", p));
+    }
+    return list;
+  }
+
+  /// <summary>The same mesh, also after Mesh3D copied the model again in between.</summary>
+  static bool Same(Part a, Part b) => a == b || (a.RendererId == b.RendererId && a.Name == b.Name);
+
+  /// <summary>Every mesh on show where it stood when the record was placed (StampRecord.Stood, Held).</summary>
+  static List<(string Name, Part P, FlatMesh M)> AsPlaced(ModelPaint mp, StampRecord rec)
+  {
+    float[]? back = null;
+    if (rec.Held is { } was && rec.HeldBy is { } by && MeshOf(mp, rec.Mesh) is { } held)
+    {
+      back = FlatPaint.Back(held.V, by, was);
+    }
+    var list = new List<(string, Part, FlatMesh)>();
+    foreach (var (name, p) in Named(Mesh3D.Current))
+    {
+      var v = rec.Stood != null && rec.Stood.TryGetValue(name, out var m) && m.Length == 12 && p.Rest is { } rest && rest.Length == p.V.Length ? FlatPaint.Moved(m, rest)
+        : back != null ? FlatPaint.Moved(back, p.V) : p.V;
+      list.Add((name, p, new FlatMesh { V = v, Uv = p.Uv, Tri = p.Tri, ClampU = p.ClampU, ClampV = p.ClampV }));
+    }
+    return list;
+  }
+
+  /// <summary>The first key of a mesh triangle's middle and three points towards its corners that a zone takes; -1 for a
+  /// triangle outside it.</summary>
+  static int KeyIn(Part p, ModelMaps maps, Func<ushort, bool> test, int t)
+  {
+    var size = maps.Size;
+    V2 a = p.Uv[p.Tri[3 * t]], b = p.Uv[p.Tri[3 * t + 1]], c = p.Uv[p.Tri[3 * t + 2]];
+    var mid = (a + b + c) / 3;
+    for (var k = 0; k < 4; k++)
+    {
+      var q = k == 0 ? mid : mid + ((k == 1 ? a : k == 2 ? b : c) - mid) * 0.7f;
+      int x = (int)((q.X - MathF.Floor(q.X)) * size), y = (int)((q.Y - MathF.Floor(q.Y)) * size);
+      var key = maps.Part[Math.Clamp(y, 0, size - 1) * size + Math.Clamp(x, 0, size - 1)];
+      if (test(key))
+      {
+        return key;
+      }
+    }
+    return -1;
+  }
+
+  /// <summary>A flat stamp's or a flat or box fill's paint (Make): stamps on what shows from the placing camera
+  /// (FlatPaint.Stamp), fills on every triangle of the zone, seen or not, as before.</summary>
+  static Raster? MakeFlat(ModelPaint mp, StampRecord rec, ModelMaps maps, List<Part> on, out string why)
+  {
+    why = "";
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    var size = mp.Size;
+    var a = new byte[size * size];
+    var b = rec.HasSecond ? new byte[size * size] : null;
+    var c = rec.HasThird ? new byte[size * size] : null;
+    var flags = new byte[size * size];
+    var test = ZoneTest(rec.Zone, rec.ZoneKey);
+    var filter = FilterFor(mp, rec, maps);
+    var placed = AsPlaced(mp, rec);
+    var mine = placed.Where(x => on.Any(o => Same(o, x.P))).ToList();
+    var info = rec.Title;
+    if (rec.Kind == "fill")
+    {
+      if (FillSampler(rec, new List<Region>(), ref info) is not { } sampler)
+      {
+        why = info;
+        return null;
+      }
+      foreach (var (_, p, m) in mine)
+      {
+        for (var t = 0; t < m.Tri.Length / 3; t++)
+        {
+          if (t != rec.Tri && KeyIn(p, maps, test, t) < 0)
+          {
+            continue;
+          }
+          var pa = m.V[m.Tri[3 * t]];
+          var nrm = V3.Cross(m.V[m.Tri[3 * t + 1]] - pa, m.V[m.Tri[3 * t + 2]] - pa);
+          var nl = nrm.Length();
+          var ua = m.Uv[m.Tri[3 * t]];
+          var f1 = (m.Uv[m.Tri[3 * t + 1]] - ua) * size;
+          var f2 = (m.Uv[m.Tri[3 * t + 2]] - ua) * size;
+          var det = MathF.Abs(f1.X * f2.Y - f1.Y * f2.X);
+          if (nl < 1e-12f || det < 1e-6f)
+          {
+            continue;
+          }
+          nrm /= nl;
+          var fw = MathF.Sqrt(nl / det);
+          FlatPaint.Texels(m, t, size, (idx, inside, at) =>
+          {
+            var was = flags[idx];
+            if (was == 2 || (was == 1 && !inside) || !test(maps.Part[idx]))
+            {
+              return;
+            }
+            var (wa, wb, _) = sampler(0, 0, fw, null!, 0, at, nrm);
+            flags[idx] = (byte)(inside ? 2 : 1);
+            a[idx] = (byte)Math.Clamp(wa * 255 + 0.5f, 0, 255);
+            if (b != null)
+            {
+              b[idx] = (byte)Math.Clamp(wb * 255 + 0.5f, 0, 255);
+            }
+          });
+        }
+      }
+    }
+    else
+    {
+      var view = ViewOf(rec);
+      var texel = FlatPaint.TexelSize(view, mine.Select(x => x.M), rec.Side, size);
+      if (texel <= 0)
+      {
+        // Nothing of this model faces the camera under it.
+        return new Raster(a, b, c, size, size, -1, -1, 0, $"{info} laid flat, nothing under it faces the camera");
+      }
+      if (ShapeBitmaps(rec, texel) is not { } bmp)
+      {
+        why = "no shape " + rec.Shape;
+        return null;
+      }
+      var (o, core, third) = bmp;
+      var depths = FlatPaint.Depths(view, placed.Select(x => x.M), (int)(MathF.Max(rec.Width, rec.Height) / texel * 1.5f));
+      FlatPaint.Stamp(view, depths, mine.Select(x => x.M), rec.Side, size, idx => test(maps.Part[idx]), (x, y) =>
+      {
+        var px = (x + 1) / 2 * o.W;
+        var py = (1 - y) / 2 * o.H;
+        return (o.Sample(px, py), core?.Sample(px, py) ?? 0, third?.Sample(px, py) ?? 0);
+      }, a, b, c, flags);
+      info += " laid flat";
+    }
+    int x0 = size, y0 = size, x1 = -1, y1 = -1, texels = 0;
+    for (var idx = 0; idx < a.Length; idx++)
+    {
+      if (a[idx] == 0 && (b == null || b[idx] == 0) && (c == null || c[idx] == 0))
+      {
+        continue;
+      }
+      var f = filter(idx);
+      a[idx] = (byte)(a[idx] * f + 0.5f);
+      if (b != null)
+      {
+        b[idx] = (byte)(b[idx] * f + 0.5f);
+      }
+      if (c != null)
+      {
+        c[idx] = (byte)(c[idx] * f + 0.5f);
+      }
+      if (a[idx] > 0 || (b != null && b[idx] > 0) || (c != null && c[idx] > 0))
+      {
+        int tx = idx % size, ty = idx / size;
+        x0 = Math.Min(x0, tx);
+        y0 = Math.Min(y0, ty);
+        x1 = Math.Max(x1, tx);
+        y1 = Math.Max(y1, ty);
+        texels++;
+      }
+    }
+    return new Raster(a, b, c, x0, y0, x1, y1, texels, $"{info}, {texels} texels, no layout, {(rec.Stood != null ? $"from the rest pose of {rec.Stood.Count} mesh(es)" : "from the pose")} ({watch.Elapsed.TotalMilliseconds:0} ms)");
+  }
+
+  /// <summary>Keeps with a record how the model stands now, relative to its camera (Held, and with
+  /// <paramref name="rest"/> Stood). A record that already knows only gets what is missing.</summary>
+  internal static void Hold(ModelPaint mp, StampRecord rec, bool rest = true)
+  {
+    if (!rec.FromCamera || MeshOf(mp, rec.Mesh) is not { } p)
+    {
+      return;
+    }
+    if (rec.Held == null)
+    {
+      rec.Stood = null;
+      rec.HeldBy = null;
+      var now = AsPlaced(mp, rec);
+      if (now.FirstOrDefault(x => Same(x.P, p)).M is not { } mesh || !HoldBy(rec, mesh, now))
+      {
+        return;
+      }
+    }
+    if (!rest || rec.Stood != null)
+    {
+      return;
+    }
+    var placed = AsPlaced(mp, rec);
+    if (rec.Kind != "fill")
+    {
+      rec.Stood = FlatPaint.Standing(ViewOf(rec), placed.Select(x => (x.Name, x.P.Rest, x.M)).ToList());
+      return;
+    }
+    // A fill: the meshes that aren't bent anywhere in its zone.
+    if (PartsFor(mp, rec, out _) is not { } on)
+    {
+      return;
+    }
+    var test = ZoneTest(rec.Zone, rec.ZoneKey);
+    var stood = new Dictionary<string, float[]>();
+    foreach (var (name, q, m) in placed.Where(x => on.On.Any(o => Same(o, x.P))))
+    {
+      if (q.Rest is not { } own || own.Length != m.V.Length)
+      {
+        continue;
+      }
+      var points = Enumerable.Range(0, m.Tri.Length / 3).Where(t => KeyIn(q, on.Maps, test, t) >= 0).SelectMany(t => new[] { m.Tri[3 * t], m.Tri[3 * t + 1], m.Tri[3 * t + 2] }).Distinct().ToList();
+      if (FlatPaint.Stood(own, m.V, points, 0.003f) is { } got)
+      {
+        stood[name] = got;
+      }
+    }
+    rec.Stood = stood.Count > 0 ? stood : null;
+  }
+
+  /// <summary>A triangle to carry a record by: the one clicked, or when it is a sliver (under 2 mm high) or on another
+  /// mesh the nearest one that isn't.</summary>
+  static int HoldTri(V3[] v, int[] tri, int clicked, V3 at)
+  {
+    int best = -1;
+    var far = float.MaxValue;
+    for (var t = clicked >= 0 && clicked < tri.Length / 3 ? clicked : 0; t < tri.Length / 3; t++)
+    {
+      V3 a = v[tri[3 * t]], b = v[tri[3 * t + 1]], c = v[tri[3 * t + 2]];
+      var side = MathF.Max(V3.Distance(a, b), MathF.Max(V3.Distance(b, c), V3.Distance(c, a)));
+      if (side > 0 && V3.Cross(b - a, c - a).Length() / side >= 0.002f)
+      {
+        var d = t == clicked ? -1 : V3.DistanceSquared((a + b + c) / 3, at);
+        if (d < far)
+        {
+          far = d;
+          best = t;
+        }
+      }
+      if (t == clicked)
+      {
+        if (best == clicked)
+        {
+          return clicked;
+        }
+        // From the start, over all of them.
+        clicked = -1;
+        t = -1;
+      }
+    }
+    return best;
+  }
+
+  /// <summary>The points a record is carried by and where they are: a stamp's spread over what shows under it, else (a
+  /// fill, or too few) a triangle's corners.</summary>
+  static bool HoldBy(StampRecord rec, FlatMesh m, List<(string Name, Part P, FlatMesh M)> all)
+  {
+    var by = rec.Kind == "stamp" ? FlatPaint.Spread(ViewOf(rec), m, all.Select(x => x.M)) : Array.Empty<int>();
+    if (by.Length == 0)
+    {
+      var t = HoldTri(m.V, m.Tri, rec.Tri, Vec(rec.Origin!, 0));
+      if (t < 0)
+      {
+        rec.Held = null;
+        rec.HeldBy = null;
+        return false;
+      }
+      by = new[] { m.Tri[3 * t], m.Tri[3 * t + 1], m.Tri[3 * t + 2] };
+    }
+    rec.HeldBy = by;
+    rec.Held = by.SelectMany(i => new[] { m.V[i].X, m.V[i].Y, m.V[i].Z }).ToArray();
+    return true;
+  }
+
+  /// <summary>A flat stamp over the whole unit: records for the other models that show under it (their meshes from the
+  /// same camera), those its group already has left out.</summary>
+  internal static List<(ModelPaint Mp, StampRecord Rec)> Others(ModelPaint mp, StampRecord rec)
+  {
+    var list = new List<(ModelPaint, StampRecord)>();
+    if (rec.Kind != "stamp" || rec.Zone != "unit" || !rec.FromCamera || MeshOf(mp, rec.Mesh) is not { } own)
+    {
+      return list;
+    }
+    var placed = AsPlaced(mp, rec);
+    var map = FlatPaint.Depths(ViewOf(rec), placed.Select(x => x.M), 256);
+    var had = rec.Id == 0 ? new HashSet<string>() : GroupOf(mp, rec).Select(x => x.Mp.Model).ToHashSet();
+    had.Add(mp.Model);
+    foreach (var g in map.Mesh.Where(k => k >= 0).GroupBy(k => k).OrderByDescending(g => g.Count()))
+    {
+      var (_, p, m) = placed[g.Key];
+      if (p.Piece != own.Piece || p.Key == "" || p.AnyBaker == null || !had.Add(p.Key) || Prepare(p, out _) is not { } other)
+      {
+        continue;
+      }
+      var r = rec.Clone();
+      r.Id = 0;
+      r.Mesh = p.Name;
+      r.Tri = -1;
+      HoldBy(r, m, placed);
+      list.Add((other, r));
+    }
+    return list;
+  }
+
+  // --- Auto ---
+
+  static readonly Dictionary<string, (int Triangles, int Pieces)> Counted = new();
+
+  /// <summary>Whether auto lays a stamp flat at a zone (the colour zone clicked, for the whole unit too; or the part), and
+  /// how broken up it is: FlatPaint.TooBroken.</summary>
+  internal static (bool Flat, int Triangles, int Pieces) AutoFlat(ModelPaint mp, Part p, string zone, int key)
+  {
+    if (mp.Maps is not { } maps)
+    {
+      return (false, 0, 0);
+    }
+    var id = $"{p.RendererId}|{p.Tri.Length}|{maps.Size}|{zone}|{key}";
+    if (!Counted.TryGetValue(id, out var n))
+    {
+      if (Counted.Count > 200)
+      {
+        Counted.Clear();
+      }
+      var test = ZoneTest(zone, key);
+      n = Counted[id] = FlatPaint.CountPieces(p.V, p.Tri, Enumerable.Range(0, p.Tri.Length / 3).Where(t => KeyIn(p, maps, test, t) >= 0).ToList());
+    }
+    return (FlatPaint.TooBroken(n.Triangles, n.Pieces, Mesh3D.Current.Sum(x => x.Tri.Length / 3)), n.Triangles, n.Pieces);
   }
 
   /// <summary>Per texel: (u, v) in the layout, a texel's size in the world, its region and piece, its surface point and
@@ -1082,8 +1648,6 @@ internal static class StampRecords
     }
   }
 
-  static void Done(ModelPaint mp, Store.RecordStep before) => Done(new List<(ModelPaint, Store.RecordStep)> { (mp, before) });
-
   /// <summary>A model's paint changed by a record: marked, saved (AutoSave), shown, baked again.</summary>
   static void Saved(ModelPaint mp, bool save = true)
   {
@@ -1144,12 +1708,17 @@ internal static class StampRecords
   /// <summary>A new record on a model: its paint made, its layers put on top of everything, one undo step.</summary>
   internal static string Place(ModelPaint mp, StampRecord rec) => Place(new List<(ModelPaint, StampRecord)> { (mp, rec) });
 
-  /// <summary>New records (a fill over the whole unit: one per model, one group), one undo step.</summary>
+  /// <summary>New records (a fill over the whole unit: one per model, one group), one undo step. Says Working, with
+  /// nothing placed, while a layout one of them needs is worked out.</summary>
   internal static string Place(List<(ModelPaint Mp, StampRecord Rec)> list)
   {
     if (!MayChange(out var guard))
     {
       return guard;
+    }
+    if (!Ready(list))
+    {
+      return Working;
     }
     var steps = new List<(ModelPaint, Store.RecordStep)>();
     var said = new List<string>();
@@ -1171,13 +1740,7 @@ internal static class StampRecords
         continue;
       }
       var before = Store.Capture(mp, Array.Empty<PaintLayer>());
-      foreach (var (part, cov) in Order(rec, made))
-      {
-        var l = new PaintLayer(0, 0, 0, mp.Size) { Cov = cov };
-        Dress(l, rec, part);
-        mp.Layers.Add(l);
-      }
-      mp.Records.Add(rec);
+      Add(mp, rec, made);
       steps.Add((mp, before));
       said.Add($"#{rec.Id} on {mp.ModelName}: {made.Info}");
       last = rec;
@@ -1256,6 +1819,10 @@ internal static class StampRecords
     {
       return why;
     }
+    if (made.Texels == 0 && rec.Kind == "stamp" && rec.FromCamera && GroupOf(mp, old).Count == 1)
+    {
+      return "nothing of its zone shows under it there";
+    }
     // Brush paint over it: the share it covered stays covered (against the record's paint as it was made before).
     if (own.Any(l => l.Eroded) && Make(mp, old, out _) is { } was)
     {
@@ -1293,26 +1860,69 @@ internal static class StampRecords
     return null;
   }
 
-  /// <summary>A record changed (with the rest of its group): <paramref name="edit"/> on a copy of each; one undo step.</summary>
-  internal static string Change(ModelPaint mp, int id, Action<StampRecord> edit)
+  /// <summary>A record (with the rest of its group) as <paramref name="edit"/> makes it, on copies, for Change; a change
+  /// to it that still waits for its layout is in them. Null with the reason when it can't be changed.</summary>
+  internal static List<(ModelPaint Mp, StampRecord Rec)>? Edited(ModelPaint mp, int id, Action<StampRecord> edit, out string why)
+  {
+    if (!MayChange(out why))
+    {
+      return null;
+    }
+    if (mp.Records.FirstOrDefault(r => r.Id == id) is not { } first)
+    {
+      why = "no stamp or fill #" + id;
+      return null;
+    }
+    var list = new List<(ModelPaint, StampRecord)>();
+    foreach (var (m, r) in GroupOf(mp, first))
+    {
+      var rec = (_waitingEdit?.FirstOrDefault(w => w.Mp == m && w.Rec.Id == r.Id).Rec ?? r).Clone();
+      edit(rec);
+      // Newly laid from the camera, or an old fill about to be made again (not when only its colours change).
+      if (rec.Held == null && rec.FromCamera && !SamePaint(r, rec))
+      {
+        Hold(m, rec);
+      }
+      list.Add((m, rec));
+    }
+    return list;
+  }
+
+  /// <summary>The records whose layouts a change needs: as it is to be, and as it was when brush paint covers some of it
+  /// (Apply); none when only colours change.</summary>
+  static IEnumerable<(ModelPaint Mp, StampRecord Rec)> Needs(ModelPaint mp, StampRecord rec)
+  {
+    if (mp.Records.FirstOrDefault(r => r.Id == rec.Id) is not { } old || SamePaint(old, rec))
+    {
+      yield break;
+    }
+    yield return (mp, rec);
+    if (mp.Layers.Any(l => l.Record == rec.Id && l.Eroded))
+    {
+      yield return (mp, old);
+    }
+  }
+
+  /// <summary>Records changed to those given (Edited); one undo step. Says Working, with nothing changed, while a layout
+  /// one of them needs is worked out.</summary>
+  internal static string Change(int id, List<(ModelPaint Mp, StampRecord Rec)> list)
   {
     if (!MayChange(out var guard))
     {
       return guard;
     }
-    if (mp.Records.FirstOrDefault(r => r.Id == id) is not { } first)
+    if (!Ready(list.SelectMany(x => Needs(x.Mp, x.Rec))))
     {
-      return "no stamp or fill #" + id;
+      _waitingEdit = list;
+      return Working;
     }
     var steps = new List<(ModelPaint, Store.RecordStep)>();
     var said = new List<string>();
-    string title = first.Title;
-    foreach (var (m, r) in GroupOf(mp, first))
+    var title = "";
+    foreach (var (m, rec) in list)
     {
-      var rec = r.Clone();
-      edit(rec);
       title = rec.Title;
-      var before = Store.Capture(m, m.Layers.Where(l => l.Record == r.Id));
+      var before = Store.Capture(m, m.Layers.Where(l => l.Record == rec.Id));
       if (Apply(m, rec, out var info) is { } why)
       {
         said.Add($"{m.ModelName}: {why}");
@@ -1323,13 +1933,47 @@ internal static class StampRecords
     }
     if (steps.Count > 0)
     {
+      AddOthers(steps, list[0].Mp, list[0].Rec);
       Done(steps);
     }
     return $"{title} (#{id}{(steps.Count > 1 ? $" and {steps.Count - 1} more" : "")}) {(steps.Count > 0 ? "changed" : "not changed")}: {string.Join("; ", said)}";
   }
 
-  // A stamp being dragged: how its model was when the drag began (one undo step when it ends).
-  static (ModelPaint Mp, int Id, Store.RecordStep Before, bool Moved)? _drag;
+  /// <summary>A flat stamp over the whole unit that now shows on models it had no record on: records for them, in the
+  /// same undo step.</summary>
+  static void AddOthers(List<(ModelPaint, Store.RecordStep)> steps, ModelPaint mp, StampRecord rec)
+  {
+    foreach (var (m, r) in Others(mp, rec))
+    {
+      r.Id = m.Records.Count == 0 ? 1 : m.Records.Max(x => x.Id) + 1;
+      r.Group = rec.Group;
+      if (Make(m, r, out _) is not { Texels: > 0 } made)
+      {
+        continue;
+      }
+      steps.Add((m, Store.Capture(m, Array.Empty<PaintLayer>())));
+      Add(m, r, made);
+    }
+  }
+
+  /// <summary>A new record's layers on top of everything.</summary>
+  static void Add(ModelPaint mp, StampRecord rec, Raster made)
+  {
+    foreach (var (part, cov) in Order(rec, made))
+    {
+      var l = new PaintLayer(0, 0, 0, mp.Size) { Cov = cov };
+      Dress(l, rec, part);
+      mp.Layers.Add(l);
+    }
+    mp.Records.Add(rec);
+  }
+
+  // A stamp being dragged, with the rest of its group (a flat one over the whole unit): how the models were when the drag
+  // began (one undo step when it ends).
+  static (ModelPaint Mp, int Id, List<(ModelPaint Mp, int Id, Store.RecordStep Before)> All, bool Moved)? _drag;
+
+  // The drag's last step, when its layout wasn't ready by then.
+  static Action<StampRecord>? _dragLate;
 
   internal static bool Dragging => _drag != null;
 
@@ -1339,40 +1983,85 @@ internal static class StampRecords
     {
       return why;
     }
-    _drag = (mp, id, Store.Capture(mp, mp.Layers.Where(l => l.Record == id)), false);
+    _dragLate = null;
+    if (mp.Records.FirstOrDefault(r => r.Id == id) is not { } rec)
+    {
+      return "no stamp or fill #" + id;
+    }
+    _drag = (mp, id, GroupOf(mp, rec).Select(x => (x.Mp, x.Rec.Id, Store.Capture(x.Mp, x.Mp.Layers.Where(l => l.Record == x.Rec.Id)))).ToList(), false);
     return "";
   }
 
-  /// <summary>The dragged stamp at a new place (no undo step yet; the end of the drag makes one).</summary>
+  /// <summary>The dragged stamp at a new place (no undo step yet; the end of the drag makes one). While the layout there is
+  /// worked out it stays where it is; the last place is kept for the drag's end.</summary>
   internal static string DragTo(Action<StampRecord> edit)
   {
-    if (_drag is not { } d || d.Mp.Records.FirstOrDefault(r => r.Id == d.Id) is not { } rec)
+    if (_drag is not { } d || d.Mp.Records.All(r => r.Id != d.Id))
     {
       return "no stamp dragged";
     }
-    var next = rec.Clone();
-    edit(next);
-    if (Apply(d.Mp, next, out var info) is { } why)
+    var next = new List<(ModelPaint Mp, StampRecord Rec)>();
+    foreach (var (m, id, _) in d.All)
     {
-      return why;
+      if (m.Records.FirstOrDefault(r => r.Id == id)?.Clone() is { } r)
+      {
+        edit(r);
+        // How the meshes stand from their rest poses is found at the drag's end.
+        Hold(m, r, false);
+        next.Add((m, r));
+      }
     }
-    _drag = d with { Moved = true };
-    Saved(d.Mp, false);
-    return info;
+    if (!Ready(next.SelectMany(x => Needs(x.Mp, x.Rec))))
+    {
+      _dragLate = edit;
+      return Working;
+    }
+    _dragLate = null;
+    var said = "";
+    foreach (var (m, r) in next)
+    {
+      if (Apply(m, r, out var info) is { } why)
+      {
+        return why;
+      }
+      said = m == d.Mp ? info : said;
+      _drag = d with { Moved = true };
+      Saved(m, false);
+    }
+    return said;
   }
 
-  internal static string EndDrag()
+  /// <summary>The drag's end; <paramref name="late"/>: the last step, still to be made (its layout wasn't ready).</summary>
+  internal static string EndDrag(out (ModelPaint Mp, int Id, Action<StampRecord> Edit)? late)
   {
+    late = null;
     if (_drag is not { } d)
     {
       return "";
     }
     _drag = null;
+    if (_dragLate is { } edit)
+    {
+      late = (d.Mp, d.Id, edit);
+      _dragLate = null;
+    }
     if (!d.Moved)
     {
       return "";
     }
-    Done(d.Mp, d.Before);
+    var steps = d.All.Select(x => (x.Mp, x.Before)).ToList();
+    foreach (var (m, id, _) in d.All)
+    {
+      if (m.Records.FirstOrDefault(r => r.Id == id) is { } r)
+      {
+        Hold(m, r);
+      }
+    }
+    if (d.Mp.Records.FirstOrDefault(r => r.Id == d.Id) is { } rec)
+    {
+      AddOthers(steps, d.Mp, rec);
+    }
+    Done(steps);
     return $"#{d.Id} moved";
   }
 
@@ -1534,6 +2223,10 @@ internal static class StampRecords
   /// camera's up on the surface, measured in the layout from its +u; null when unknown.</summary>
   internal static float? LayoutAngleOf(ModelPaint mp, StampRecord rec, V3 dir)
   {
+    if (rec.FromCamera)
+    {
+      return null;
+    }
     if (MeshOf(mp, rec.Mesh) is not { } p || p.AnyBaker?._modelData is not { } md)
     {
       return null;
@@ -1543,8 +2236,7 @@ internal static class StampRecords
     {
       return null;
     }
-    var regions = RegionsFor(p, maps, rec, out _);
-    foreach (var r in regions)
+    foreach (var r in RegionsFor(p, maps, rec, out _) ?? new List<Region>())
     {
       if (!r.Slot.TryGetValue(rec.Tri, out var s))
       {
@@ -1575,8 +2267,12 @@ internal static class StampRecords
     {
       return "no mesh";
     }
+    if (rec.FromCamera)
+    {
+      return $"laid {rec.Laid} from the camera: no layout; {(rec.Stood is { } st ? "made from the rest pose of " + string.Join(", ", st.Keys) : $"made from the pose, carried by {rec.HeldBy?.Length ?? 0} points of {rec.Mesh}")}";
+    }
     var regions = RegionsFor(p, maps, rec, out var why);
-    return regions.Count == 0 ? why : string.Join("\n", regions.Select(r => $"{r.Tris.Length} triangles, texel {r.TexelWorld * 1000:0.###} mm: {r.Layout.Describe()}"));
+    return regions == null || regions.Count == 0 ? why : string.Join("\n", regions.Select(r => $"{r.Tris.Length} triangles, texel {r.TexelWorld * 1000:0.###} mm: {r.Layout.Describe()}"));
   }
 
   /// <summary>Dev: the layout at a record's place as JSON (layout-dump.json in the Freehand folder), per triangle its
@@ -1588,8 +2284,12 @@ internal static class StampRecords
     {
       return "no mesh";
     }
+    if (rec.FromCamera)
+    {
+      return LayoutInfo(mp, rec);
+    }
     var regions = RegionsFor(p, maps, rec, out var why);
-    if (regions.Count == 0)
+    if (regions == null || regions.Count == 0)
     {
       return why;
     }

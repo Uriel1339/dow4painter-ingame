@@ -64,7 +64,7 @@ internal static class Hud
   static RawImage? _stencilPreviewImg;
   static Image? _stencilSecond;
   static TextMeshProUGUI? _stencilHint;
-  static readonly List<GameObject> StampOnly = new(), FillOnly = new(), RepeatOnly = new(), FlameOnly = new(), InnerOnly = new(), BandOnly = new(), EditOnly = new(), DecalOnly = new(), Zone2Only = new(), Zone3Only = new();
+  static readonly List<GameObject> StampOnly = new(), FillOnly = new(), RepeatOnly = new(), LaidOnly = new(), NoFlatOnly = new(), FlameOnly = new(), InnerOnly = new(), BandOnly = new(), EditOnly = new(), DecalOnly = new(), Zone2Only = new(), Zone3Only = new();
   static Image? _stencilCol2, _stencilCol3;
   // The Stencil panel's height: two rows, three with flames or Edit.
   const float StencilH2 = 72, StencilH3 = 104;
@@ -619,6 +619,8 @@ internal static class Hud
     StampOnly.Clear();
     FillOnly.Clear();
     RepeatOnly.Clear();
+    LaidOnly.Clear();
+    NoFlatOnly.Clear();
     FlameOnly.Clear();
     InnerOnly.Clear();
     BandOnly.Clear();
@@ -672,6 +674,8 @@ internal static class Hud
     // Repeat: off, round the part clicked, along it; then its copies and their spacing (a click on it: even).
     StampOnly.Add(Btn(panel, "srepeat", x, y, 136, "Repeat: off", () => Stencil.StepRepeat(shift() ? -1 : 1), h).gameObject);
     x += 142;
+    // How a stamp is laid, in the place Repeat's own settings take (with Repeat it is always on the surface: said in row 3).
+    LaidOnly.Add(Btn(panel, "sstamplaid", x, y, 170, "Laid: auto", () => Stencil.StepStampLaid(), h).gameObject);
     RepeatOnly.AddRange(Setting("scopies", 84, () => Stencil.SetCopies(Stencil.RepeatCount - (shift() ? 1 : 2)), () => Stencil.SetCopies(Stencil.RepeatCount + (shift() ? 1 : 2)), () => Stencil.SetCopies(Stencil.Repeat == Stencil.RepeatKind.Band ? 10 : 8)));
     RepeatOnly.AddRange(Setting("sspace", 84,
       () => Stencil.SetSpacing(Stencil.Spacing is { } g ? g - Step(0.05f, 0.25f) : 0.5f),
@@ -740,6 +744,10 @@ internal static class Hud
     _stencilCol3 = ZoneButton("sdcol3", zx0 + zoneW + 6, 3, GameDecals.Zone3Shown, Zone3Only);
     x = flameX;
     BandOnly.AddRange(Setting("sfh", 76, () => Stencil.SetFlame(height: Stencil.FlameHeight - Step(0.02f, 0.1f)), () => Stencil.SetFlame(height: Stencil.FlameHeight + Step(0.02f, 0.1f)), () => Stencil.SetFlame(height: 0.6f)));
+    var note = Box("Laid note", panel, W - Gap - 296, y, 296, h);
+    var noteText = Text(note, "Laid: surface (flat isn't available with Repeat)", 13, TextAlignmentOptions.MidlineRight);
+    noteText.color = new Color(0.68f, 0.66f, 0.6f, 1f);
+    NoFlatOnly.Add(note.gameObject);
     var ex = W - Gap;
     GameObject Right(string key, float bw, string label, Action click)
     {
@@ -795,6 +803,8 @@ internal static class Hud
     }
     Say("sproj", Stencil.Laid switch { Stencil.LaidKind.Flat => "Laid: flat", Stencil.LaidKind.Box => "Laid: box", _ => "Laid: surface" });
     Light("sproj", Stencil.Laid != Stencil.LaidKind.Surface);
+    Say("sstamplaid", Stencil.StampLaidText);
+    Light("sstamplaid", Stencil.EditMode ? selected?.FromCamera == true : Stencil.StampLaid != Stencil.StampLaidKind.Auto);
     Say("scurl", $"Curl {Stencil.FlameCurl * 100:0}%");
     Say("svary", $"Vary {Stencil.FlameVariation * 100:0}%");
     Say("sseed", $"Seed {Stencil.FlameSeed}");
@@ -828,7 +838,7 @@ internal static class Hud
     var decal = !fill && shape.Decal;
     var inner = !fill && (shape.Flame || shape.Core != null);
     var zones = decal && Stencil.DecalAllZones ? Stencil.DecalZones : 0;
-    foreach (var (list, on) in new[] { (FlameOnly, flames), (InnerOnly, inner), (BandOnly, band), (EditOnly, editing), (DecalOnly, decal), (Zone2Only, zones >= 2), (Zone3Only, zones >= 3) })
+    foreach (var (list, on) in new[] { (FlameOnly, flames), (InnerOnly, inner), (BandOnly, band), (EditOnly, editing), (DecalOnly, decal), (LaidOnly, !fill && !repeating), (NoFlatOnly, repeating && !editing), (Zone2Only, zones >= 2), (Zone3Only, zones >= 3) })
     {
       foreach (var go in list)
       {
@@ -840,7 +850,7 @@ internal static class Hud
     }
     if (_stencilPanel != null)
     {
-      var tall = inner || editing || decal ? StencilH3 : StencilH2;
+      var tall = inner || editing || decal || repeating ? StencilH3 : StencilH2;
       if (MathF.Abs(_stencilPanel.sizeDelta.y - tall) > 0.5f)
       {
         _stencilPanel.sizeDelta = new Vector2(W, tall);

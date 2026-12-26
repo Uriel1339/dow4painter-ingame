@@ -264,8 +264,10 @@ internal static class Mesh3D
 
   /// <summary>The scale a skinned mesh's baked copy needs before rotation and position. BakeMesh's output scale differs
   /// with how a mod shrinks a model (God Machines 0.1.5 put 0.25 on the Titan's root, Dec 13: the parents' scale was
-  /// missing). Each way is tried on the copy's box and the one nearest the box Unity draws the mesh in wins; on an
-  /// unscaled unit all ways are the same.</summary>
+  /// missing). The two ways that keep the parents' scale are tried on the copy's box and the one nearest the box Unity
+  /// draws the mesh in wins; on an unscaled unit all ways are the same. Dec 26: no scale at all ("none") is no longer
+  /// tried. The Gargant's and the Astraeus' meshes report a drawn box several times their size, so it won there and every
+  /// stroke landed on a model 3.5 times too big (Andreas: "gargant freehand paint didn't work at all").</summary>
   static V3 ScaleFor(Renderer r, Mesh baked, V3 pos, System.Numerics.Quaternion rot, V3 parents, V3 lossy)
   {
     var ways = new (string Name, V3 S)[] { ("parents", parents), ("none", V3.One), ("lossy", lossy) };
@@ -305,7 +307,7 @@ internal static class Mesh3D
     var best = ways[0];
     var bestErr = float.MaxValue;
     var lines = new List<string>();
-    foreach (var w in ways)
+    foreach (var w in ways.Where(w => w.Name != "none"))
     {
       var min = new V3(float.MaxValue);
       var max = new V3(float.MinValue);
@@ -326,6 +328,12 @@ internal static class Mesh3D
         bestErr = err;
         best = w;
       }
+    }
+    // A drawn box that fits neither says nothing about the scale: the parents' it is.
+    if (bestErr > 0.5f)
+    {
+      best = ways[0];
+      lines.Add("the drawn box is no use");
     }
     ScaleInfo[r.GetInstanceID()] = $"scale {best.Name} (box vs drawn: {string.Join(", ", lines)})";
     Chosen[r.GetInstanceID()] = best.Name;

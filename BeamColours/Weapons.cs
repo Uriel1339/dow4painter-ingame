@@ -12,6 +12,8 @@ internal sealed class WeaponInfo
   internal string Name = "";
   internal Category Kind;
   internal bool Melee;
+  /// <summary>A flamer (by its name, or one of its effects is a flamethrower's): Category.Flame, not its beam.</summary>
+  internal bool Flame;
   internal readonly HashSet<Faction> Factions = new();
   internal readonly HashSet<string> Guids = new();
 }
@@ -23,6 +25,8 @@ internal sealed class EffectInfo
   internal string Name = "";
   internal Category Category;
   internal Category Kind;
+  /// <summary>Seen as a flamer's effect (Category.Flame for spawns with no weapon context).</summary>
+  internal bool Flame;
   internal readonly HashSet<Faction> Factions = new();
   internal readonly HashSet<string> Weapons = new();
 }
@@ -121,6 +125,7 @@ internal static class Weapons
       return info;
     }
     info.Kind = w.TryCast<VisualWeaponBeam>() != null ? Category.Beam : Category.Projectile;
+    info.Flame = FlameName(info.Name);
     foreach (var list in new[] { w.ShurikenWeaponEffectConfigs, w.VFXGraphWeaponEffectConfigs })
     {
       if (list == null)
@@ -142,7 +147,7 @@ internal static class Weapons
         var g = GuidOf(c.EffectReference);
         if (g != "")
         {
-          Add(g, cat.Value, info.Kind, info.Name);
+          Add(g, cat.Value, info.Kind, info.Name).Flame |= info.Flame;
           info.Guids.Add(g);
         }
       }
@@ -152,7 +157,7 @@ internal static class Weapons
     {
       foreach (var g in ImpactGuids(a))
       {
-        Add(g, Category.Impact, info.Kind, info.Name);
+        Add(g, Category.Impact, info.Kind, info.Name).Flame |= info.Flame;
         info.Guids.Add(g);
       }
     }
@@ -211,6 +216,36 @@ internal static class Weapons
     }
     e.Weapons.Add(weapon);
     return e;
+  }
+
+  /// <summary>A flamer's weapon asset name (flamer, burna, skorcha, pyre, inferno, incinerator); not rocket exhausts.</summary>
+  internal static bool FlameName(string name)
+  {
+    var n = name.ToLowerInvariant();
+    return !n.Contains("rocket") && (n.Contains("flame") || n.Contains("burna") || n.Contains("skorcha") || n.Contains("pyre")
+      || n.Contains("inferno") || n.Contains("incinerat"));
+  }
+
+  /// <summary>A flamethrower effect prefab (Fire_Flamethrower_Flamer, _HeavyFlamer, _Skorcha, _Pyreblaster, _Heatray,
+  /// _PhosphorTorch). Not "flame" alone: MuzzleFlash_Bolter_Flame is a bolter's flash.</summary>
+  internal static bool FlameEffect(string name) => name.Contains("flamethrower", StringComparison.OrdinalIgnoreCase);
+
+  /// <summary>Marks a weapon a flamer, and its effects with it.</summary>
+  internal static void MarkFlame(WeaponInfo w)
+  {
+    if (w.Flame)
+    {
+      return;
+    }
+    w.Flame = true;
+    foreach (var g in w.Guids)
+    {
+      if (ByGuid.TryGetValue(g, out var e))
+      {
+        e.Flame = true;
+      }
+    }
+    Host.Logger.LogInfo($"Beam Colours: {w.Name} is a flamer (own flamer colour, else stock)");
   }
 
   /// <summary>The one army known to use a weapon, else Neutral.</summary>

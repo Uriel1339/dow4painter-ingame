@@ -502,6 +502,16 @@ internal static partial class Studio
       }
     }
 
+    /// <summary>The plain background's layer move done now, not at the next half-second tick (Poster shots: a unit's
+    /// Armoury pieces arrive after the unit).</summary>
+    internal static void Refresh()
+    {
+      if (_background != 0)
+      {
+        HideBackdrop();
+      }
+    }
+
     static void HideBackdrop()
     {
       _nextHide = Time.unscaledTime + 1f;
@@ -532,6 +542,21 @@ internal static partial class Studio
         roots.Add(Model);
       }
       roots.AddRange(Parade.Roots().Select(g => g.transform));
+      // DoW4 Armoury pieces that ride the unit's bones sit beside the model, not under it (its Mount parents them to the
+      // model's parent): the studio layer missed them and Poster shots came out without helmets (Dec 25).
+      var seen = new HashSet<IntPtr>(roots.Select(t => t.Pointer));
+      foreach (var root in roots.ToList())
+      {
+        var parent = root.parent;
+        for (var i = 0; parent != null && i < parent.childCount; i++)
+        {
+          var c = parent.GetChild(i);
+          if (c != null && c.name.StartsWith("Armoury_", StringComparison.Ordinal) && seen.Add(c.Pointer))
+          {
+            roots.Add(c);
+          }
+        }
+      }
       foreach (var root in roots)
       {
         foreach (var r in root.GetComponentsInChildren<Renderer>(true))

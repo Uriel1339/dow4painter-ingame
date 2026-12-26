@@ -220,10 +220,6 @@ internal static class DevBridge
       case "opacity":
         Brush.Opacity = Math.Clamp(F(a[0]), 0.05f, 1f);
         return $"opacity {Brush.Opacity}";
-      case "penkey":
-        // penkey up|down|reset [ctrl] [alt] [shift]: one press of a bound pen/mouse button (PenKeys).
-        return a.Length == 0 ? "penkey up|down|reset [ctrl] [alt] [shift]"
-          : PenKeys.Do(a[0] == "up" ? PenKeys.Act.Up : a[0] == "down" ? PenKeys.Act.Down : PenKeys.Act.Reset, a.Contains("ctrl"), a.Contains("alt"), a.Contains("shift"));
       case "hardness":
         Brush.Hardness = Math.Clamp(F(a[0]), 0f, 1f);
         return $"hardness {Brush.Hardness}";
@@ -906,6 +902,11 @@ internal static class DevBridge
       case "color3":
         return Stencil.SetZoneColour(3, a.Length < 2 ? "none" : string.Join(" ", a.Skip(1)));
       case "laid":
+        // laid surface|flat|box for fills; auto|surface|flat for stamps (Stamp mode, or a stamp selected in Edit)
+        if (!Stencil.ShowsFill)
+        {
+          return Stencil.SetStampLaid(a.Length < 2 || a[1] == "auto" ? Stencil.StampLaidKind.Auto : a[1] == "flat" ? Stencil.StampLaidKind.Flat : Stencil.StampLaidKind.Surface);
+        }
         return Stencil.SetLaid(a.Length < 2 ? Stencil.LaidKind.Surface : a[1] == "flat" ? Stencil.LaidKind.Flat : a[1] == "box" ? Stencil.LaidKind.Box : Stencil.LaidKind.Surface);
       case "layout":
         return StampRecords.Selected is { } ls && StampRecords.SelPaint is { } lm ? a.Length > 1 && a[1] == "dump" ? StampRecords.LayoutDump(lm, ls) : StampRecords.LayoutInfo(lm, ls) : "select a stamp or fill first";

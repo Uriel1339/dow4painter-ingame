@@ -117,6 +117,7 @@ internal static class Engine
         Battle.Tick();
       }
       Bridge.Tick();
+      Recolour.Tick();
       SchemeColours.Tick();
       NecronGlow.Tick();
       Lightning.Tick();

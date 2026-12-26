@@ -25,7 +25,7 @@ namespace DoW4Painter.InGame;
 public partial class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.16.1";
+  public const string Version = "0.17.0";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -53,7 +53,8 @@ public partial class Plugin : BasePlugin
     var harmony = new Harmony(Guid);
     if (!Cfg.Bare.Value)
     {
-      // The Painter's section of the shared "Mods in multiplayer" rows (Settings, Game, Multiplayer & Co-op).
+      // The Painter's sections of the shared "Mods in multiplayer" rows (Settings, Game, Multiplayer & Co-op).
+      MultiplayerSwitch.AddDecals();
       MultiplayerSwitch.AddPainter();
     }
     if (Cfg.Bare.Value)
@@ -110,6 +111,15 @@ public partial class Plugin : BasePlugin
     catch (Exception e)
     {
       Logger.LogWarning("Pattern bake hook unavailable: " + e.Message);
+    }
+    try
+    {
+      harmony.PatchAll(typeof(PatternSharp));
+    }
+    catch (Exception e)
+    {
+      // Optional: without it the patterns bake from their usual textures.
+      Logger.LogWarning("Sharp pattern hook unavailable: " + e.Message);
     }
     try
     {
@@ -319,6 +329,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> BakeMipmaps;
   internal readonly ConfigEntry<bool> CleanGameMasks;
   internal readonly ConfigEntry<bool> SmoothPaintEdges;
+  internal readonly ConfigEntry<bool> SharpPatterns;
   internal readonly ConfigEntry<bool> DecalRing;
   internal readonly ConfigEntry<bool> DeselectAfterPaint;
   internal readonly ConfigEntry<bool> StructuresOnBattlefield;
@@ -359,6 +370,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> NecronGlow;
   internal readonly ConfigEntry<bool> BuildingColours;
   internal readonly ConfigEntry<bool> BeamBridge;
+  internal readonly ConfigEntry<bool> MultiplayerDecals;
   internal readonly ConfigEntry<bool> MultiplayerPainter;
   internal readonly ConfigEntry<bool> MultiplayerBeams;
   internal readonly ConfigEntry<string> BattleAnime;
@@ -408,11 +420,11 @@ internal sealed class Settings
     StudioWidth = c.Bind("Studio", "Width", 0.22f, D("The Studio panel's width, as a fraction of the game window's width.", Fraction, Adv));
     Backdrop = c.Bind("Studio", "Backdrop", "Highland", D("The Painter's scene, loaded when the game starts: Highland (the game's), Iceland or Wasteland.", new AcceptableValueList<string>("Highland", "Iceland", "Wasteland"), Restart));
     ShareDecals = c.Bind("Studio", "ShareDecals", true, "Your decal changes and freehand paint go to dow4painter.com with each scheme code you create, and codes you redeem bring theirs (only the decal data, the paint masks and a random key of this install are sent).");
-    ExtraUnits = c.Bind("Painter", "ExtraUnits", true, "Units the game has but doesn't list in the Painter: The Lion with the Space Marines, the Canoptek Scarabs with the Necrons, the Astra Militarum (Imperial Guard) as a fifth army with a Cadian army base, and the campaign's Nulpherus-1 (Adeptus Mechanicus).");
+    ExtraUnits = c.Bind("Painter", "ExtraUnits", true, "Units the game has but doesn't list in the Painter: The Lion with the Space Marines, the Canoptek Scarabs with the Necrons, the Astra Militarum (Imperial Guard) as a fifth army with a Cadian army base, and the campaign's Nulpherus-1 (Adeptus Mechanicus) and Alpha Squig (Orks).");
     DecalNames = c.Bind("Painter", "DecalNames", true, "Show decal names: with the mouse on a decal picture in the Painter (its decal grid and the Studio's symbol grid), a label next to the cursor names it, as dow4painter.com's decal guide does (Salamanders Skull, White Scars, Gear Numeral 14). The Decal names button at the bottom of the Studio panel switches it too.");
     CleanModMasks = c.Bind("Studio", "CleanModMasks", true, "Part masks of mod models (not the game's own, e.g. God Machines' Titans): one-texel specks and holes take the part around them when the Painter loads the model, so the selection outline and the paint follow the parts.");
     ModModelNames = c.Bind("Studio", "ModModelNames", "warlord_", "Model names (start of the name, comma-separated) that are mod models even though they're named like the game's (..._LOD0): their part masks are cleaned too. God Machines names its Titans' parts after their unit type (warlord_..._LOD0); every Titan it lists counts without being named here.");
-    TitanFullSize = c.Bind("Studio", "TitanFullSize", false, "God Machines' Titans (Warlord, Reaver, Warhound) at full size in the Painter (true) or smaller, as God Machines shows them (false: Warlord a quarter, Reaver 38 %, Warhound 70 %). Also the Studio's Mods section.");
+    TitanFullSize = c.Bind("Studio", "TitanFullSize", false, "God Machines' Titans (Warlord, Reaver, Warhound) and its other units at full size in the Painter (true) or smaller, as God Machines shows them (false: Warlord a quarter, Gargant 28 %, Reaver 38 %, Warhound 70 %). Also the Studio's Mods section.");
 #if DESK
     Desk = c.Bind("Studio", "CommissionDesk", true, "Commission desk (work in progress, dev builds only). Opened from the Studio panel's Mods section.");
 #endif
@@ -432,6 +444,7 @@ internal sealed class Settings
     BakeMipmaps = c.Bind("Studio", "BakeMipmaps", true, D("With SharpBake: mipmaps for the uncompressed Painter maps, so specks and edges don't shimmer when the camera is far from the unit (a third more memory for those maps, +11 MB per model with Colour). Turn off if units in the Painter look dark or blotchy from afar.", null, Adv));
     CleanGameMasks = c.Bind("Studio", "CleanGameMasks", true, D("The game's own part masks are cleaned in the Painter: stray texels, dithered bands and one-texel lines of other materials (the red pixels on a bolt rifle) take the part around them. Each model is cleaned once in the background (about a second, then cached in BepInEx/config/DoW4Painter/mask-cache) and the game's masks come back when the Painter closes. About 24 MB more graphics memory per model on show."));
     SmoothPaintEdges = c.Bind("Studio", "SmoothPaintEdges", true, D("Smooths the one-texel stairs on the borders between colours of the unit on show in the Painter (needs dow4painter-shaders next to the mod's DLL). A few milliseconds of graphics card time per repaint, no extra memory kept. Works with or without SharpBake, looks best with it."));
+    SharpPatterns = c.Bind("Studio", "SharpPatterns", false, D("The mod's patterns (checks, hazard, stripes, dots, diamonds, camo) drawn for the unit on show in the Painter at its texture's own detail, with smooth edges, like Freehand's stencils. Only the picture changes: schemes keep the same pattern names, and battles keep the usual textures. Up to 384 MB of graphics memory while the Painter is open (most units: 16 MB per pattern and size in use)."));
     ParadeMemoryMb = c.Bind("Studio", "ParadeMemoryMB", 0, D("Graphics memory the parade's copies may use, in MB (each copy has full-size textures, about 50 to 250 MB). 0: a quarter of the graphics card's memory.", new AcceptableValueRange<int>(0, 32768), Adv));
     FreeCamVk = c.Bind("Studio", "FreeCameraKey", 0x77, "Virtual-key code that turns the free camera on and off (0x77 = F8).");
     HideUiVk = c.Bind("Studio", "PictureKey", 0x76, "Virtual-key code that saves a picture without the UI to Pictures\\DoW4 Painter (0x76 = F7).");
@@ -446,8 +459,10 @@ internal sealed class Settings
     BeamColours = c.Bind("Beam Colours", "Enabled", true, D("Weapon effect colours: per army in BepInEx/config/DoW4.BeamColours/colours.json, and per scheme with the Beam colour and Shot colour rows in the Studio panel's Mods section. Single-player battles; multiplayer stays stock unless [Multiplayer] BeamColours is on. Off: no hooks. With the standalone DoW4 Beam Colours installed, that one runs them instead. Takes effect at the next start."));
     NecronGlow = c.Bind("Beam Colours", "NecronGlow", true, D("Necron armies with a beam colour glow in it: buildings (lights, glowing parts, the Monolith's and pylons' glow), the effects their units and buildings make (scarabs, portals, lightning, materialising) and phase and teleport effects. Off: stock green. Single-player battles (multiplayer with [Multiplayer] BeamColours on)."));
     BeamBridge = c.Bind("Beam Colours", "Bridge", false, new ConfigDescription("For testing: run Beam Colours commands from BepInEx/config/DoW4.BeamColours/dev-cmd.txt.", null, "Advanced"));
-    // Mods in multiplayer (MultiplayerSwitch, the shared rows in Settings, Game, Multiplayer & Co-op): off by default.
-    MultiplayerPainter = c.Bind("Multiplayer", "Painter", false, "At your own risk: the Painter's battle features in multiplayer battles too (scheme extras, its decals, Freehand paint, building colours, squad looks, roll cages, the anime look, scarab paint). It may crash the game; only you see it, and your schemes still reach other players without the mod's data. Also a tick box in the game's Settings, Game, Multiplayer & Co-op. Off: multiplayer stays stock.");
+    // Mods in multiplayer (MultiplayerSwitch, the shared rows in Settings, Game, Multiplayer & Co-op): off by default,
+    // moved decals on (Andreas, Dec 26). A key of its own, so old configs start at the new default.
+    MultiplayerDecals = c.Bind("Multiplayer", "Decals", true, "Other players see the decals you moved, resized or added in the Painter, as they do without the mod. The game's makers haven't said whether moved decals are allowed. Off: your schemes go out with the game's own decal places, so nobody sees yours in multiplayer, you included. Choose before you join a lobby. Also a tick box in the game's Settings, Game, Multiplayer & Co-op. Works while [Studio features] Decals is on.");
+    MultiplayerPainter = c.Bind("Multiplayer", "Painter", false, "At your own risk: the Painter's battle features in multiplayer battles too (scheme extras, Freehand paint, building colours, squad looks, roll cages, the anime look, scarab paint). It may crash the game. Only you see them; moved decals have their own setting (Decals). Switch it on before you join a lobby. Also a tick box in the game's Settings, Game, Multiplayer & Co-op. Off: multiplayer stays stock.");
     MultiplayerBeams = c.Bind("Multiplayer", "BeamColours", false, "At your own risk: the built-in Beam Colours (weapon effect colours, Necron glow) in multiplayer battles too. Only you see it. With the standalone DoW4 Beam Colours installed, its own setting counts instead. Off: multiplayer stays stock.");
     CampaignOwnScheme = c.Bind("Armies", "CampaignOwnScheme", false, "Campaign battles: your army wears your scheme (your active scheme for its faction) instead of the story colours. Also a checkbox on the campaign screens.");
     CampaignOtherArmies = c.Bind("Armies", "CampaignOtherArmies", false, "Campaign battles: armies of the other factions wear your active scheme for their faction too (armies of your own faction keep the story colours). Also a checkbox on the campaign screens.");

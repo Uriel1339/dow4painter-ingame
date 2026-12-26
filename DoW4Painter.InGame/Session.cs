@@ -233,7 +233,13 @@ internal static class Session
   /// <summary>The game screen changed (Perf.SetScreen): "MultiplayerLobby", "Loading", "InGame (multiplayer)", ...</summary>
   internal static void Screen(string name)
   {
-    if (name.Contains("ultiplayer"))
+    if (name.Contains("LobbyBrowser"))
+    {
+      // Dec 26: only looking at the list: nothing of the mod reaches a match, so closing the game there is no reason to
+      // turn decals off at the next start.
+      _mp = false;
+    }
+    else if (name.Contains("ultiplayer"))
     {
       _mp = true;
     }

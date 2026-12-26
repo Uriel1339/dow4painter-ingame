@@ -20,13 +20,15 @@ namespace DoW4.Shared;
 /// - "DoW4.MultiplayerMenu": a List of sections, each a Dictionary string -> object: id, order, title, about (strings,
 ///   int), get (Func bool: the setting), set (Action bool), active (Func bool: on this session), use (Func bool: asked by
 ///   a guard in a multiplayer battle, may write a crash record), note (Func string: why it's off this session, or "").
+///   Since Dec 26 also, all optional: name (string: the row's whole name), warning (string: instead of the common one
+///   under its text, may be empty), ask (bool: false = no confirm pop-up). A copy from before ignores them.
 /// - "DoW4.MultiplayerMenu.Rows": object[] { token, long[] heartbeat }: the copy that adds the rows for every section.
 ///   The first copy with a section to tick takes it; another takes over when the owner stops ticking for 3 s (its mod
 ///   broke or never got that far), so load order and a mod failing to load don't matter.
 /// - "DoW4.MultiplayerMenu.Pretend": bool[1], set by the dev bridges' "pretend": a single-player battle counts as
 ///   multiplayer for every guard (dev builds only, never saved).
-/// The switch only changes what this PC shows: what goes to other players (schemes packed for the lobby) stays stock in
-/// every mod whatever it says. Protocol 1: unknown keys are ignored, missing ones are skipped.
+/// A switch only changes what this PC shows, except the Painter's "decals" section (Dec 26, on by default): schemes packed
+/// for the lobby keep their moved decal places, as without the mod. Nothing else goes to other players. Protocol 1: unknown keys are ignored, missing ones are skipped.
 ///
 /// The rows themselves are in MultiplayerRows.cs, compiled into the mods that add a section (DoW4 Painter, DoW4 Beam
 /// Colours, DoW4 Armoury); Freehand compiles this file only, so it needs none of the settings window's assemblies.
@@ -39,7 +41,7 @@ internal static partial class MultiplayerMenu
 
   /// <summary>Under each row's own text (Andreas's brief: at your own risk, may crash, only you see it, servers unknown).</summary>
   const string Warning = "At your own risk. On, the mod runs in multiplayer battles too. It may crash the game. "
-    + "Only you see the changes: other players see stock, and the mods send them nothing. We don't know how the game's servers treat mods.";
+    + "Only you see what this box adds; nothing of it is sent to other players. We don't know how the game's servers treat mods.";
 
   internal const string SafeNote = "Off for this session: your last multiplayer game closed unexpectedly with it on. It comes back at the next start.";
 
@@ -108,9 +110,9 @@ internal static partial class MultiplayerMenu
 
   /// <summary>A mod's section (once, in its Load). get/set: its [Multiplayer] setting; active: on this session (the
   /// setting, unless a crash turned it off); use: what its guards ask in a multiplayer battle (active, and the crash
-  /// record written); note: why it is off this session, or "".</summary>
+  /// record written); note: why it is off this session, or ""; name, warning, ask: see the keys above.</summary>
   internal static void Add(ManualLogSource log, string id, int order, string title, string about, Func<bool> get, Action<bool> set,
-    Func<bool> active, Func<bool> use, Func<string> note)
+    Func<bool> active, Func<bool> use, Func<string> note, string name = "", string? warning = null, bool ask = true)
   {
     _log ??= log;
     lock (AppDomain.CurrentDomain)
@@ -121,6 +123,7 @@ internal static partial class MultiplayerMenu
       {
         ["id"] = id, ["order"] = order, ["title"] = title, ["about"] = about, ["get"] = get, ["set"] = set,
         ["active"] = active, ["use"] = use, ["note"] = note, ["mod"] = Token,
+        ["name"] = name, ["warning"] = warning ?? Warning, ["ask"] = ask,
       });
     }
     _mine = true;

@@ -1829,8 +1829,6 @@ internal static partial class Brush
       Filling = !Filling;
       Picking = false;
     }
-    // Stylus / mouse side buttons with Ctrl, Alt or Shift: size, opacity, hardness (PenKeys).
-    PenKeys.Tick(ctrl);
   }
 
   internal static string Undo()
@@ -1842,6 +1840,12 @@ internal static partial class Brush
     if (!EditGuard.MayPaint(out var why))
     {
       return LastStamp = "undo: " + why;
+    }
+    if (StampRecords.Awaited)
+    {
+      // The last thing done is a stamp, fill or change that waits for its layout: that is what is taken back.
+      StampRecords.DropWaiting();
+      return Stencil.LastResult;
     }
     if (!Store.UndoLast())
     {

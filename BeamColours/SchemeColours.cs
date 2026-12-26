@@ -16,6 +16,8 @@ internal static class SchemeColours
   /// <summary>Shots (bolts, las and plasma bolts, bullets, tracers; Dec 19, Andreas: also the Imperial and other
   /// armies' weapons, as Imperial Red Beams did).</summary>
   internal const string ShotMod = "dow4.beamcolours.shot";
+  /// <summary>Flamers (Dec 25, Discord via Andreas: flamers were taking the beam colour): own colour, else stock.</summary>
+  internal const string FlameMod = "dow4.beamcolours.flame";
 
   /// <summary>The swatches the Painter offers (Stock is its own button).</summary>
   static readonly string[] Swatches = { "#A020F0", "#FF2020", "#FF8010", "#FFE020", "#30FF40", "#20E0FF", "#2060FF", "#FF40C0", "#FFFFFF" };
@@ -23,8 +25,8 @@ internal static class SchemeColours
   static Type? _api;
   static float _lookAgain;
   static bool _registered;
-  // (slot, shot) -> the colour its scheme has ("" none); refreshed when the battle changes or a scheme's colour does.
-  static readonly Dictionary<(int, bool), string> BySlot = new();
+  // (slot, row) -> the colour its scheme has ("" none); refreshed when the battle changes or a scheme's colour does.
+  static readonly Dictionary<(int, string), string> BySlot = new();
   static IntPtr _battle;
   static float _refreshAt;
 
@@ -50,7 +52,8 @@ internal static class SchemeColours
     }
     add.Invoke(null, new object[] { Mod, "Beam colour", Swatches });
     add.Invoke(null, new object[] { ShotMod, "Shot colour", Swatches });
-    foreach (var mod in new[] { Mod, ShotMod })
+    add.Invoke(null, new object[] { FlameMod, "Flamer colour", Swatches });
+    foreach (var mod in new[] { Mod, ShotMod, FlameMod })
     {
       M("OnChanged")?.Invoke(null, new object[] { mod, (Action<string>)(_ =>
       {
@@ -68,12 +71,15 @@ internal static class SchemeColours
   static MethodInfo? M(string name) => _api?.GetMethod(name, BindingFlags.Public | BindingFlags.Static);
 
   /// <summary>The beam colour the army in a battle slot wears with its scheme ("#RRGGBB"), or null.</summary>
-  internal static string? BeamOf(int slot) => ColourOf(slot, false);
+  internal static string? BeamOf(int slot) => ColourOf(slot, Mod);
 
   /// <summary>The shot colour the army in a battle slot wears with its scheme ("#RRGGBB"), or null.</summary>
-  internal static string? ShotOf(int slot) => ColourOf(slot, true);
+  internal static string? ShotOf(int slot) => ColourOf(slot, ShotMod);
 
-  static string? ColourOf(int slot, bool shot)
+  /// <summary>The flamer colour the army in a battle slot wears with its scheme ("#RRGGBB"), or null (stock flames).</summary>
+  internal static string? FlameOf(int slot) => ColourOf(slot, FlameMod);
+
+  static string? ColourOf(int slot, string mod)
   {
     if (slot < 0 || _api == null || !_registered)
     {
@@ -86,13 +92,13 @@ internal static class SchemeColours
       _refreshAt = Time.unscaledTime + 30f;
       BySlot.Clear();
     }
-    if (!BySlot.TryGetValue((slot, shot), out var hex))
+    if (!BySlot.TryGetValue((slot, mod), out var hex))
     {
       hex = "";
       try
       {
         if (M("SchemeOfSlot")?.Invoke(null, new object[] { slot }) is string scheme && scheme != ""
-          && M("Get")?.Invoke(null, new object[] { shot ? ShotMod : Mod, scheme }) is string text && Colours.Parse(text) != null)
+          && M("Get")?.Invoke(null, new object[] { mod, scheme }) is string text && Colours.Parse(text) != null)
         {
           hex = text.Trim();
         }
@@ -101,10 +107,10 @@ internal static class SchemeColours
       {
         Engine.Told(e);
       }
-      BySlot[(slot, shot)] = hex;
+      BySlot[(slot, mod)] = hex;
       if (hex != "")
       {
-        Host.Logger.LogInfo($"Beam Colours: slot {slot} fires its scheme's {(shot ? "shot" : "beam")} colour {hex}");
+        Host.Logger.LogInfo($"Beam Colours: slot {slot} fires its scheme's {(mod == ShotMod ? "shot" : mod == FlameMod ? "flamer" : "beam")} colour {hex}");
       }
     }
     return hex == "" ? null : hex;
@@ -143,7 +149,7 @@ internal static class SchemeColours
       foreach (var a in armies)
       {
         var parts = a.Split('|');
-        if (parts.Length >= 1 && int.TryParse(parts[0], out var slot) && (BeamOf(slot) != null || ShotOf(slot) != null))
+        if (parts.Length >= 1 && int.TryParse(parts[0], out var slot) && (BeamOf(slot) != null || ShotOf(slot) != null || FlameOf(slot) != null))
         {
           return true;
         }
