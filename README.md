@@ -155,8 +155,10 @@ The build needs the interop assemblies of an installed game, so release zips are
 2. Commit, tag `v<version>`, push, and publish a GitHub release with the zip and the notes (`gh release create v<version> dist\DoW4Painter-InGame-<version>.zip -F dist\release-notes.md`).
 3. `.github/workflows/distribute.yml` then uploads the zip to Nexus Mods as a new version of the main file (official `Nexus-Mods/upload-action`; setup in the workflow's header) and opens an issue with the zip link and changelog for ModDB, which has no upload API and is updated by hand.
 
-## Permissions
+## License and credit
 
-The source is published so players can check what the mod does and build it themselves. Please ask before reusing the code or uploading the mod elsewhere: admin@dow4painter.com.
+Code is [MIT](LICENSE); text and images made for this project are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Use it, change it and ship it in your own mod, and credit **Andreas "Uriel1339" Lopez** (https://dow4painter.com).
+[NOTICE.md](NOTICE.md) has the details and what the license doesn't cover.
 
 It uses the Microsoft WebView2 SDK (BSD license, included in the release zips) and BepInEx. The Citadel paint colours (names by Games Workshop) come from citadelcolour.com via [SimoGecko/CitadelColours](https://github.com/SimoGecko/CitadelColours); the weapon-effect styles from a tip by Azera. Written with help from Claude (AI). It's a fan project, not made or endorsed by KING Art Games, Deep Silver or Games Workshop.
