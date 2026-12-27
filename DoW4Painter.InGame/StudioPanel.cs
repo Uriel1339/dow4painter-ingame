@@ -225,7 +225,7 @@ internal static class StudioPanel
     {
       return;
     }
-    var k = 1080f / Mathf.Max(1, Screen.height);
+    var k = Tall / Mathf.Max(1, Screen.height);
     _box.anchoredPosition = Vector2.Min(a, b) * k;
     _box.sizeDelta = new Vector2(Mathf.Abs(a.x - b.x), Mathf.Abs(a.y - b.y)) * k;
     _box.gameObject.SetActive(true);
@@ -278,6 +278,15 @@ internal static class StudioPanel
     Plugin.Logger.LogInfo("Studio: " + text);
   }
 
+  /// <summary>The line under the New decal button also says how to stop.</summary>
+  internal static void HintCancel()
+  {
+    if (_decalSaid != null && !_decalSaid.WasCollected)
+    {
+      _decalSaid.text += "\n<size=11>Right-click cancels, drag beside the model to turn it</size>";
+    }
+  }
+
   /// <summary>A line about placing a decal, also right under the New decal button.</summary>
   internal static void SayDecal(string text)
   {
@@ -307,10 +316,7 @@ internal static class StudioPanel
     var canvas = Add<Canvas>(_root);
     canvas.renderMode = RenderMode.ScreenSpaceOverlay;
     canvas.sortingOrder = 4990;
-    var scaler = Add<CanvasScaler>(_root);
-    scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-    scaler.referenceResolution = new Vector2(1920, 1080);
-    scaler.matchWidthOrHeight = 1f;
+    Scaler(_root);
     Add<GraphicRaycaster>(_root);
 
     var blocker = Node("Blocker", _root.transform);
@@ -691,8 +697,7 @@ internal static class StudioPanel
     var squad1 = Row(squad, 26);
     Btn(squad1, "<", () => SquadLooks.Step(-1), 30, Look.Normal);
     _squadLabel = Label(squad1, "", 12, TextColor, TextAlignmentOptions.Center);
-    _squadLabel.enableWordWrapping = false;
-    _squadLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Fit(_squadLabel);
     Flex(_squadLabel.gameObject, true);
     Btn(squad1, ">", () => SquadLooks.Step(1), 30, Look.Normal);
     var squad2 = Row(squad, 26);
@@ -720,10 +725,8 @@ internal static class StudioPanel
       var b = Btn(squadPick, "", () => SquadNow(() => SquadLooks.Pick(row)), 0, Look.Normal);
       Height(b.img.gameObject, 24);
       b.label.fontStyle = FontStyles.Normal;
-      b.label.fontSize = 13;
       b.label.alignment = TextAlignmentOptions.MidlineLeft;
-      b.label.enableWordWrapping = false;
-      b.label.overflowMode = TextOverflowModes.Ellipsis;
+      Fit(b.label, 13);
       _squadPickRows[i] = b;
     }
     var pickNav = Row(squadPick, 24);
@@ -752,8 +755,7 @@ internal static class StudioPanel
     var effect = Row(effectsSection, 26);
     Btn(effect, "<", () => Studio.Effects.Next(-1), 30, Look.Normal);
     _effectLabel = Label(effect, "", 12, TextColor, TextAlignmentOptions.Center);
-    _effectLabel.enableWordWrapping = false;
-    _effectLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Fit(_effectLabel);
     Flex(_effectLabel.gameObject, true);
     Btn(effect, ">", () => Studio.Effects.Next(1), 30, Look.Normal);
     var effects = Row(effectsSection, 26);
@@ -788,8 +790,7 @@ internal static class StudioPanel
     var placedRow = Row(effectsSection, 26);
     Btn(placedRow, "<", () => Studio.Parade.PickEffect(-1), 30, Look.Normal);
     _effectPickedLabel = Label(placedRow, "", 12, TextColor, TextAlignmentOptions.Center);
-    _effectPickedLabel.enableWordWrapping = false;
-    _effectPickedLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Fit(_effectPickedLabel);
     Flex(_effectPickedLabel.gameObject, true);
     Btn(placedRow, ">", () => Studio.Parade.PickEffect(1), 30, Look.Normal);
     var nudge = Row(effectsSection, 24);
@@ -808,8 +809,7 @@ internal static class StudioPanel
     var pick = Row(diorama, 26);
     Btn(pick, "<", () => Studio.Diorama.Next(-1), 30, Look.Normal);
     _dioramaLabel = Label(pick, "", 12, TextColor, TextAlignmentOptions.Center);
-    _dioramaLabel.enableWordWrapping = false;
-    _dioramaLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Fit(_dioramaLabel);
     Flex(_dioramaLabel.gameObject, true);
     Btn(pick, ">", () => Studio.Diorama.Next(1), 30, Look.Normal);
     var load = Row(diorama, 26);
@@ -873,8 +873,7 @@ internal static class StudioPanel
     var decalPick = Row(decals, 26);
     Btn(decalPick, "<", () => Studio.Decals.Pick(-1), 30, Look.Normal);
     _decalLabel = Label(decalPick, "", 12, TextColor, TextAlignmentOptions.Center);
-    _decalLabel.enableWordWrapping = false;
-    _decalLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Fit(_decalLabel);
     Flex(_decalLabel.gameObject, true);
     Btn(decalPick, ">", () => Studio.Decals.Pick(1), 30, Look.Normal);
     var symbolRow = Row(decals, 30);
@@ -884,16 +883,14 @@ internal static class StudioPanel
     _decalSymbol.preserveAspect = true;
     Btn(symbolRow, "<", () => Studio.Decals.Act(i => Studio.Decals.SymbolBy(i, -1)), 30, Look.Normal);
     _decalSymbolLabel = Label(symbolRow, "", 12, TextColor, TextAlignmentOptions.Center);
-    _decalSymbolLabel.enableWordWrapping = false;
-    _decalSymbolLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Fit(_decalSymbolLabel);
     Flex(_decalSymbolLabel.gameObject, true);
     Btn(symbolRow, ">", () => Studio.Decals.Act(i => Studio.Decals.SymbolBy(i, 1)), 30, Look.Normal);
     // Whose symbols the arrows and the grid list: this army's first, the other factions' on request (Dan [RC], Dec 15).
     var symbolArmyRow = Row(decals, 24);
     Btn(symbolArmyRow, "<", () => Studio.Decals.SymbolArmyBy(-1), 30, Look.Normal);
     _symbolArmyLabel = Label(symbolArmyRow, "", 12, TextColor, TextAlignmentOptions.Center);
-    _symbolArmyLabel.enableWordWrapping = false;
-    _symbolArmyLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Fit(_symbolArmyLabel);
     Flex(_symbolArmyLabel.gameObject, true);
     Btn(symbolArmyRow, ">", () => Studio.Decals.SymbolArmyBy(1), 30, Look.Normal);
     // Every symbol as a picture to click (Andreas, Dec 10: "an image selection like the 'all army decals' one").
@@ -911,8 +908,7 @@ internal static class StudioPanel
     var armyRow = Row(decals, 26);
     Btn(armyRow, "<", () => Studio.Decals.ArmyPickBy(-1), 30, Look.Normal);
     _armyTypeLabel = Label(armyRow, "", 12, TextColor, TextAlignmentOptions.Center);
-    _armyTypeLabel.enableWordWrapping = false;
-    _armyTypeLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Fit(_armyTypeLabel);
     Flex(_armyTypeLabel.gameObject, true);
     Btn(armyRow, ">", () => Studio.Decals.ArmyPickBy(1), 30, Look.Normal);
     var armyAdd = Row(decals, 26);
@@ -940,8 +936,7 @@ internal static class StudioPanel
     var layerDown = Btn(decalLayer, "Send back", () => Say(Studio.Decals.LayerBy(-1)), 0, Look.Normal);
     Tip(layerDown.img, "One layer down: where decals overlap,\nthe ones above cover this one.");
     _decalLayerLabel = Label(decalLayer, "", 12, TextColor, TextAlignmentOptions.Center);
-    _decalLayerLabel.enableWordWrapping = false;
-    _decalLayerLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Fit(_decalLayerLabel);
     Width(_decalLayerLabel.gameObject, 84);
     var layerUp = Btn(decalLayer, "Bring forward", () => Say(Studio.Decals.LayerBy(1)), 0, Look.Normal);
     Tip(layerUp.img, "One layer up: where decals overlap,\nthis one covers the ones below.");
@@ -960,8 +955,7 @@ internal static class StudioPanel
     Btn(decalStretch, "-", () => Studio.Decals.StretchBy(-1, 0), 26, Look.Normal);
     Btn(decalStretch, "+", () => Studio.Decals.StretchBy(1, 0), 26, Look.Normal);
     _decalSizeLabel = Label(decalStretch, "", 12, TextColor, TextAlignmentOptions.Center);
-    _decalSizeLabel.enableWordWrapping = false;
-    _decalSizeLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Fit(_decalSizeLabel);
     Flex(_decalSizeLabel.gameObject, true);
     Btn(decalStretch, "-", () => Studio.Decals.StretchBy(0, -1), 26, Look.Normal);
     Btn(decalStretch, "+", () => Studio.Decals.StretchBy(0, 1), 26, Look.Normal);
@@ -970,8 +964,7 @@ internal static class StudioPanel
     Btn(decalTile, "-", () => Studio.Decals.TileBy(-1, 0), 26, Look.Normal);
     Btn(decalTile, "+", () => Studio.Decals.TileBy(1, 0), 26, Look.Normal);
     _decalTileLabel = Label(decalTile, "", 12, TextColor, TextAlignmentOptions.Center);
-    _decalTileLabel.enableWordWrapping = false;
-    _decalTileLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Fit(_decalTileLabel);
     Flex(_decalTileLabel.gameObject, true);
     Btn(decalTile, "-", () => Studio.Decals.TileBy(0, -1), 26, Look.Normal);
     Btn(decalTile, "+", () => Studio.Decals.TileBy(0, 1), 26, Look.Normal);
@@ -980,8 +973,7 @@ internal static class StudioPanel
     Btn(decalFinish, "-", () => Say(Studio.DecalFinish.StepBy(-1, 0)), 26, Look.Normal);
     Btn(decalFinish, "+", () => Say(Studio.DecalFinish.StepBy(1, 0)), 26, Look.Normal);
     _decalFinishLabel = Label(decalFinish, "", 12, TextColor, TextAlignmentOptions.Center);
-    _decalFinishLabel.enableWordWrapping = false;
-    _decalFinishLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Fit(_decalFinishLabel);
     Flex(_decalFinishLabel.gameObject, true);
     Btn(decalFinish, "-", () => Say(Studio.DecalFinish.StepBy(0, -1)), 26, Look.Normal);
     Btn(decalFinish, "+", () => Say(Studio.DecalFinish.StepBy(0, 1)), 26, Look.Normal);
@@ -991,8 +983,7 @@ internal static class StudioPanel
     var decalSee = Row(decals, 26);
     Btn(decalSee, "-", () => Say(Studio.DecalFinish.SeeBy(-1)), 26, Look.Normal);
     _decalSeeLabel = Label(decalSee, "", 12, TextColor, TextAlignmentOptions.Center);
-    _decalSeeLabel.enableWordWrapping = false;
-    _decalSeeLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Fit(_decalSeeLabel);
     Flex(_decalSeeLabel.gameObject, true);
     Btn(decalSee, "+", () => Say(Studio.DecalFinish.SeeBy(1)), 26, Look.Normal);
     var decalHide = Row(decals, 26);
@@ -1063,8 +1054,7 @@ internal static class StudioPanel
     var baseRow = Row(baseSection, 26);
     Btn(baseRow, "<", () => Say(Studio.BaseArmy.Step(-1)), 26, Look.Normal);
     _baseArmyLabel = Label(baseRow, "", 12, TextColor, TextAlignmentOptions.Center);
-    _baseArmyLabel.enableWordWrapping = false;
-    _baseArmyLabel.overflowMode = TextOverflowModes.Ellipsis;
+    Fit(_baseArmyLabel);
     Flex(_baseArmyLabel.gameObject, true);
     Btn(baseRow, ">", () => Say(Studio.BaseArmy.Step(1)), 26, Look.Normal);
     var baseHint = Label(baseSection, "The chapter, dynasty, clan or forge world your scheme is built on: its decal places and decals. Colours stay. Save the scheme to keep it.", 11, Muted);
@@ -1131,6 +1121,13 @@ internal static class StudioPanel
     var namesBtn = Btn(names, DecalNames.Label, DecalNames.Toggle, 0, Look.Normal);
     _decalNamesLabel = namesBtn.label;
     Tip(namesBtn.img, "Show decal names: the mouse on a decal picture in the Painter\nshows its name, as dow4painter.com's decal guide lists it.");
+    // Smaller menus (Dec 27, the same player): text, rows and buttons of every panel of the mod.
+    var size = Row(body, 26);
+    Btn(size, "-", () => MenuSizeBy(-10), 30, Look.Normal);
+    _menuSizeLabel = Label(size, MenuSizeText, 13, TextColor, TextAlignmentOptions.Center);
+    Fit(_menuSizeLabel);
+    Flex(_menuSizeLabel.gameObject, true);
+    Btn(size, "+", () => MenuSizeBy(10), 30, Look.Normal);
     // Movable panels (Dec 20, a player with a 49" screen): every panel back where it started.
     var places = Row(body, 26);
     var placesBtn = Btn(places, "Reset panel places", () =>
@@ -1248,7 +1245,7 @@ internal static class StudioPanel
       _ring.gameObject.SetActive(false);
       return;
     }
-    var k = 1080f / Mathf.Max(1, Screen.height);
+    var k = Tall / Mathf.Max(1, Screen.height);
     _ring.anchoredPosition = m.At * k;
     var size = Mathf.Max(28f, (m.Radius * 2f + 12f) * k);
     _ring.sizeDelta = new Vector2(size, size);
@@ -1452,8 +1449,24 @@ internal static class StudioPanel
     return true;
   }
 
+  static TextMeshProUGUI? _menuSizeLabel;
+
+  static string MenuSizeText => $"Menu size: {Mathf.Clamp(Plugin.Cfg.MenuSize.Value, 60, 100)} %";
+
+  static void MenuSizeBy(int step) => Plugin.Cfg.MenuSize.Value = Mathf.Clamp(Plugin.Cfg.MenuSize.Value + step, 60, 100);
+
+  /// <summary>The menu size changed, here or in the settings file.</summary>
+  internal static void MenuSizeChanged()
+  {
+    Resize();
+    if (_menuSizeLabel != null && !_menuSizeLabel.WasCollected)
+    {
+      _menuSizeLabel.text = MenuSizeText;
+    }
+  }
+
   /// <summary>Every frame: the scroll area as tall as the sections, at most down to the bottom of the screen (the canvas is
-  /// 1080 units high; the panel's top sits at StudioTop, or where the player dragged it, under it the header and the
+  /// Tall units high; the panel's top sits at StudioTop, or where the player dragged it, under it the header and the
   /// panel's padding).</summary>
   internal static void FitScroll()
   {
@@ -1463,7 +1476,7 @@ internal static class StudioPanel
     }
     // Place keeps the top at the anchors (pivot at the top, no offset), the default place's or the dragged one's.
     var top = _panel != null && !_panel.WasCollected ? 1f - _panel.anchorMax.y : Plugin.Cfg.StudioTop.Value;
-    var max = 1080f * (1f - top) - 26 - 6 - 16 - 24 - (_notice != null && _notice.activeSelf ? NoticeHeight + 6 : 0)
+    var max = Tall * (1f - top) - 26 - 6 - 16 - 24 - (_notice != null && _notice.activeSelf ? NoticeHeight + 6 : 0)
       - (_update != null && _update.activeSelf ? UpdateHeight + 6 : 0);
     var h = Mathf.Clamp(_content.rect.height, 40, Mathf.Max(120, max));
     var l = _scrollRow.GetComponent<LayoutElement>();
@@ -1955,7 +1968,7 @@ internal static class StudioPanel
     {
       FillGrid();
     }
-    _decalPlaceLabel!.text = Studio.DecalPlace.Armed == "add" ? "Click the model (right-click cancels)" : "+ New decal";
+    _decalPlaceLabel!.text = Studio.DecalPlace.Armed == "add" ? "Click the model…" : "+ New decal";
     _decalHint!.text = Studio.Decals.Hint;
     _armyTypeLabel!.text = Studio.Decals.ArmyTypeName;
     _symbolArmyLabel!.text = Studio.Decals.SymbolArmyText;
@@ -2149,7 +2162,7 @@ internal static class StudioPanel
         Studio.Effects.Choose(index);
         Studio.Effects.GridChanged = true;
       }, 0, Look.Normal);
-      label.fontSize = 11;
+      Fit(label, 11);
       label.fontStyle = FontStyles.Normal;
       if (i == Studio.Effects.Index)
       {
@@ -2231,7 +2244,7 @@ internal static class StudioPanel
     {
       _tipText.text = text;
     }
-    var k = 1080f / Mathf.Max(1, Screen.height);
+    var k = Tall / Mathf.Max(1, Screen.height);
     var p = (at + new Vector2(18, -18)) * k;
     var size = _tip.sizeDelta;
     var width = Screen.width * k;

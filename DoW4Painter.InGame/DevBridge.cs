@@ -227,6 +227,13 @@ internal static class DevBridge
   {
     switch (action)
     {
+      // The game's window at another shape, for panels on wide screens: "studio window 2560 720".
+      case "window":
+      {
+        var wh = arg.Split(' ');
+        Screen.SetResolution(int.Parse(wh[0]), int.Parse(wh[1]), FullScreenMode.Windowed);
+        return "window " + arg;
+      }
       case "free": Studio.FreeCam.Toggle(); return "free " + Studio.FreeCam.On;
       case "freeat":
       {

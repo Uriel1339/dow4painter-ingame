@@ -105,10 +105,7 @@ internal static class NativePanel
     _canvas = Add<Canvas>(_root);
     _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
     _canvas.sortingOrder = 5000;
-    var scaler = Add<CanvasScaler>(_root);
-    scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-    scaler.referenceResolution = new Vector2(1920, 1080);
-    scaler.matchWidthOrHeight = 1f;
+    Scaler(_root);
     Add<GraphicRaycaster>(_root);
 
     _panel = Node("Panel", _root.transform);
@@ -240,7 +237,7 @@ internal static class NativePanel
     {
       var which = i;
       var label = Btn(more, FilterNames[i] + ": any", () => PickFilter(which), -1, Look.Normal).label;
-      label.fontSize = 13;
+      Fit(label, 13);
       _filterLabels[i] = label;
     }
     var hint = Label(box, "Click a scheme to put its code in the Redeem box. The arrow upvotes it.", 13, Muted);
@@ -413,7 +410,7 @@ internal static class NativePanel
         ClosePicker();
         chose(slug);
       }, -1, Look.Normal);
-      label.fontSize = 14;
+      Fit(label, 14);
       if (slug == current)
       {
         img.color = Gold;

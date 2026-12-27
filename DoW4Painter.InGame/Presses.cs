@@ -4,8 +4,8 @@ namespace DoW4Painter.InGame;
 
 /// <summary>
 /// The left and right press of this frame, for clicks on the model: Windows' key state (Native.KeyHeld) or the game's own
-/// input. The key state, read once a frame, misses a stylus tap that goes down and up between two frames, and it names
-/// the physical buttons when Windows has them swapped.
+/// input. The key state is read once a frame and misses a press shorter than that, and it names the physical buttons when
+/// Windows has them swapped.
 /// </summary>
 internal static class Presses
 {
@@ -32,7 +32,7 @@ internal static class Presses
     try
     {
       var left = Mouse.current?.leftButton;
-      return (keyLeft || left != null && left.wasPressedThisFrame || Tip(), keyRight);
+      return (keyLeft || left != null && left.wasPressedThisFrame, keyRight);
     }
     catch (Exception e)
     {
@@ -44,6 +44,4 @@ internal static class Presses
       return (keyLeft, keyRight);
     }
   }
-
-  static bool Tip() => Pen.current?.tip is { } tip && (tip.isPressed || tip.wasPressedThisFrame);
 }

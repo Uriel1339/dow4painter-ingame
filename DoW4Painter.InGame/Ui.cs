@@ -51,6 +51,50 @@ internal static class Ui
     return null;
   }
 
+  /// <summary>The panels' height in their own units: 1080 at menu size 100 %, more when the player wants them smaller
+  /// (DblArchangel, Dec 27, a 49" screen: "make the menus smaller typeface, I dont see the whole menu text").</summary>
+  internal static float Tall => 1080f / (Mathf.Clamp(Plugin.Cfg.MenuSize.Value, 60, 100) / 100f);
+
+  static readonly List<CanvasScaler> Scalers = new();
+
+  /// <summary>A panel's scaler: Tall units high in any window, at the player's menu size.</summary>
+  internal static void Scaler(GameObject root)
+  {
+    var s = Add<CanvasScaler>(root);
+    s.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+    s.matchWidthOrHeight = 1f;
+    s.referenceResolution = new Vector2(1920, Tall);
+    Scalers.RemoveAll(x => x == null || x.WasCollected);
+    Scalers.Add(s);
+  }
+
+  /// <summary>The menu size changed: every panel takes it at once.</summary>
+  internal static void Resize()
+  {
+    foreach (var s in Scalers)
+    {
+      if (s != null && !s.WasCollected)
+      {
+        s.referenceResolution = new Vector2(1920, Tall);
+      }
+    }
+  }
+
+  /// <summary>One line of text that gets smaller when it doesn't fit, before anything is cut off. With a size: its size
+  /// when it does fit.</summary>
+  internal static void Fit(TMP_Text t, float size = 0)
+  {
+    if (size > 0)
+    {
+      t.fontSize = size;
+    }
+    t.fontSizeMax = t.fontSize;
+    t.fontSizeMin = Mathf.Min(t.fontSize, 8f);
+    t.enableAutoSizing = true;
+    t.enableWordWrapping = false;
+    t.overflowMode = TextOverflowModes.Ellipsis;
+  }
+
   internal static T Add<T>(GameObject go) where T : Component => go.AddComponent(Il2CppType.Of<T>()).Cast<T>();
 
   internal static RectTransform Node(string name, Transform parent)
@@ -160,6 +204,7 @@ internal static class Ui
     label.rectTransform.anchorMax = Vector2.one;
     label.rectTransform.offsetMin = new Vector2(6, 0);
     label.rectTransform.offsetMax = new Vector2(-6, 0);
+    Fit(label);
     if (width > 0)
     {
       Width(r.gameObject, width);
@@ -175,7 +220,7 @@ internal static class Ui
   internal static (Image bar, TextMeshProUGUI label) TabBtn(RectTransform parent, string text, Action click)
   {
     var (_, label) = Btn(parent, text, click, text.Length * 11 + 30, Look.Tab);
-    label.fontSize = 17;
+    Fit(label, 17);
     var bar = Node("Underline", label.transform.parent);
     bar.anchorMin = new Vector2(0, 0);
     bar.anchorMax = new Vector2(1, 0);

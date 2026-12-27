@@ -25,7 +25,7 @@ namespace DoW4Painter.InGame;
 public partial class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.18.0";
+  public const string Version = "0.18.1";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -323,6 +323,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<float> StudioRight;
   internal readonly ConfigEntry<float> StudioTop;
   internal readonly ConfigEntry<float> StudioWidth;
+  internal readonly ConfigEntry<int> MenuSize;
   internal readonly ConfigEntry<int> ParadeMemoryMb;
   internal readonly ConfigEntry<float> CloseUpDetail;
   internal readonly ConfigEntry<bool> SharpBake;
@@ -421,6 +422,8 @@ internal sealed class Settings
     StudioRight = c.Bind("Studio", "Right", 0.995f, D("The Studio panel's right edge, top and width as fractions of the game window.", Fraction, Adv));
     StudioTop = c.Bind("Studio", "Top", 0.27f, D("The Studio panel's top edge, as a fraction of the game window's height.", Fraction, Adv));
     StudioWidth = c.Bind("Studio", "Width", 0.22f, D("The Studio panel's width, as a fraction of the game window's width.", Fraction, Adv));
+    MenuSize = c.Bind("Studio", "MenuSize", 100, D("Size of the text, buttons and rows in the mod's panels, in percent. Smaller fits more on screen and leaves long labels more room. Also at the bottom of the Studio panel.", new AcceptableValueRange<int>(60, 100)));
+    MenuSize.SettingChanged += (_, _) => StudioPanel.MenuSizeChanged();
     Backdrop = c.Bind("Studio", "Backdrop", "Highland", D("The Painter's scene, loaded when the game starts: Highland (the game's), Iceland or Wasteland.", new AcceptableValueList<string>("Highland", "Iceland", "Wasteland"), Restart));
     ShareDecals = c.Bind("Studio", "ShareDecals", true, "Your decal changes and freehand paint go to dow4painter.com with each scheme code you create, and codes you redeem bring theirs (only the decal data, the paint masks and a random key of this install are sent).");
     ExtraUnits = c.Bind("Painter", "ExtraUnits", true, "Units the game has but doesn't list in the Painter: The Lion with the Space Marines, the Canoptek Scarabs with the Necrons, the Astra Militarum (Imperial Guard) as a fifth army with a Cadian army base, and the campaign's Nulpherus-1 (Adeptus Mechanicus) and Alpha Squig (Orks).");

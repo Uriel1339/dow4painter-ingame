@@ -61,12 +61,17 @@ internal static partial class Studio
         return;
       }
       Armed = Armed == what ? "" : what;
+      _rightFrom = null;
       StudioPanel.ShowBlocker(Armed != "");
-      StudioPanel.SayDecal(Armed == "" ? "Cancelled" : Armed == "skip" ? "Click the part the decal should leave out, like the eyes (right-click cancels)"
-        : Armed == "only" ? "Click the part the decal should stay on, like a knee pad (right-click cancels)"
-        : Armed == "linked" ? "Click the model where the linked copy goes (right-click cancels)"
-        : Armed == "copy" ? "Click the model where the copy goes (right-click cancels)"
-        : "Click the model where the decal goes (right-click cancels)");
+      StudioPanel.SayDecal(Armed == "" ? "Cancelled" : Armed == "skip" ? "Click the part the decal should leave out, like the eyes"
+        : Armed == "only" ? "Click the part the decal should stay on, like a knee pad"
+        : Armed == "linked" ? "Click the model where the linked copy goes"
+        : Armed == "copy" ? "Click the model where the copy goes"
+        : "Click the model where the decal goes");
+      if (Armed != "")
+      {
+        StudioPanel.HintCancel();
+      }
     }
 
     /// <summary>Every frame: the left click on the scene while armed places the decal; the right button cancels.</summary>
@@ -78,21 +83,101 @@ internal static partial class Studio
         _down = left;
         return;
       }
+      // A right click cancels, a right drag doesn't: it turns the view.
       if (right)
       {
-        Armed = "";
-        StudioPanel.ShowBlocker(false);
-        StudioPanel.SayDecal("Placing cancelled");
+        _rightFrom ??= at;
+        _down = left;
         return;
       }
+      if (_rightFrom is { } from)
+      {
+        _rightFrom = null;
+        if (Vector2.Distance(from, at) < 8f)
+        {
+          Armed = "";
+          StudioPanel.ShowBlocker(false);
+          StudioPanel.SayDecal("Placing cancelled");
+          return;
+        }
+      }
+      // The layer that takes the Painter's clicks lies over the model only, so dragging beside it still turns the view.
+      var near = OnScreen() is not { } box || box.Contains(at);
+      StudioPanel.ShowBlocker(near);
       if (left && !_down && !StudioPanel.Over(at))
       {
         var what = Armed;
-        Armed = "";
-        StudioPanel.ShowBlocker(false);
-        StudioPanel.SayDecal(what == "skip" ? Skip(at) : what == "only" ? Only(at) : At(at, what == "move", what));
+        _missed = false;
+        var said = what == "skip" ? Skip(at) : what == "only" ? Only(at) : At(at, what == "move", what);
+        if (_missed)
+        {
+          // A miss keeps waiting for the click (DblArchangel, Dec 27: about 20 tries in a row ended here, each one had to
+          // be started again from the button).
+          LogMiss(at);
+          said += near ? ": try again, right-click cancels" : ": still waiting for your click on it, right-click cancels";
+        }
+        else
+        {
+          Armed = "";
+          StudioPanel.ShowBlocker(false);
+        }
+        StudioPanel.SayDecal(said);
       }
       _down = left;
+    }
+
+    static Vector2? _rightFrom;
+    static bool _missed;
+
+    /// <summary>The unit's box on the screen, a little wider; null when it can't be told.</summary>
+    static Rect? OnScreen()
+    {
+      var cam = Cam;
+      if (cam == null || Model == null)
+      {
+        return null;
+      }
+      Vector2 lo = new(float.MaxValue, float.MaxValue), hi = new(float.MinValue, float.MinValue);
+      foreach (var c in Model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
+      {
+        var smr = c.Cast<SkinnedMeshRenderer>();
+        if (!smr.enabled || !smr.gameObject.activeInHierarchy)
+        {
+          continue;
+        }
+        var b = smr.bounds;
+        for (var i = 0; i < 8; i++)
+        {
+          var p = cam.WorldToScreenPoint(b.center + Vector3.Scale(b.extents, new Vector3((i & 1) * 2 - 1, (i & 2) - 1, (i & 4) / 2 - 1)));
+          if (p.z <= 0)
+          {
+            return null;
+          }
+          lo = Vector2.Min(lo, new Vector2(p.x, p.y));
+          hi = Vector2.Max(hi, new Vector2(p.x, p.y));
+        }
+      }
+      return hi.x < lo.x ? null : Rect.MinMaxRect(lo.x - 20, lo.y - 20, hi.x + 20, hi.y + 20);
+    }
+
+    /// <summary>Where a click that found nothing was, against the window, the camera and the unit (for a player's log).</summary>
+    static void LogMiss(Vector2 at)
+    {
+      var cam = Cam;
+      var mouse = "none";
+      try
+      {
+        if (UnityEngine.InputSystem.Mouse.current is { } m)
+        {
+          mouse = m.position.ReadValue().ToString();
+        }
+      }
+      catch (Exception e)
+      {
+        mouse = e.GetType().Name;
+      }
+      Plugin.Logger.LogInfo($"Decal place: missed at {at}, the game's mouse {mouse}, window {Native.ClientSize(Native.GameWindow())}, screen {Screen.width}x{Screen.height}, "
+        + $"camera {(cam != null ? cam.pixelRect.ToString() : "none")}, unit on screen {(OnScreen() is { } r ? r.ToString() : "unknown")}");
     }
 
     // Dragging the picked decal over the model and resizing it with the wheel (Andreas, Dec 10: "dragging decals with
@@ -292,6 +377,7 @@ internal static partial class Studio
         OnHelmet = ForeignHit(o, d) < bestT;
         if (best == null || OnHelmet)
         {
+          _missed = true;
           return null;
         }
         // The part from the hit mesh's own mask (a Titan has nine masks, other parts at the same UV in the others).

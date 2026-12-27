@@ -497,10 +497,7 @@ internal static class BuildingSection
       var canvas = Add<Canvas>(_root);
       canvas.renderMode = RenderMode.ScreenSpaceOverlay;
       canvas.sortingOrder = 4995;
-      var scaler = Add<CanvasScaler>(_root);
-      scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-      scaler.referenceResolution = new Vector2(1920, 1080);
-      scaler.matchWidthOrHeight = 1f;
+      Scaler(_root);
       Add<GraphicRaycaster>(_root);
       _panel = Node("Panel", _root.transform);
       _panel.anchorMin = Vector2.zero;
@@ -571,7 +568,7 @@ internal static class BuildingSection
       {
         return;
       }
-      var k = 1080f / Mathf.Max(1, Screen.height);
+      var k = Tall / Mathf.Max(1, Screen.height);
       var x = 900f;
       var y = 700f;
       try

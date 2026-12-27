@@ -38,6 +38,16 @@ MORE FOR THE PAINTER (0.6.0)
   AI army a scheme. Settings: BepInEx\config\com.dow4painter.schemepicker.cfg.
 
 
+NEW IN 0.18.1
+
+- Button text gets smaller when it doesn't fit, so nothing is cut off.
+- Menu size (bottom of the Studio panel, 60 to 100 %): smaller text, rows and buttons in all of the mod's panels.
+  Setting: Studio MenuSize.
+- Placing a decal: a click beside the model no longer ends it, so you can try again right away. Right-click cancels;
+  dragging beside the model or with the right button still turns the view.
+- Clicks land where the mouse is when the game runs at a lower resolution than its window.
+
+
 NEW IN 0.18.0
 
 - One undo for everything: Ctrl+Z steps back and Ctrl+Y (or Ctrl+Shift+Z) forward over styles, decals, freehand paint,

@@ -118,10 +118,7 @@ internal static class CampaignSwitch
     var canvas = Add<Canvas>(_root);
     canvas.renderMode = RenderMode.ScreenSpaceOverlay;
     canvas.sortingOrder = 4980;
-    var scaler = Add<CanvasScaler>(_root);
-    scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-    scaler.referenceResolution = new Vector2(1920, 1080);
-    scaler.matchWidthOrHeight = 1f;
+    Scaler(_root);
     Add<GraphicRaycaster>(_root);
     var box = Node("Box", _root.transform);
     _box = box;
