@@ -47,7 +47,7 @@ internal static partial class Studio
     static string? _record;
     static string _armoury = "";
     static float _savedAt = -1f, _endedAt = -1f;
-    static bool _recovered;
+    static bool _recovered, _onDisk;
 
     internal static string Last { get; private set; } = "no edit yet";
 
@@ -115,6 +115,7 @@ internal static partial class Studio
       _scheme = scheme;
       _savedAt = -1f;
       _endedAt = -1f;
+      _onDisk = DecalStore.SchemeFileExists(scheme);
       _extras = SchemeExtras.TextsOf(scheme);
       _sinks = Decals.SinksOf(scheme);
       _marks = DecalStore.MarksOf(scheme);
@@ -147,7 +148,9 @@ internal static partial class Studio
           Plugin.Logger.LogInfo("Site update on save: " + e.Message);
         }
       }
-      else if (DecalStore.SchemeGone(scheme))
+      // Only a scheme that was saved can be deleted: an unsaved copy of a stock scheme has the stock scheme's id and no
+      // file, and its Discard left the Armoury's pieces on the stock scheme until Dec 26.
+      else if (_onDisk && DecalStore.SchemeGone(scheme))
       {
         // Deleted from edit mode (the Painter's Delete is there): the edit ends unsaved, and putting back what it kept
         // brought the deleted scheme's data back (Dec 23 test: its decal record, written again right after the delete
@@ -204,6 +207,32 @@ internal static partial class Studio
       _sinks = new();
       _fitted = new();
       DropBackup();
+    }
+
+    /// <summary>What the mods keep beside a scheme, as one undo step holds it (History).</summary>
+    internal sealed record Side(Dictionary<string, string>? Extras, Dictionary<string, float> Sinks, (List<string> Own, List<string> Army) Marks, Dictionary<string, int> Fitted, string Armoury);
+
+    internal static Side TakeSide(string scheme) =>
+      new(SchemeExtras.TextsOf(scheme), Decals.SinksOf(scheme), DecalStore.MarksOf(scheme), Decals.FittedCopy(), Armoury.Snapshot(scheme));
+
+    /// <summary>A step's side data back (only what differs, as after a Discard).</summary>
+    internal static void PutSide(string scheme, Side to)
+    {
+      SchemeExtras.PutBack(scheme, to.Extras);
+      if (!SameSinks(Decals.SinksOf(scheme), to.Sinks))
+      {
+        Decals.PutSinksBack(scheme, to.Sinks);
+      }
+      var marks = DecalStore.MarksOf(scheme);
+      if (!marks.Own.ToHashSet().SetEquals(to.Marks.Own) || !marks.Army.ToHashSet().SetEquals(to.Marks.Army))
+      {
+        DecalStore.PutMarksBack(scheme, to.Marks);
+      }
+      Decals.PutFittedBack(to.Fitted);
+      if ((to.Armoury != "" || Armoury.Has) && Armoury.Snapshot(scheme) != to.Armoury)
+      {
+        Armoury.Restore(scheme, to.Armoury);
+      }
     }
 
     static bool SameSinks(Dictionary<string, float> a, Dictionary<string, float> b) =>

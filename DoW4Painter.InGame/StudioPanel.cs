@@ -278,6 +278,21 @@ internal static class StudioPanel
     Plugin.Logger.LogInfo("Studio: " + text);
   }
 
+  /// <summary>A line about placing a decal, also right under the New decal button.</summary>
+  internal static void SayDecal(string text)
+  {
+    Say(text);
+    if (_decalSaid != null && !_decalSaid.WasCollected)
+    {
+      _decalSaid.text = text;
+      _decalSaid.gameObject.SetActive(text != "");
+      _decalSaidUntil = Time.unscaledTime + 6f;
+    }
+  }
+
+  static TextMeshProUGUI? _decalSaid;
+  static float _decalSaidUntil;
+
   static void Build()
   {
     Font ??= NativeFont();
@@ -818,7 +833,7 @@ internal static class StudioPanel
 
     Line(body);
     // Any size for the mod's patterns, on the style being edited (PatternSize).
-    var patternSize = Section(body, "Pattern size", false);
+    var patternSize = Section(body, "Patterns and gradients", false);
     var sizeRow = Row(patternSize, 20);
     _patternSizeSlider = Slide(sizeRow, f =>
     {
@@ -835,6 +850,9 @@ internal static class StudioPanel
     // A mirrored copy of the edited style for the other shoulder (CommanderSlayer, Dec 11).
     var mirrorRow = Row(patternSize, 24);
     Btn(mirrorRow, "Mirrored copy for the other side", () => Say(Palette.MirrorEdited()), 0, Look.Normal);
+    // A gradient lies over the whole model; this makes a copy that runs over the selected parts (Andreas, Dec 26).
+    var fitRow = Row(patternSize, 24);
+    Btn(fitRow, "Fit gradient to the selected parts", () => Say(Studio.GradientFit.Fit()), 0, Look.Normal);
     _patternSizeLabel = Label(patternSize, "", 12, Muted, TextAlignmentOptions.Center);
     Height(_patternSizeLabel.gameObject, 18);
 
@@ -846,6 +864,12 @@ internal static class StudioPanel
     _decalPlaceLabel = Btn(newRow, "+ New decal", () => Studio.DecalPlace.Arm("add"), 0, Look.Primary).label;
     // Andreas, Dec 10: "we also need a disable decal ring button ... it is unclear how to make it go away".
     _decalRingLabel = Btn(newRow, "Ring: on", () => Plugin.Cfg.DecalRing.Value = !Plugin.Cfg.DecalRing.Value, 104, Look.Normal).label;
+    // What the last click on a decal button or the model did: the panel's own line is far below, off screen (DblArchangel,
+    // Dec 27: "nothing happens").
+    _decalSaid = Label(decals, "", 13, TextColor, TextAlignmentOptions.Center);
+    _decalSaid.enableWordWrapping = true;
+    Height(_decalSaid.gameObject, 34);
+    _decalSaid.gameObject.SetActive(false);
     var decalPick = Row(decals, 26);
     Btn(decalPick, "<", () => Studio.Decals.Pick(-1), 30, Look.Normal);
     _decalLabel = Label(decalPick, "", 12, TextColor, TextAlignmentOptions.Center);
@@ -1007,7 +1031,7 @@ internal static class StudioPanel
     var decalWhere = Row(decals, 26);
     _decalResetLabel = Btn(decalWhere, "Reset", () => Studio.Decals.Act(Studio.Decals.Reset), 0, Look.Normal).label;
     _decalMoveLabel = Btn(decalWhere, "Move to click", () => Studio.DecalPlace.Arm("move"), 0, Look.Normal).label;
-    _decalUndoLabel = Btn(decalWhere, "Undo", () => Say(Studio.Decals.Undo()), 0, Look.Normal).label;
+    _decalUndoLabel = Btn(decalWhere, "Undo", () => Say(Studio.History.On ? Studio.History.Undo() : Studio.Decals.Undo()), 0, Look.Normal).label;
     var decalMirrorRow = Row(decals, 26);
     Btn(decalMirrorRow, "Mirrored copy on the other side", () => Say(Studio.Decals.MirrorCopy()), 0, Look.Normal);
     _decalHint = Label(decals, "", 12, Muted);
@@ -1937,7 +1961,7 @@ internal static class StudioPanel
     _symbolArmyLabel!.text = Studio.Decals.SymbolArmyText;
     _pasteModeLabel!.text = Studio.Decals.PasteModeText;
     _decalCopyLabel!.text = Studio.Decals.CopyText;
-    var undos = Studio.Decals.UndoCount;
+    var undos = Studio.History.On ? Studio.History.UndoCount : Studio.Decals.UndoCount;
     _decalUndoLabel!.text = undos > 0 ? $"Undo {undos}" : "Undo";
     _decalRingLabel!.text = Plugin.Cfg.DecalRing.Value ? "Ring: on" : "Ring: off";
     _decalTileLabel!.text = Studio.Decals.TilingText;
@@ -2001,6 +2025,10 @@ internal static class StudioPanel
     _settingTuners = false;
     // A running job shows what it's doing (after any message), with its Stop button.
     _busy?.SetActive(Studio.Parade.Busy);
+    if (_decalSaid != null && _decalSaid.gameObject.activeSelf && Time.unscaledTime > _decalSaidUntil && Studio.DecalPlace.Armed == "")
+    {
+      _decalSaid.gameObject.SetActive(false);
+    }
     if (_status != null && (_sayUntil == 0 || Time.unscaledTime > _sayUntil))
     {
       _sayUntil = 0;

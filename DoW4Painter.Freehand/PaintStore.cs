@@ -374,8 +374,9 @@ internal sealed class ModelPaint
 
   /// <summary>
   /// The paint at another size (texels per side): every colour and the primer's shades resampled (bilinear between
-  /// texel centres), the model's masks read again at the new size on next use. Only between strokes. Undo and redo steps
-  /// on this paint go: their copies have the old size. The Text tool makes coarse paint finer this way (TextPaintSize).
+  /// texel centres), the model's masks read again at the new size on next use. Only between strokes. The paint as it was is
+  /// kept with the next undo step (Store.SizeStep): the older steps' copies have the old size, and undoing that step
+  /// brings it back. The Text tool makes coarse paint finer this way (TextPaintSize).
   /// </summary>
   internal bool Resize(int n)
   {
@@ -384,6 +385,7 @@ internal sealed class ModelPaint
       return false;
     }
     var old = Size;
+    Store.Resizing(this);
     foreach (var l in Layers)
     {
       if (l.Cov.Length == old * old)
@@ -403,9 +405,27 @@ internal sealed class ModelPaint
     }
     Size = n;
     Maps = null;
-    Store.DropHistory(this);
     MarkDirty();
     return true;
+  }
+
+  /// <summary>The paint at its size now: the arrays themselves, no copies (a resize puts new ones in).</summary>
+  internal (int Size, List<(PaintLayer L, byte[] Cov)> Covs, byte[]? Primer) TakeSize() =>
+    (Size, Layers.Select(l => (l, l.Cov)).ToList(), PrimerCov);
+
+  /// <summary>Back to a size taken with TakeSize.</summary>
+  internal void PutSize((int Size, List<(PaintLayer L, byte[] Cov)> Covs, byte[]? Primer) was)
+  {
+    foreach (var (l, cov) in was.Covs)
+    {
+      l.Cov = cov;
+      l.Dispose();
+    }
+    PrimerCov = was.Primer;
+    PrimerDirty = true;
+    Size = was.Size;
+    Maps = null;
+    MarkDirty();
   }
 
   /// <summary>A square map at another size, bilinear between texel centres (edges clamped).</summary>
@@ -925,6 +945,12 @@ internal static class Store
     // A new stroke ends what could be redone.
     Redo.Clear();
     Undo.Add(parts);
+    SharedUndo.Added(parts);
+    if (Resized.Count > 0)
+    {
+      Sizes.Add(parts, Resized.ToList());
+      Resized.Clear();
+    }
     // Oldest strokes go first once the copies pass the budget (the last stroke always stays).
     while (Undo.Count > 1 && UndoBytes > UndoBudget)
     {
@@ -934,26 +960,62 @@ internal static class Store
   }
 
   /// <summary>Memory the undo copies take.</summary>
-  internal static long UndoBytes => Undo.Sum(u => u.Sum(p => p.Pre.Sum(a => (long)(a?.Length ?? 0)) + (p.Rec?.Bytes ?? 0)));
+  internal static long UndoBytes => Undo.Sum(u => u.Sum(p => p.Pre.Sum(a => (long)(a?.Length ?? 0)) + (p.Rec?.Bytes ?? 0))
+    + (Sizes.TryGetValue(u, out var z) ? z.Sum(s => s.Other.Covs.Sum(c => (long)c.Cov.Length)) : 0));
 
-  /// <summary>Undo steps let go (the memory budget, or paint made finer) since the scheme's edit began; Undo says so
-  /// when it runs out.</summary>
+  /// <summary>A model's paint made finer: how it is at the size it doesn't have now (the coarse paint while the step is
+  /// done, the fine one while it is undone).</summary>
+  internal sealed class SizeStep
+  {
+    public ModelPaint Paint = null!;
+    public (int Size, List<(PaintLayer L, byte[] Cov)> Covs, byte[]? Primer) Other;
+
+    public void Swap()
+    {
+      var now = Paint.TakeSize();
+      Paint.PutSize(Other);
+      Other = now;
+    }
+  }
+
+  /// <summary>Paint made finer since the last step: goes with the next one (the text or stencil it was made finer for).
+  /// Until Dec 26 the older strokes on that model could not be undone any more.</summary>
+  static readonly List<SizeStep> Resized = new();
+  static readonly System.Runtime.CompilerServices.ConditionalWeakTable<List<UndoPart>, List<SizeStep>> Sizes = new();
+
+  internal static void Resizing(ModelPaint mp)
+  {
+    if (Undo.Any(u => u.Any(p => p.Paint == mp)) || Redo.Any(r => r.Undo.Any(p => p.Paint == mp)))
+    {
+      Resized.Add(new SizeStep { Paint = mp, Other = mp.TakeSize() });
+    }
+  }
+
+  /// <summary>Paint made finer for a stamp that then made no step: back first, the older steps are at the old size.</summary>
+  static void SizesBack()
+  {
+    for (var i = Resized.Count - 1; i >= 0; i--)
+    {
+      Resized[i].Swap();
+    }
+    Resized.Clear();
+  }
+
+  /// <summary>Undo steps let go (the memory budget) since the scheme's edit began; Undo says so when it runs out.</summary>
   internal static int LetGo;
+
+  internal static object? TopUndo => Undo.Count > 0 ? Undo[^1] : null;
+  internal static object? TopRedo => Redo.Count > 0 ? Redo[^1].Undo : null;
+  internal static void DropRedo() => Redo.Clear();
 
   internal static int UndoCount => Undo.Count;
   internal static int RedoCount => Redo.Count;
-
-  /// <summary>Undo and redo steps on one model's paint gone (its paint changed size: ModelPaint.Resize).</summary>
-  internal static void DropHistory(ModelPaint mp)
-  {
-    LetGo += Undo.RemoveAll(u => u.Any(p => p.Paint == mp));
-    Redo.RemoveAll(r => r.Undo.Any(p => p.Paint == mp) || r.Redo.Any(p => p.Paint == mp));
-  }
 
   /// <summary>Undo and redo steps on a scheme's paint gone (its paint was put back as an edit found it, EditGuard).</summary>
   internal static void DropHistory(string scheme)
   {
     LetGo = 0;
+    Resized.RemoveAll(s => s.Paint.Scheme == scheme);
     Undo.RemoveAll(u => u.Any(p => p.Paint.Scheme == scheme));
     Redo.RemoveAll(r => r.Undo.Any(p => p.Paint.Scheme == scheme) || r.Redo.Any(p => p.Paint.Scheme == scheme));
   }
@@ -975,6 +1037,7 @@ internal static class Store
     {
       return false;
     }
+    SizesBack();
     var parts = Undo[^1];
     LastModels.Clear();
     LastModels.AddRange(parts.Select(p => p.Paint.Model).Distinct());
@@ -1023,6 +1086,17 @@ internal static class Store
       redo.Add(new RedoPart(mp, after, added));
       mp.MarkDirty();
     }
+    if (Sizes.TryGetValue(parts, out var sizes))
+    {
+      for (var i = sizes.Count - 1; i >= 0; i--)
+      {
+        sizes[i].Swap();
+        if (!LastModels.Contains(sizes[i].Paint.Model))
+        {
+          LastModels.Add(sizes[i].Paint.Model);
+        }
+      }
+    }
     Redo.Add((parts, redo));
     return true;
   }
@@ -1034,10 +1108,22 @@ internal static class Store
     {
       return false;
     }
+    SizesBack();
     var (undo, redo) = Redo[^1];
     Redo.RemoveAt(Redo.Count - 1);
     LastModels.Clear();
     LastModels.AddRange(redo.Select(r => r.Paint.Model).Distinct());
+    if (Sizes.TryGetValue(undo, out var sizes))
+    {
+      foreach (var s in sizes)
+      {
+        s.Swap();
+        if (!LastModels.Contains(s.Paint.Model))
+        {
+          LastModels.Add(s.Paint.Model);
+        }
+      }
+    }
     foreach (var r in redo)
     {
       var mp = r.Paint;

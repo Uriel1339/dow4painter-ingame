@@ -52,17 +52,17 @@ internal static partial class Studio
     {
       if (Decals.AddBlockedText is { Length: > 0 } why)
       {
-        StudioPanel.Say(why);
+        StudioPanel.SayDecal(why);
         return;
       }
       if ((what == "move" || what == "skip" || what == "only" || what == "copy" || what == "linked") && !Decals.HasPicked)
       {
-        StudioPanel.Say("Pick a decal first");
+        StudioPanel.SayDecal("Pick a decal first");
         return;
       }
       Armed = Armed == what ? "" : what;
       StudioPanel.ShowBlocker(Armed != "");
-      StudioPanel.Say(Armed == "" ? "Cancelled" : Armed == "skip" ? "Click the part the decal should leave out, like the eyes (right-click cancels)"
+      StudioPanel.SayDecal(Armed == "" ? "Cancelled" : Armed == "skip" ? "Click the part the decal should leave out, like the eyes (right-click cancels)"
         : Armed == "only" ? "Click the part the decal should stay on, like a knee pad (right-click cancels)"
         : Armed == "linked" ? "Click the model where the linked copy goes (right-click cancels)"
         : Armed == "copy" ? "Click the model where the copy goes (right-click cancels)"
@@ -82,7 +82,7 @@ internal static partial class Studio
       {
         Armed = "";
         StudioPanel.ShowBlocker(false);
-        StudioPanel.Say("Placing cancelled");
+        StudioPanel.SayDecal("Placing cancelled");
         return;
       }
       if (left && !_down && !StudioPanel.Over(at))
@@ -90,7 +90,7 @@ internal static partial class Studio
         var what = Armed;
         Armed = "";
         StudioPanel.ShowBlocker(false);
-        StudioPanel.Say(what == "skip" ? Skip(at) : what == "only" ? Only(at) : At(at, what == "move", what));
+        StudioPanel.SayDecal(what == "skip" ? Skip(at) : what == "only" ? Only(at) : At(at, what == "move", what));
       }
       _down = left;
     }

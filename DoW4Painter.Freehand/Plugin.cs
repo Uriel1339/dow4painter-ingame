@@ -18,7 +18,7 @@ namespace DoW4Painter.Freehand;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.uriel1339.dow4painter.freehand";
-  public const string Version = "0.9.0";
+  public const string Version = "0.10.0";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -115,7 +115,7 @@ internal sealed class Settings
     HudMode = c.Bind("Hud", "Mode", "Basic", D("The brush bar. Basic: colours, Pick, Eraser, Fill, Text, Undo, Redo, size, opacity, Stay in part, Mirror (two rows). Advanced: also techniques, varnish, weathering, metal, sheen, hardness, flow, Protect, primer, decals, Steady, Paints, Painter style, Hide paint, Clear unit. Every key works in both.", new AcceptableValueList<string>("Basic", "Advanced")));
     MaskSize = c.Bind("Paint", "MaskSize", 2048, D("Paint resolution per model (texels per side, 256 to 4096). Saved paint keeps the size it was made at.", new AcceptableValueList<int>(256, 512, 1024, 2048, 4096)));
     // Andreas, Dec 16: stamped text was "super pixely". The game's texture is 4096 texels across; 2048 paint gives half.
-    TextPaintSize = c.Bind("Paint", "TextPaintSize", 4096, D("Lettering needs finer paint: the first Text stamp on a model whose paint is coarser makes that model's paint this fine (texels per side; its earlier strokes can't be undone after that). 4096 matches the game's own texture; each colour on such a model then takes 16 MB of memory instead of 4. Set it to MaskSize to keep the paint as it is.", new AcceptableValueList<int>(256, 512, 1024, 2048, 4096)));
+    TextPaintSize = c.Bind("Paint", "TextPaintSize", 4096, D("Lettering needs finer paint: the first Text stamp on a model whose paint is coarser makes that model's paint this fine (texels per side). 4096 matches the game's own texture; each colour on such a model then takes 16 MB of memory instead of 4. Set it to MaskSize to keep the paint as it is.", new AcceptableValueList<int>(256, 512, 1024, 2048, 4096)));
     AutoSave = c.Bind("Paint", "AutoSave", true, "Save the paint to disk after every stroke.");
     RebakesPerSecond = c.Bind("Paint", "RebakesPerSecond", 10f, D("Most re-bakes per second while a stroke is painted (one more when it ends).", new AcceptableValueRange<float>(1f, 30f), Adv));
     PartBakes = c.Bind("Paint", "PartBakes", true, "On units of 4 or more parts (big vehicles, God Machines' Warlord Titan), only the parts under the brush bake again while a stroke is painted, and only the painted parts when it ends.");

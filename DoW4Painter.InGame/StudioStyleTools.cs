@@ -444,10 +444,27 @@ internal static partial class Studio
   /// leaves edit mode; there is no step-by-step undo in the game, so Reset is the way back for Adjust all styles.</summary>
   internal static class Undo
   {
+    /// <summary>Dev: the snapshots the game holds, and the scheme being edited.</summary>
+    internal static string Describe()
+    {
+      var p = Painter;
+      var lines = new List<string>();
+      string Of(ArmyPainterSchemeData? d) => d == null ? "none" : $"{d.Pointer} '{d.Title}' styles {d.AdvancedStyles?.Count} units {d.ArchetypeDataDictionary?.Count} parts "
+        + (Scene?._archetype?.Identifier is { } a && d.TryGetArchetypeData(a, out var u) && u != null ? string.Join(",", Enumerable.Range(0, u.AdvancedTargets.Count).Select(i => u.AdvancedTargets[i].MaterialIdentifier + ":" + u.AdvancedTargets[i].TargetList?.Count)) : "-");
+      lines.Add($"working {Of(p?._workingScheme)}");
+      var list = p?.RevertUtil?._schemeSnapshots;
+      for (var i = 0; list != null && i < list.Count; i++)
+      {
+        lines.Add($"  {i} latest {list[i].IsLatest} {Of(list[i].SnapShot)}");
+      }
+      return string.Join("\n", lines);
+    }
+
     internal static void After()
     {
+      History.Poke();
       var painter = Painter;
-      if (painter == null)
+      if (painter == null || Plugin.Cfg.SharedUndo.Value)
       {
         return;
       }
@@ -627,7 +644,7 @@ internal static partial class Studio
     }
 
     /// <summary>Adjusting starts afresh: the styles' values now are the new 0.</summary>
-    static void Restart()
+    internal static void Restart()
     {
       Started.Clear();
       Array.Clear(Offsets);

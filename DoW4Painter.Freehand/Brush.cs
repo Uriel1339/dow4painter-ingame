@@ -947,7 +947,7 @@ internal static partial class Brush
       PieceDabbed = StrokeOn;
     }
     var parts = PartsText();
-    var finer = Resized.Count > 0 ? $"; paint made finer for {(tool == "text" ? "lettering" : "the stencil")} ({string.Join(", ", Resized)}): earlier strokes on it can't be undone" : "";
+    var finer = Resized.Count > 0 ? $"; paint made finer for {(tool == "text" ? "lettering" : "the stencil")} ({string.Join(", ", Resized)})" : "";
     return n == 0
       ? $"{tool} on {h.Part.Name}: no texel took paint (parts {parts}; {info}){finer}"
       : $"{tool} on {h.Part.Name}: {n} texels, {Preset}{(Eraser ? " eraser" : "")}, parts {parts}; {info}{finer}";
@@ -1847,10 +1847,14 @@ internal static partial class Brush
       StampRecords.DropWaiting();
       return Stencil.LastResult;
     }
+    if (SharedUndo.Take(false) is { } said)
+    {
+      return said;
+    }
     if (!Store.UndoLast())
     {
       // Older steps can be gone: undo keeps 192 MB of copies, and paint made finer for text or a stencil can't go back.
-      return Store.LetGo > 0 ? $"nothing more to undo ({Store.LetGo} older step(s) let go: memory limit, or paint made finer for text or a stencil)" : "nothing to undo";
+      return Store.LetGo > 0 ? $"nothing more to undo ({Store.LetGo} older step(s) let go: memory limit)" : "nothing to undo";
     }
     Stencil.Load();
     if (Plugin.Cfg.AutoSave.Value)
@@ -1870,6 +1874,10 @@ internal static partial class Brush
     if (!EditGuard.MayPaint(out var why))
     {
       return LastStamp = "redo: " + why;
+    }
+    if (SharedUndo.Take(true) is { } said)
+    {
+      return said;
     }
     if (!Store.RedoLast())
     {

@@ -235,6 +235,8 @@ internal static class Bake
     Studio.Parade.PainterClosed();
     // The game's own part masks back for everything outside the Painter.
     MaskClean.PainterClosed();
+    Studio.PieceLayers.Restore();
+    Studio.History.Closed();
     PatternSharp.PainterClosed();
   }
 

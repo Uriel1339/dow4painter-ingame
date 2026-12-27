@@ -616,7 +616,7 @@ internal static partial class Studio
 
     static string SchemesDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DawnOfWar4", "Schemes");
 
-    static bool SchemeFileExists(string id) => File.Exists(Path.Combine(SchemesDir, id + ".scheme"));
+    internal static bool SchemeFileExists(string id) => File.Exists(Path.Combine(SchemesDir, id + ".scheme"));
 
     static bool _backedUp;
 

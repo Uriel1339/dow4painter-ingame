@@ -38,6 +38,18 @@ MORE FOR THE PAINTER (0.6.0)
   AI army a scheme. Settings: BepInEx\config\com.dow4painter.schemepicker.cfg.
 
 
+NEW IN 0.18.0
+
+- One undo for everything: Ctrl+Z steps back and Ctrl+Y (or Ctrl+Shift+Z) forward over styles, decals, freehand paint,
+  text, stencils and DoW4 Armoury pieces (Armoury 0.4.9), in the order you did them. Setting: Studio SharedUndo.
+- No blur in the Painter, with or without the free camera. Setting: Studio NoBlur.
+- "Fit gradient to the selected parts" (Studio, Patterns and gradients): a copy of the gradient that runs over the
+  selected parts instead of the whole model.
+- The Warboss's squig can be clicked and painted, its crosshair included.
+- Fixed: + New decal on an army without a chapter icon placed a decal nobody could see. It now starts with a symbol,
+  and the line under the button says what the last click did.
+
+
 NEW IN 0.17.0
 
 - Multiplayer: other players see the decals you moved, resized or added, the same as without the mod. On by default;

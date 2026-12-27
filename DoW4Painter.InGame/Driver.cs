@@ -207,6 +207,7 @@ internal class Driver : MonoBehaviour
         {
           _studioOpen = false;
           Guard(Studio.PainterClosed);
+          Guard(Studio.Blur.Show);
           Guard(StudioPanel.Hide);
 #if DESK
           Guard(DeskPanel.Hide);
@@ -227,6 +228,7 @@ internal class Driver : MonoBehaviour
         return;
       }
       Timed(Perf.CheckNewCode, WatchNewCode);
+      Guard(Studio.KeepSharp);
       // Building colours: the rows for the army on show and the Painter's building painted (with or without the Studio
       // panel; its Building colours section and the Styles tab's sections read the rows).
       Guard(BuildingColours.PainterTick);
@@ -300,6 +302,10 @@ internal class Driver : MonoBehaviour
       }
     }
     _hotkeyHeld = held;
+    if (_painterOpen)
+    {
+      Guard(() => Studio.History.Tick(Typing()));
+    }
     // My Palette: Ctrl+Shift+S saves the selected style; the mouse drags styles in and out and renames them.
     if (Native.GameFocused())
     {
@@ -340,7 +346,9 @@ internal class Driver : MonoBehaviour
       {
         var leftDown = Native.KeyHeld(0x01);
         var rightDown = Native.KeyHeld(0x02);
-        Guard(() => Studio.DecalPlace.Pointer(leftDown, rightDown, Native.CursorInGame()));
+        var (tapLeft, tapRight) = Presses.Now(leftDown, rightDown);
+        Guard(() => Studio.DecalPlace.Pointer(tapLeft, tapRight, tapLeft && Presses.DevAt is { } dev ? dev : Native.CursorInGame()));
+        Presses.DevAt = tapLeft ? null : Presses.DevAt;
         Guard(() => Studio.Parts.Pointer(leftDown, rightDown, Native.CursorInGame()));
       }
       // Shift+A: every part of the unit (not while the free camera uses A, nor while a text field takes the key).
@@ -419,6 +427,8 @@ internal class Driver : MonoBehaviour
       Guard(Studio.Pose.Tick);
       Guard(Studio.TPose.Hold);
       Guard(Units.HoldCentre);
+      Guard(Studio.PieceLayers.Hold);
+      Guard(MaskClean.Hold);
       if (Plugin.Cfg.FeatureRiders.Value)
       {
         Guard(Studio.Riders.Hold);

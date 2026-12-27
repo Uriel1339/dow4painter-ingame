@@ -13,7 +13,7 @@ namespace DoW4Painter.InGame;
 /// design tiled 1.37 times (the L size is 1). Such a pattern is added to the game's resource libraries when a scheme
 /// with it loads or the slider sets it (hooking the libraries' FindPattern, which returns a struct, crashed the game on
 /// Dec 9), is applied through the picker's own selection, and
-/// stays out of the picker's tiles. The slider sits in the Studio panel (Pattern size) and works on the style being edited.
+/// stays out of the picker's tiles. The slider sits in the Studio panel (Patterns and gradients) and works on the style being edited.
 /// </summary>
 [HarmonyPatch]
 internal static class PatternSize

@@ -84,7 +84,7 @@ internal static partial class Studio
     {
       if (_listFor != Model || _list.Count == 0)
       {
-        _list = OnModel().OrderBy(p => p.x).ThenBy(p => p.y).ToList();
+        _list = DrawnDetails.With(OnModel()).OrderBy(p => p.x).ThenBy(p => p.y).ToList();
         _listFor = Model;
         _at = -1;
         _bodyPick = -1;
@@ -163,7 +163,8 @@ internal static partial class Studio
       int? body = _bodyPick >= 0 && _bodyPick < bodies.Count ? bodies[_bodyPick] : null;
       var kind = _kindPick >= 0 && _kindPick < kinds.Count ? kinds[_kindPick] : null;
       var bare = _kindPick == kinds.Count ? Styled() : null;
-      return List().Where(p => (body == null || p.x == body) && (kind == null || KindOf(p.y) == kind) && (bare == null || !bare.Contains(p))).ToList();
+      // A drawn detail (the squig's crosshair) only when its own kind is picked: a style on the whole squig would wipe it.
+      return List().Where(p => (body == null || p.x == body) && (kind == null ? DrawnDetails.NameOf(p) == null : KindOf(p.y) == kind) && (bare == null || !bare.Contains(p))).ToList();
     }
 
     /// <summary>
@@ -371,6 +372,10 @@ internal static partial class Studio
       {
         return piece;
       }
+      if (DrawnDetails.NameOf(p) is { } detail)
+      {
+        return detail;
+      }
       var bodies = Scene?._archetype?.BodyPartMapping;
       var body = bodies != null && p.x < bodies.Length && !string.IsNullOrEmpty(bodies[p.x]) && bodies[p.x] != "_none" ? bodies[p.x] : "part " + p.x;
       var bakers = Scene?._bakers;
@@ -475,6 +480,26 @@ internal static partial class Studio
       {
         Plugin.Logger.LogInfo("Parts: " + e.Message);
       }
+    }
+
+    /// <summary>The parts the last style went onto, and their unit: "Fit gradient" means these when nothing is selected
+    /// (the selection clears after a paint).</summary>
+    internal static (string Unit, List<Vector2Int> Parts) LastPainted = ("", new());
+
+    [HarmonyPrefix, HarmonyPatch(typeof(Assets.Code.UI.com.kingart.dow.ui.ViewModels.ArmyPainterAdvancedSlotModule), nameof(Assets.Code.UI.com.kingart.dow.ui.ViewModels.ArmyPainterAdvancedSlotModule.ApplySelectedMaterial))]
+    static void Painting()
+    {
+      var now = Scene?.GetSelectedBodyParts();
+      if (now == null || now.Count == 0)
+      {
+        return;
+      }
+      var list = new List<Vector2Int>();
+      for (var i = 0; i < now.Count; i++)
+      {
+        list.Add(now[i]);
+      }
+      LastPainted = (Scene?._archetype?.Identifier ?? "", list);
     }
 
     /// <summary>A style painted the selected parts: the selection clears on the next frame so the paint shows (Andreas,
@@ -619,7 +644,7 @@ internal static partial class Studio
     }
 
     /// <summary>The Painter selects exactly these parts, as clicks would.</summary>
-    static void Select(Il2CppSystem.Collections.Generic.List<Vector2Int> list)
+    internal static void Select(Il2CppSystem.Collections.Generic.List<Vector2Int> list)
     {
       _selecting = true;
       try
@@ -955,6 +980,9 @@ internal static partial class Studio
       return keys;
     }
 
+    /// <summary>A baker's model data belongs to the model on show.</summary>
+    internal static bool OnShow(ArmyPainterModelData? md) => md != null && !md.WasCollected && ModelDatas().Any(m => m.Pointer == md.Pointer);
+
     /// <summary>The LOD0 model data of the unit on show: the Painter's bakers whose mesh a renderer of the model uses.</summary>
     static IEnumerable<ArmyPainterModelData> ModelDatas()
     {
@@ -1105,10 +1133,14 @@ internal static partial class Studio
     internal static Func<Vector2, Vector2Int?> PartLookupFor(Renderer r) =>
       PartLookup((r.TryCast<SkinnedMeshRenderer>()?.sharedMesh ?? r.GetComponent<MeshFilter>()?.sharedMesh)?.name?.Replace(" Instance", ""));
 
-    internal static Func<Vector2, Vector2Int?> PartLookup(string? mesh = null)
+    internal static Func<Vector2, Vector2Int?> PartLookup(string? mesh = null) => PartLookupIn(ModelDatasOf(mesh));
+
+    internal static Func<Vector2, Vector2Int?> PartLookupOf(ArmyPainterModelData md) => PartLookupIn(new[] { md });
+
+    static Func<Vector2, Vector2Int?> PartLookupIn(IEnumerable<ArmyPainterModelData> datas)
     {
       var masks = new List<(byte[] Raw, int W, int H)>();
-      foreach (var md in ModelDatasOf(mesh))
+      foreach (var md in datas)
       {
         Of(md);
         if (Masks.TryGetValue(md.name, out var m))

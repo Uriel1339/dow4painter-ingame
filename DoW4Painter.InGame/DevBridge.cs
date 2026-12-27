@@ -151,14 +151,17 @@ internal static class DevBridge
         return arg == "" ? Palette.MirrorEdited() : Palette.MirrorNamed((arg + " " + arg2).Trim());
       case "gradtest":
       {
-        // gradtest <rotationX> <rotationY> [center]: a black and white gradient style "Grad X/Y" painted on the selected parts
+        // gradtest <rotationX> <rotationY> [center] [width] [type] [reflect or radius] [offset x,y,z]: a black and white gradient style "Grad X/Y" painted on the selected parts
         var g = (arg + " " + arg2).Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var rx = g.Length > 0 ? g[0] : "0";
         var ry = g.Length > 1 ? g[1] : "0";
         var center = g.Length > 2 ? g[2] : "0.5";
-        var json = "{\"type\":\"Gradient\",\"color\":\"#101010\",\"smoothness\":0.3,\"gradient\":{\"type\":\"Normal\",\"rotationX\":" + rx + ",\"rotationY\":" + ry + ",\"center\":" + center + ",\"width\":1,\"color\":\"#F0F0F0\",\"smoothness\":0.3}}";
+        var width = g.Length > 3 ? g[3] : "1";
+        var kind = g.Length > 4 ? g[4] : "Normal";
+        var size = g.Length > 5 ? g[5] : "0.5";
+        var json = "{\"type\":\"Gradient\",\"color\":\"#101010\",\"smoothness\":0.3,\"gradient\":{\"type\":\"" + kind + "\",\"offset\":[" + (g.Length > 6 ? g[6] : "0,0,0") + "],\"reflect\":" + size + ",\"radius\":" + size + ",\"rotationX\":" + rx + ",\"rotationY\":" + ry + ",\"center\":" + center + ",\"width\":" + width + ",\"color\":\"#F0F0F0\",\"smoothness\":0.3}}";
         using var doc = System.Text.Json.JsonDocument.Parse(json);
-        Palette.AddBuilt($"Grad {rx}/{ry}", doc.RootElement.Clone());
+        Palette.AddBuilt($"Grad {string.Join(' ', g)}", doc.RootElement.Clone());
         return $"gradient {rx}/{ry} built";
       }
       case "studio":
@@ -473,7 +476,7 @@ internal static class DevBridge
         Studio.Painter?.RefreshModelsForFaction();
         return string.Join("\n", Units.Added.Where(x => x.StartsWith("inject")));
       }
-      case "maskclean": return string.Join(" | ", MaskClean.Report);
+      case "maskclean": return string.Join(" | ", MaskClean.Report) + "\n" + MaskClean.OnShow();
       case "maskcensus":
       {
         // maskcensus [body material]: islands per part in the masks of the unit on show (all parts: the 8 most split)
@@ -803,6 +806,8 @@ internal static class DevBridge
         }
         return $"{items.Count} selected: {string.Join(", ", items)}";
       }
+      case "gradfit": return Studio.GradientFit.Fit() + " | " + Studio.GradientFit.Last;
+      case "gradprobe": return Studio.GradientFit.Probe();
       case "decalowncolours": return Studio.Decals.OwnColours();
       case "decalarmycolours": return Studio.Decals.ArmyColours();
       case "decalskip":
@@ -1145,6 +1150,26 @@ internal static class DevBridge
         var at = new Vector2(float.Parse(xy[0]), Screen.height - float.Parse(xy[1]));
         // decalfree x y linked|copy: a copy of the picked decal (as the panel's Add a linked copy / Add a copy)
         return Studio.DecalPlace.At(at, xy.Length > 2 && xy[2] == "move", xy.Length > 2 ? xy[2] : "add") + "\n" + Studio.Decals.Describe();
+      }
+      case "armysymbol":
+      {
+        // armysymbol <pickable id|->: the open scheme's chapter icon ("-": none), as the Painter's decal slot sets it
+        if (Studio.Painter?._workingScheme?.DecalValues?._definedDecals is not { } defs || !defs.TryGetValue("ChapterIcon", out var icon))
+        {
+          return "no chapter icon type";
+        }
+        icon.PickableDecalId = arg == "-" ? "" : arg;
+        Studio.Painter?.SetPreviewDirty();
+        return $"chapter icon '{icon.PickableDecalId}'";
+      }
+      case "decaltap":
+      {
+        // decaltap <x> <y>: a press at a screen point (from the top left) on the next frame, through the mod's own click
+        // reading, as the click after "+ New decal"; the real mouse stays where it is
+        var tap = arg.Split(' ');
+        Presses.DevAt = new Vector2(float.Parse(tap[0]), Screen.height - float.Parse(tap[1]));
+        Presses.DevTap = true;
+        return $"armed '{Studio.DecalPlace.Armed}'";
       }
       case "redeem":
         // redeem <code>: the code in the game's Redeem box and Redeem pressed (as the panel's Copy with AutoRedeem)
@@ -1592,6 +1617,24 @@ internal static class DevBridge
       case "styletip":
         Studio.StyleTools.Tick(Native.CursorInGame());
         return $"cursor {Native.CursorInGame()} " + StudioPanel.TipState();
+      case "history": return Studio.History.State();
+      case "historycopy": return Studio.History.CopyDiff();
+      case "historylook": return Studio.History.LookNow();
+      case "undo": return Studio.History.Undo() + "\n" + Studio.History.State();
+      case "redo": return Studio.History.Redo() + "\n" + Studio.History.State();
+      case "snaptake":
+        Studio.Undo.After();
+        return Studio.Undo.Describe();
+      case "snaplist":
+        return Studio.Undo.Describe();
+      case "tryrevert":
+        // tryrevert: the game's Ctrl+Z
+        Studio.Painter?.RevertUtil?.TryRevert();
+        return Studio.Undo.Describe();
+      case "ctrlz":
+        // ctrlz: Ctrl+Z as the game's input hands it on
+        Studio.Scene?.ArmyPainterInputSystem?.RevertChanges(true, false);
+        return Studio.Undo.Describe();
       case "revert":
         Studio.Painter?.RevertScheme();
         return $"reverted; snapshots {Studio.Painter?.RevertUtil?._schemeSnapshots?.Count}";

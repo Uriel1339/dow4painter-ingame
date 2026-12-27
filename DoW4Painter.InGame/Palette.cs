@@ -218,8 +218,10 @@ internal static class Palette
 
   internal static ArmyPainterAdvancedSlotModule? Module => _module != null && !_module.WasCollected ? _module : null;
 
-  /// <summary>The scheme open in the Advanced painter: from LoadScheme when that was seen, else the module's own field.</summary>
-  internal static ArmyPainterSchemeData? Scheme => _scheme != null && !_scheme.WasCollected ? _scheme : Module?._workingScheme;
+  /// <summary>The scheme open in the Advanced painter: the module's own field. The one last seen in LoadScheme only
+  /// without it: that is called for an undo but not for every scheme opened, so it stayed on the scheme before and styles
+  /// went there (the parts turned green; Dec 26).</summary>
+  internal static ArmyPainterSchemeData? Scheme => Module?._workingScheme ?? (_scheme != null && !_scheme.WasCollected ? _scheme : null);
 
   /// <summary>The style the player last copied, or has selected (or last clicked), in the Advanced painter.</summary>
   internal static ArmyPainterMaterial? Selected()
@@ -582,8 +584,7 @@ internal static class Palette
   {
     var e = new { Name = name };
     var module = Module;
-    // The scheme open in the Advanced painter: from LoadScheme when that was seen, else the module's own field.
-    var scheme = _scheme != null && !_scheme.WasCollected ? _scheme : module?._workingScheme;
+    var scheme = Scheme;
     if (module == null || scheme == null)
     {
       Status("Open the Advanced painter first, then add the style again.", true, "Open a scheme first");

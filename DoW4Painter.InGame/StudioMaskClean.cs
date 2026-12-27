@@ -618,6 +618,48 @@ internal static class MaskClean
     }
   }
 
+  // Model data already looked at by OnShow's hold, by pointer and mask.
+  static readonly HashSet<(IntPtr Md, IntPtr Mask)> Held = new();
+
+  /// <summary>LateUpdate while the Painter is open: the cleaned mask on the model data the Painter really bakes from. The
+  /// one passed to Allocate is often another object of the same name (two "ork_warboss_LOD0", Dec 26: every game unit
+  /// was still painted with the game's own mask).</summary>
+  internal static void Hold()
+  {
+    if (!Bake.InPainter || Studio.Parade.Busy || Studio.Scene?._bakers is not { } bakers)
+    {
+      return;
+    }
+    for (var i = 0; i < bakers.Count; i++)
+    {
+      if (bakers[i]?._modelData is not { } md || md._regionMaskTexture is not { } mask || Held.Contains((md.Pointer, mask.Pointer))
+        || md.name is not { } name || !name.EndsWith("_LOD0") || name.StartsWith("Armoury_") || name.StartsWith("RemForge_") || ModModel(name))
+      {
+        continue;
+      }
+      Game(md);
+      Held.Add((md.Pointer, mask.Pointer));
+      if (md._regionMaskTexture?.Pointer != mask.Pointer)
+      {
+        Studio.Scene?.SetBakerDirty();
+        Plugin.Logger.LogInfo($"Mask clean: on {name} ({md.GetInstanceID()}), the one on show");
+      }
+    }
+  }
+
+  /// <summary>Dev: the mask of each baker on show.</summary>
+  internal static string OnShow()
+  {
+    var lines = new List<string>();
+    var b = Studio.Scene?._bakers;
+    for (var i = 0; b != null && i < b.Count; i++)
+    {
+      var md = b[i]?._modelData;
+      lines.Add($"{md?.name} {md?.GetInstanceID()} {md?.Pointer} mask {md?._regionMaskTexture?.name} {md?._regionMaskTexture?.Pointer}");
+    }
+    return string.Join("\n", lines);
+  }
+
   /// <summary>The game's mask bytes with the changes in, as a point-filtered texture with ids on the grid there.</summary>
   static Texture2D Upload(Texture2D own, byte[] raw, int[] at, ushort[] to)
   {
@@ -628,6 +670,7 @@ internal static class MaskClean
       raw[o + 1] = (byte)((to[k] % 32 * 255 + 15) / 31);
       raw[o + 3] = 255;
     }
+    Studio.DrawnDetails.Apply(own.name, raw, own.width, own.height);
     var clean = new Texture2D(own.width, own.height, TextureFormat.RGBA32, false, true)
     {
       name = own.name + "_clean",
@@ -645,6 +688,7 @@ internal static class MaskClean
   /// the kept changes at the next view).</summary>
   internal static void PainterClosed()
   {
+    Held.Clear();
     foreach (var g in GameMasks.Values)
     {
       var t = g.Clean;

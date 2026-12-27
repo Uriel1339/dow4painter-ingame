@@ -95,9 +95,24 @@ internal static partial class Studio
   /// </summary>
   internal static readonly Overrides Vignettes = new(c => c.TryCast<UnityEngine.Rendering.HighDefinition.Vignette>() != null);
 
-  /// <summary>The Painter's depth of field, focused for its close-up: off while the free camera is on, or a battlefield
-  /// view and anything the camera moves away to is blurred.</summary>
-  internal static readonly Overrides Blur = new(c => c.TryCast<UnityEngine.Rendering.HighDefinition.DepthOfField>() != null);
+  /// <summary>The Painter's depth of field, focused for its close-up: units further from the camera (vehicles, walkers,
+  /// the Warboss) are blurred by it. Off in the whole Painter (Andreas, Dec 27: "how can we prevent any of the blurring
+  /// ever in paint mode"), motion blur too; with [Studio] NoBlur off only while the free camera is on.</summary>
+  internal static readonly Overrides Blur = new(c => c.TryCast<UnityEngine.Rendering.HighDefinition.DepthOfField>() != null
+    || c.TryCast<UnityEngine.Rendering.HighDefinition.MotionBlur>() != null);
+
+  /// <summary>While the Painter is open (Driver's half-second round): new scenes and backdrops bring volumes of their own.</summary>
+  internal static void KeepSharp()
+  {
+    if (Plugin.Cfg.NoBlur.Value)
+    {
+      Blur.HideNew();
+    }
+    else if (Blur.Hidden && !FreeCam.On)
+    {
+      Blur.Show();
+    }
+  }
 
   /// <summary>Post-processing overrides of one kind in the scene's active volumes, switched off and back on.</summary>
   internal sealed class Overrides
@@ -111,10 +126,12 @@ internal static partial class Studio
 
     internal int Hide()
     {
-      if (_off.Count > 0)
-      {
-        return _off.Count;
-      }
+      return _off.Count > 0 ? _off.Count : HideNew();
+    }
+
+    /// <summary>The ones switched on since, too.</summary>
+    internal int HideNew()
+    {
       foreach (var c in Components())
       {
         if (c.active && _match(c))

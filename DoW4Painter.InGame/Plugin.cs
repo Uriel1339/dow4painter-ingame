@@ -25,7 +25,7 @@ namespace DoW4Painter.InGame;
 public partial class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.17.0";
+  public const string Version = "0.18.0";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -173,6 +173,7 @@ public partial class Plugin : BasePlugin
     {
       // Discard Changes takes back what the mods keep beside the scheme (decal In/Out, mod extras, Armoury pieces).
       harmony.PatchAll(typeof(Studio.EditWatch));
+      harmony.PatchAll(typeof(Studio.History));
     }
     catch (Exception e)
     {
@@ -329,6 +330,8 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> BakeMipmaps;
   internal readonly ConfigEntry<bool> CleanGameMasks;
   internal readonly ConfigEntry<bool> SmoothPaintEdges;
+  internal readonly ConfigEntry<bool> SharedUndo;
+  internal readonly ConfigEntry<bool> NoBlur;
   internal readonly ConfigEntry<bool> SharpPatterns;
   internal readonly ConfigEntry<bool> DecalRing;
   internal readonly ConfigEntry<bool> DeselectAfterPaint;
@@ -443,6 +446,8 @@ internal sealed class Settings
     SharpBakeMaps = c.Bind("Studio", "SharpBakeMaps", "Colour", D("With SharpBake: Colour keeps the colour map uncompressed (+24 MB per model), All also the normal and metal/gloss maps (+72 MB per model).", new AcceptableValueList<string>("Colour", "All"), Adv));
     BakeMipmaps = c.Bind("Studio", "BakeMipmaps", true, D("With SharpBake: mipmaps for the uncompressed Painter maps, so specks and edges don't shimmer when the camera is far from the unit (a third more memory for those maps, +11 MB per model with Colour). Turn off if units in the Painter look dark or blotchy from afar.", null, Adv));
     CleanGameMasks = c.Bind("Studio", "CleanGameMasks", true, D("The game's own part masks are cleaned in the Painter: stray texels, dithered bands and one-texel lines of other materials (the red pixels on a bolt rifle) take the part around them. Each model is cleaned once in the background (about a second, then cached in BepInEx/config/DoW4Painter/mask-cache) and the game's masks come back when the Painter closes. About 24 MB more graphics memory per model on show."));
+    NoBlur = c.Bind("Studio", "NoBlur", true, "No blur in the Painter: the game softens everything a little further from the camera, big units included. Off: the game's look, sharp only with the free camera.");
+    SharedUndo = c.Bind("Studio", "SharedUndo", true, D("Ctrl+Z steps back and Ctrl+Y (or Ctrl+Shift+Z) forward over every change to the scheme being edited: paint, styles, decals, freehand paint, text and stencils, and Armoury pieces. Off: the game's own Ctrl+Z, which doesn't know the mods' changes, and the freehand brush's own while it is on."));
     SmoothPaintEdges = c.Bind("Studio", "SmoothPaintEdges", true, D("Smooths the one-texel stairs on the borders between colours of the unit on show in the Painter (needs dow4painter-shaders next to the mod's DLL). A few milliseconds of graphics card time per repaint, no extra memory kept. Works with or without SharpBake, looks best with it."));
     SharpPatterns = c.Bind("Studio", "SharpPatterns", false, D("The mod's patterns (checks, hazard, stripes, dots, diamonds, camo) drawn for the unit on show in the Painter at its texture's own detail, with smooth edges, like Freehand's stencils. Only the picture changes: schemes keep the same pattern names, and battles keep the usual textures. Up to 384 MB of graphics memory while the Painter is open (most units: 16 MB per pattern and size in use)."));
     ParadeMemoryMb = c.Bind("Studio", "ParadeMemoryMB", 0, D("Graphics memory the parade's copies may use, in MB (each copy has full-size textures, about 50 to 250 MB). 0: a quarter of the graphics card's memory.", new AcceptableValueRange<int>(0, 32768), Adv));

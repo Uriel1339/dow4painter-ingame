@@ -231,7 +231,10 @@ internal static partial class Studio
       }
       On = false;
       InBattlefield = false;
-      Blur.Show();
+      if (!Plugin.Cfg.NoBlur.Value)
+      {
+        Blur.Show();
+      }
       var c = Cam;
       if (c != null)
       {

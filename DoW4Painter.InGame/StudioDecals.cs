@@ -1151,6 +1151,20 @@ internal static partial class Studio
       return $"Undone ({UndoCount} more)";
     }
 
+    /// <summary>The scheme's decals were put back by the shared history: this list's own steps hold places that are no
+    /// longer in it, and every unit with places counts as changed for the record written at the save.</summary>
+    internal static void AfterHistory(ArmyPainterSchemeData w, IEnumerable<string> units)
+    {
+      Undos.Clear();
+      _holding = false;
+      Picked = Math.Clamp(Picked, 0, Math.Max(0, (Current().Targets?.Count ?? 1) - 1));
+      foreach (var unit in units)
+      {
+        DecalStore.Touch(w, unit);
+      }
+      DecalStore.RefreshSlots();
+    }
+
     /// <summary>The pickable decal id of a decal's own symbol, null when it shows its type's (army-wide) symbol.</summary>
     static string? OwnSymbol(ArmyPainterSerializedDecalTarget t)
     {
@@ -2255,6 +2269,11 @@ internal static partial class Studio
       return best ?? rotation;
     }
 
+    /// <summary>A decal type of the scheme has a symbol the game can draw.</summary>
+    internal static bool HasSymbol(ArmyPainterSchemeDecalValues values, string style) =>
+      values._definedDecals is { } defined && defined.TryGetValue(style, out var s) && !string.IsNullOrEmpty(s?.PickableDecalId)
+      && (Painter?.ArmyPainterSchemeService is not { } svc || svc.TryGetPickableDecal(s!.PickableDecalId, out var pick) && pick != null);
+
     internal static string AddFree(string style, Vector3 position, Quaternion rotation, ArmyPainterSerializedDecalTarget? like = null, bool linked = false)
     {
       var (_, list) = Current();
@@ -2298,8 +2317,22 @@ internal static partial class Studio
       list.Add(made);
       Picked = list.Count - 1;
       DecalStore.Touch(w, archetype);
+      // The scheme's army-wide type shows no symbol (chapter icon cleared): a new decal of it is there but can't be seen
+      // (DblArchangel, Dec 27: "nothing happens"). It gets the first symbol of the list as its own.
+      var blank = like == null && !HasSymbol(w.DecalValues, made.DecalStyleIdentifier) && Symbols() is { Count: > 0 } symbols
+        && OwnTypeFor(w.DecalValues, made, archetype, symbols[0].Identifier) is { } shown ? shown : null;
+      if (blank != null)
+      {
+        made.DecalStyleIdentifier = blank;
+        made.CustomStencilPattern = "";
+        SymbolLibrary.Share(false);
+      }
       Rebake();
       DecalStore.RefreshSlots();
+      if (blank != null)
+      {
+        return $"Placed with the symbol {SymbolLabel(0)}, as this army has no icon of its own; pick another below";
+      }
       return like == null ? $"Placed {Words(style)}; move, resize or turn it below"
         : linked ? $"Linked copy placed: it shares the symbol and colours with {UseCount(w.DecalValues, made.DecalStyleIdentifier, made)} other decal(s)"
         : "Copy placed, with colours of its own";
