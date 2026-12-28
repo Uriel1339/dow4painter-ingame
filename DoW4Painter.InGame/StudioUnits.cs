@@ -34,6 +34,7 @@ internal static class Units
     SetUpOnce(__instance);
     Added.Clear();
     _injected = false;
+    _listOf = null;
   }
 
   // Nulpherus-1 turned in place (Andreas, Dec 20: "his whole model slides all over the place"): his preview clip (a
@@ -218,11 +219,17 @@ internal static class Units
   // The dev bridge's own (kept across faction changes).
   internal static readonly List<(string Archetype, string Data)> DevInject = new();
   static bool _injecting, _injected;
+  // The army whose list is being built: the refresh's first call. Dec 28: narfman0's DoW4 Factions fills its armies' lists
+  // with calls for the army it borrows from (T'au: Adeptus Mechanicus) inside that first call, so Nulpherus-1 went into
+  // the T'au list. First, so the army is known before its prefix makes those calls.
+  static Faction? _listOf;
 
-  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.TryAddArchetype))]
+  [HarmonyPrefix, HarmonyPriority(Priority.First), HarmonyPatch(typeof(ArmyPainterViewModel), nameof(ArmyPainterViewModel.TryAddArchetype))]
   static void Adding(ArmyPainterViewModel __instance, ArmyPainterArchetypeConfig archetypeConfig, string dataIdentifier, Il2CppSystem.Collections.Generic.List<KingArt.BattleLib.PuppetVariant.PuppetVariant> puppetVariants, Faction currentFaction)
   {
-    if (!_injecting && !_injected && (GuardOn || ScarabsOn || CampaignOn))
+    _listOf ??= currentFaction;
+    var borrowed = _listOf != currentFaction;
+    if (!_injecting && !_injected && !borrowed && (GuardOn || ScarabsOn || CampaignOn))
     {
       Inject.Clear();
       if (GuardOn && currentFaction == Faction.ImperialGuard)
@@ -248,11 +255,11 @@ internal static class Units
         Inject.Add((AlphaSquig, AlphaSquigData));
       }
     }
-    if (!_injecting && !_injected)
+    if (!_injecting && !_injected && !borrowed)
     {
       Inject.AddRange(DevInject);
     }
-    if (!_injecting && !_injected && Inject.Count > 0)
+    if (!_injecting && !_injected && !borrowed && Inject.Count > 0)
     {
       _injected = true;
       _injecting = true;
@@ -995,6 +1002,35 @@ internal static class Units
     return string.Join("\n", lines);
   }
 
+  /// <summary>The name of an installed narfman0 pack (DoW4 Factions) that is an Imperial Guard army, else null (Andreas,
+  /// Dec 28: "load those models instead for painting since those would be used"). Read by reflection only.</summary>
+  static string? GuardMod()
+  {
+    try
+    {
+      const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+        | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
+      var packs = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "DoW4Factions")?.GetType("DoW4Factions.Packs", false);
+      if (packs?.GetField("All", Any)?.GetValue(null) is not System.Collections.IEnumerable all)
+      {
+        return null;
+      }
+      foreach (var pack in all)
+      {
+        var name = pack?.GetType().GetField("Name", Any)?.GetValue(pack) as string ?? "";
+        if (new[] { "Imperial Guard", "Astra Militarum" }.Any(x => name.Contains(x, StringComparison.OrdinalIgnoreCase)))
+        {
+          return name;
+        }
+      }
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogInfo("Units: looking for a faction mod's Guard: " + e.Message);
+    }
+    return null;
+  }
+
   /// <summary>Dev step (bridge "guardsetup"): Imperial Guard as a fifth Painter faction: the faction list, a Cadian army
   /// base cloned from the Ultramarines' with a config per Guard unit (the Intercessor's colour mapping as a start), a
   /// built-in Cadian scheme, and the Guard units fed to the faction's unit list.</summary>
@@ -1008,11 +1044,18 @@ internal static class Units
       return "Open the Painter first";
     }
     var factions = ArmyPainterViewModel._armyPainterFactions;
-    if (!factions.Contains(Faction.ImperialGuard))
+    // A faction mod's own Guard is what gets played then: its entry is the one to paint, ours stays out of the list. The
+    // army base and the Cadian scheme below are still made, so saved Guard schemes stay valid.
+    var theirs = GuardMod();
+    if (theirs != null)
+    {
+      lines.Add($"'{theirs}' (DoW4 Factions) brings its own Imperial Guard: no entry of ours");
+    }
+    else if (!factions.Contains(Faction.ImperialGuard))
     {
       factions._baseList.Add(Faction.ImperialGuard);
     }
-    var entries = vm.AvailableFactions;
+    var entries = theirs != null ? null : vm.AvailableFactions;
     for (var i = 0; entries != null && i < entries.Count; i++)
     {
       lines.Add($"entry {i}: '{entries[i].Text}' icon '{entries[i].Icon}'");

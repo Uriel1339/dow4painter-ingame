@@ -440,7 +440,7 @@ internal static class DevBridge
       case "weapons":
         Studio.Weapons.Cycle();
         return Studio.Weapons.Describe();
-      case "selectall": return Studio.Parts.SelectAll(arg == "raw");
+      case "selectall": return Studio.Parts.SelectAll(arg == "model");
       case "rotate":
       {
         // rotate <yaw>,<times>: turn the model as the right mouse button does
@@ -1336,6 +1336,11 @@ internal static class DevBridge
         }
         return string.Join("\n", lines);
       }
+      case "blackscheme":
+        // blackscheme make <army> <title> | share | code: a plain black scheme of an army, its scheme code
+        return arg == "share" ? BlackScheme.Share() : arg == "code" ? BlackScheme.Code() : arg.StartsWith("show ") ? BlackScheme.Show(arg[5..])
+          : arg.StartsWith("make ") && arg[5..].Split(' ', 2) is { Length: 2 } bs && Enum.TryParse<KingArt.BattleLib.Config.Faction>(bs[0], out var army) ? BlackScheme.Make(army, bs[1])
+          : "blackscheme make <army> <title> | share | code";
       case "schemeinfo":
       {
         // schemeinfo [clearmap]: the shown scheme's data (styles, mode), and with clearmap the service's dynamic scheme

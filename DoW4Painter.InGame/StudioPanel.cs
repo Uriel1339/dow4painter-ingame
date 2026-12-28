@@ -508,7 +508,8 @@ internal static class StudioPanel
     Btn(speedRow, "Default", Studio.Pose.Default, 80, Look.Normal);
     // FentaRino's requests (Dec 9): every part selected at once, and riders apart from their rides (lifted or hidden).
     var partsRow = Row(poseSection, 26);
-    Btn(partsRow, "Select all (Shift+A)", () => Say(Studio.Parts.SelectAll()), 0, Look.Normal);
+    Btn(partsRow, "All parts (Shift+A)", () => Say(Studio.Parts.SelectAll()), 0, Look.Normal);
+    Btn(partsRow, "Model (Ctrl+A)", () => Say(Studio.Parts.SelectAll(true)), 0, Look.Normal);
     _ridersLabel = Btn(partsRow, "Riders: seated", Studio.Riders.Cycle, 0, Look.Normal).label;
     // T-pose built from the skeleton and weapons out of the hands (Andreas, Dec 19).
     var tposeRow = Row(poseSection, 26);

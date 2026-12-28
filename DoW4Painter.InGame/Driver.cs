@@ -38,7 +38,7 @@ internal class Driver : MonoBehaviour
   string _lastCode = "";
   bool _hotkeyHeld;
   bool _saveHeld;
-  bool _selectAllHeld;
+  bool _selectAllHeld, _selectModelHeld;
   bool _editHeld, _copyHeld, _pasteHeld, _dirtUpHeld, _dirtDownHeld;
 
   static void SayIf(string? text)
@@ -358,6 +358,13 @@ internal class Driver : MonoBehaviour
         Guard(() => StudioPanel.Say(Studio.Parts.SelectAll()));
       }
       _selectAllHeld = all;
+      // Ctrl+A: the parts of the model on show.
+      var model = _painterOpen && Native.KeyHeld(0x11) && Native.KeyHeld(0x41) && !Native.KeyHeld(0x10) && !Studio.FreeCam.On && !Typing();
+      if (model && !_selectModelHeld)
+      {
+        Guard(() => StudioPanel.Say(Studio.Parts.SelectAll(true)));
+      }
+      _selectModelHeld = model;
       // Style tools on the model (Studio.StyleTools): the label at the cursor; F edits the style under it, Ctrl+C copies
       // it, Ctrl+V paints the part under the cursor with it (Ctrl+Shift+V: that part's style takes its values);
       // PageUp / PageDown step the dirt of all styles. Off while the free camera or a text field has the keys.

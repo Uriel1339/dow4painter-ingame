@@ -606,6 +606,19 @@ internal static class MaskClean
     Note($"{g.Name} {g.W}x{g.H} (game): {what}, uploaded in {watch.ElapsedMilliseconds} ms");
   }
 
+  /// <summary>The model's own mask while a cleaned copy stands in for it, else null.</summary>
+  internal static Texture2D? Own(ArmyPainterModelData md)
+  {
+    foreach (var g in GameMasks.Values)
+    {
+      if (g.Holders.TryGetValue(md.Pointer, out var held) && held.Own != null && !held.Own.WasCollected && held.Own.Pointer != md._regionMaskTexture?.Pointer)
+      {
+        return held.Own;
+      }
+    }
+    return null;
+  }
+
   static void Give(GameMask g, Texture2D clean)
   {
     g.Clean = clean;

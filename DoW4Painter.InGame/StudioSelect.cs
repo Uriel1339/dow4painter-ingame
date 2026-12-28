@@ -30,10 +30,15 @@ internal static partial class Studio
     [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterSceneManager), nameof(ArmyPainterSceneManager.SelectBodyPart))]
     static void Clicked(Color color) => _selectColor = color;
 
-    // The unit whose parts were all selected last (Shift+A again clears the selection).
+    // The unit whose parts were all selected last, and with which key (the same key again clears the selection).
     static Transform? _allOn;
+    static bool _allModel;
 
-    internal static string SelectAll(bool raw = false)
+    /// <summary>Shift+A: every part of the unit, those of its other weapons, helmets and squad members included, and the
+    /// stray pixels of the game's own masks that MaskClean hides here (players without the mod see them unpainted).
+    /// Ctrl+A (onModel): the parts on the model on show. Dan, Dec 28: Shift+A left things out since it read the model
+    /// only (Dec 10) and the masks were cleaned (Dec 20); DblArchangel, Dec 28, asked for Ctrl+A.</summary>
+    internal static string SelectAll(bool onModel = false)
     {
       var scene = Scene;
       var painter = Painter;
@@ -41,7 +46,7 @@ internal static partial class Studio
       {
         return "Open the Painter first.";
       }
-      if (_allOn != null && _allOn == Model)
+      if (_allOn != null && _allOn == Model && _allModel == onModel)
       {
         _allOn = null;
         var none = new Il2CppSystem.Collections.Generic.List<Vector2Int>();
@@ -51,9 +56,18 @@ internal static partial class Studio
         painter.AdvancedModule?.OnPartsSelected(new BodyPartsSelectedMessage(painter, none, false));
         return "Selection cleared";
       }
-      // The parts on the model on show (its mesh's UVs on the mask), not every part of the shared texture: an Intercessor's
-      // texture has 387, and selecting them all (Dan [RC], Dec 10) slowed the Painter and preceded a crash.
-      var keys = raw ? new HashSet<Vector2Int>(ModelDatas().SelectMany(Of)) : OnModel();
+      var keys = OnModel();
+      if (!onModel)
+      {
+        foreach (var md in ModelDatas())
+        {
+          keys.UnionWith(Of(md));
+          if (MaskClean.Own(md) is { } own)
+          {
+            keys.UnionWith(OfMask(md.name + ":own:" + own.Pointer, own, null));
+          }
+        }
+      }
       if (keys.Count == 0)
       {
         return "No parts found on this unit.";
@@ -67,7 +81,9 @@ internal static partial class Studio
       scene.HighlightBodyParts(list, _selectColor, false);
       painter.AdvancedModule?.OnPartsSelected(new BodyPartsSelectedMessage(painter, list, false));
       _allOn = Model;
-      return $"Selected all {keys.Count} parts (Shift+A again clears it)";
+      _allModel = onModel;
+      return onModel ? $"Selected the {keys.Count} parts of this model (Ctrl+A again clears it)"
+        : $"Selected all {keys.Count} parts of the unit, its other weapons included (Shift+A again clears it)";
     }
 
     // The unit's parts in order (body part, then material), stepped through one by one (Magos SpongeBob, Dec 10: "a
@@ -925,8 +941,8 @@ internal static partial class Studio
       return _native.Contains(p);
     }
 
-    /// <summary>The parts the meshes on show use: the mask under each triangle's corners and centre; and the Armoury's
-    /// pieces on the unit (their own parts).</summary>
+    /// <summary>The parts the meshes on show use: the mask under each whole triangle (its corners and centre alone missed
+    /// small parts inside large faces, Dec 28); and the Armoury's pieces on the unit (their own parts).</summary>
     static HashSet<Vector2Int> OnModel()
     {
       var pieces = ArmouryPieces.OnModel();
@@ -940,7 +956,8 @@ internal static partial class Studio
         {
           continue;
         }
-        var partOf = PartLookupFor(smr);
+        var masks = MasksOf(ModelDatasOf(smr.sharedMesh.name.Replace(" Instance", "")));
+        var seen = new bool[32 * 32];
         var mesh = new Mesh();
         try
         {
@@ -959,12 +976,13 @@ internal static partial class Studio
           for (var t = 0; t + 2 < tris.Length; t += 3)
           {
             Vector2 a = u[tris[t]], b = u[tris[t + 1]], d = u[tris[t + 2]];
-            foreach (var p in new[] { a, b, d, (a + b + d) / 3f })
+            Under(masks, a, b, d, seen);
+          }
+          for (var i = 0; i < seen.Length; i++)
+          {
+            if (seen[i])
             {
-              if (partOf(p) is { } k)
-              {
-                keys.Add(k);
-              }
+              keys.Add(new Vector2Int(i / 32, i % 32));
             }
           }
         }
@@ -978,6 +996,57 @@ internal static partial class Studio
         keys.Add(p);
       }
       return keys;
+    }
+
+    /// <summary>Marks the parts (body * 32 + material) under a UV triangle: every texel whose centre is inside, and the
+    /// ones at its corners and centre (a triangle thinner than a texel has no centre inside).</summary>
+    static void Under(List<(byte[] Raw, int W, int H)> masks, Vector2 a, Vector2 b, Vector2 c, bool[] seen)
+    {
+      if (masks.Count == 0)
+      {
+        return;
+      }
+      void At(float u, float v)
+      {
+        foreach (var m in masks)
+        {
+          var x = Mathf.Clamp((int)((u - Mathf.Floor(u)) * m.W), 0, m.W - 1);
+          var y = Mathf.Clamp((int)((v - Mathf.Floor(v)) * m.H), 0, m.H - 1);
+          var o = (y * m.W + x) * 4;
+          if (o + 3 < m.Raw.Length && m.Raw[o + 3] >= 128)
+          {
+            seen[(m.Raw[o] * 31 + 127) / 255 * 32 + (m.Raw[o + 1] * 31 + 127) / 255] = true;
+            return;
+          }
+        }
+      }
+      At(a.x, a.y);
+      At(b.x, b.y);
+      At(c.x, c.y);
+      At((a.x + b.x + c.x) / 3f, (a.y + b.y + c.y) / 3f);
+      int w = masks[0].W, h = masks[0].H;
+      float ax = a.x * w, ay = a.y * h, bx = b.x * w, by = b.y * h, cx = c.x * w, cy = c.y * h;
+      var area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+      int x0 = (int)MathF.Floor(MathF.Min(ax, MathF.Min(bx, cx))), x1 = (int)MathF.Ceiling(MathF.Max(ax, MathF.Max(bx, cx)));
+      int y0 = (int)MathF.Floor(MathF.Min(ay, MathF.Min(by, cy))), y1 = (int)MathF.Ceiling(MathF.Max(ay, MathF.Max(by, cy)));
+      // Broken UVs (over several textures at once) keep the four points above.
+      if (area == 0f || x1 - x0 > w || y1 - y0 > h)
+      {
+        return;
+      }
+      var s = area > 0f ? 1f : -1f;
+      for (var y = y0; y < y1; y++)
+      {
+        for (var x = x0; x < x1; x++)
+        {
+          float px = x + 0.5f, py = y + 0.5f;
+          if (s * ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) >= 0f && s * ((cx - bx) * (py - by) - (cy - by) * (px - bx)) >= 0f
+            && s * ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) >= 0f)
+          {
+            At(px / w, py / h);
+          }
+        }
+      }
     }
 
     /// <summary>A baker's model data belongs to the model on show.</summary>
@@ -1137,7 +1206,7 @@ internal static partial class Studio
 
     internal static Func<Vector2, Vector2Int?> PartLookupOf(ArmyPainterModelData md) => PartLookupIn(new[] { md });
 
-    static Func<Vector2, Vector2Int?> PartLookupIn(IEnumerable<ArmyPainterModelData> datas)
+    static List<(byte[] Raw, int W, int H)> MasksOf(IEnumerable<ArmyPainterModelData> datas)
     {
       var masks = new List<(byte[] Raw, int W, int H)>();
       foreach (var md in datas)
@@ -1148,6 +1217,12 @@ internal static partial class Studio
           masks.Add(m);
         }
       }
+      return masks;
+    }
+
+    static Func<Vector2, Vector2Int?> PartLookupIn(IEnumerable<ArmyPainterModelData> datas)
+    {
+      var masks = MasksOf(datas);
       return uv =>
       {
         foreach (var m in masks)
@@ -1208,7 +1283,12 @@ internal static partial class Studio
         return new List<Vector2Int>();
       }
       // By mask, not by model: cleaned or split masks replace the game's (MaskClean, AutoParts).
-      var key = md.name + ":" + tex.Pointer;
+      return OfMask(md.name + ":" + tex.Pointer, tex, md.name);
+    }
+
+    /// <summary>The parts in a mask, read once; with a name, its texels are kept for PartAt under it.</summary>
+    static List<Vector2Int> OfMask(string key, Texture2D tex, string? name)
+    {
       if (Cache.TryGetValue(key, out var parts))
       {
         return parts;
@@ -1226,7 +1306,10 @@ internal static partial class Studio
         read.Apply(false);
         var copy = MaskClean.Bytes(read.GetRawTextureData());
         var raw = copy;
-        Masks[md.name] = (copy, tex.width, tex.height);
+        if (name != null)
+        {
+          Masks[name] = (copy, tex.width, tex.height);
+        }
         var seen = new bool[32 * 32];
         for (var o = 0; o + 3 < raw.Length; o += 4)
         {
