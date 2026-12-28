@@ -347,6 +347,17 @@ internal static class BattlePaint
       Baked++;
       var guid = baker.TryCast<ArmyPainterModelBakerScope>()?.AssetGUID ?? "";
       var name = baker._modelData?.name ?? "";
+      if (Pieces.Is(baker))
+      {
+        // An Armoury piece: its own paint in its own layout, the same at every level of detail.
+        var own = Pieces.BattlePaintOf(scheme, baker, out var note);
+        Last = $"bake {name} scheme {scheme}: {(own != null ? own.Layers.Count + " colours, " : "")}{note}";
+        if (Logged.Add("piece " + scheme + name + note))
+        {
+          Plugin.Logger.LogInfo("Freehand: battle " + Last);
+        }
+        return (e, own, null);
+      }
       var mp = Store.Find(scheme, guid, name);
       if (mp is not { Empty: false })
       {

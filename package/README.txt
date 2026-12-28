@@ -38,6 +38,11 @@ MORE FOR THE PAINTER (0.6.0)
   AI army a scheme. Settings: BepInEx\config\com.dow4painter.schemepicker.cfg.
 
 
+NEW IN 0.18.2
+
+- Freehand paint on DoW4 Armoury pieces (pauldrons, helmets) now shows in battle too. Needs Armoury 0.5.1.
+
+
 NEW IN 0.18.1
 
 - Button text gets smaller when it doesn't fit, so nothing is cut off.

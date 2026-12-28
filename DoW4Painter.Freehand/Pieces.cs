@@ -24,7 +24,7 @@ internal static class Pieces
   static Type? _api;
   static int _version;
   static float _lookedAt = -100f;
-  static MethodInfo? _selected, _rebake, _unpick, _nameOf;
+  static MethodInfo? _selected, _rebake, _unpick, _nameOf, _units;
   static float _selectedAt = -1f;
   static string? _selectedNow;
 
@@ -54,6 +54,9 @@ internal static class Pieces
         // public static string NameOfPack(string pack), the piece's name for players ("Purity Seal A").
         _unpick = _version >= 3 ? Method(t, "Unpick", typeof(void), Type.EmptyTypes) : null;
         _nameOf = _version >= 3 ? Method(t, "NameOfPack", typeof(string), new[] { typeof(string) }) : null;
+        // ApiVersion 5 (Dec 27): public static string[] PaintUnits(IntPtr modelData), the baker ids of the unit a battle bakes
+        // a piece for.
+        _units = _version >= 5 ? Method(t, "PaintUnits", typeof(string[]), new[] { typeof(IntPtr) }) : null;
         _api = t;
         Plugin.Logger.LogInfo($"Freehand: Armoury pieces found (PieceParts ApiVersion {_version}; picked piece {(_selected != null ? "yes" : "no")}, piece bake {(_rebake != null ? "yes" : "no")})");
       }
@@ -136,6 +139,11 @@ internal static class Pieces
   internal static string Key(string pack)
   {
     var unit = Game.Bakers().Select(b => b.AssetGUID ?? "").FirstOrDefault(g => g != "") ?? "";
+    return KeyOf(unit, pack);
+  }
+
+  static string KeyOf(string unit, string pack)
+  {
     if (unit == "" || pack == "")
     {
       return "";
@@ -152,6 +160,32 @@ internal static class Pieces
 
   /// <summary>The key of the paint a piece baker draws ("" for none).</summary>
   internal static string Key(ArmyPainterModelBaker baker) => Is(baker) ? Key(PackOf(baker)) : "";
+
+  /// <summary>Read by the Armoury (by name): this Freehand paints pieces in battle too, so their bakes get its marker.</summary>
+  public const bool PaintsInBattle = true;
+
+  /// <summary>The paint of a piece a battle bakes (booni1993, Dec 27: painted pauldrons showed their own colours in
+  /// battle): kept under the unit's first model and the pack, as in the Painter. The Armoury names the unit's models;
+  /// null without paint there.</summary>
+  internal static ModelPaint? BattlePaintOf(string scheme, ArmyPainterModelBaker baker, out string note)
+  {
+    note = "no unit known";
+    if (Api == null || _units == null || baker._modelData is not { } data)
+    {
+      return null;
+    }
+    var units = _units.Invoke(null, new object[] { data.Pointer }) as string[] ?? Array.Empty<string>();
+    foreach (var unit in units)
+    {
+      if (Store.Get(scheme, KeyOf(unit, PackOf(baker)), false) is { Empty: false } mp)
+      {
+        note = "paint of unit " + unit;
+        return mp;
+      }
+    }
+    note = $"no paint for {units.Length} unit model(s)";
+    return null;
+  }
 
   /// <summary>The pack id of the piece the Armoury has picked for painting (ApiVersion 2), or null.</summary>
   internal static string? Selected()
