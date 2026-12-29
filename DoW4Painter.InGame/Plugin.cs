@@ -25,7 +25,7 @@ namespace DoW4Painter.InGame;
 public partial class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.18.3";
+  public const string Version = "0.18.4";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -320,6 +320,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> RunCleanup;
   internal readonly ConfigEntry<int> RunMemoryLimitMb;
   internal readonly ConfigEntry<bool> StudioEnabled;
+  internal readonly ConfigEntry<bool> WideScreen;
   internal readonly ConfigEntry<float> StudioRight;
   internal readonly ConfigEntry<float> StudioTop;
   internal readonly ConfigEntry<float> StudioWidth;
@@ -423,6 +424,7 @@ internal sealed class Settings
     StudioTop = c.Bind("Studio", "Top", 0.27f, D("The Studio panel's top edge, as a fraction of the game window's height.", Fraction, Adv));
     StudioWidth = c.Bind("Studio", "Width", 0.22f, D("The Studio panel's width, as a fraction of the game window's width.", Fraction, Adv));
     MenuSize = c.Bind("Studio", "MenuSize", 100, D("Size of the text, buttons and rows in the mod's panels, in percent. Smaller fits more on screen and leaves long labels more room. Also at the bottom of the Studio panel.", new AcceptableValueRange<int>(60, 100)));
+    WideScreen = c.Bind("Studio", "WideScreen", true, "On screens wider than 16:9 the Painter shows the whole unit, as big as on a 16:9 screen. Off: the game's own view, which zooms in and cuts off head and feet.");
     MenuSize.SettingChanged += (_, _) => StudioPanel.MenuSizeChanged();
     Backdrop = c.Bind("Studio", "Backdrop", "Highland", D("The Painter's scene, loaded when the game starts: Highland (the game's), Iceland or Wasteland.", new AcceptableValueList<string>("Highland", "Iceland", "Wasteland"), Restart));
     ShareDecals = c.Bind("Studio", "ShareDecals", true, "Your decal changes and freehand paint go to dow4painter.com with each scheme code you create, and codes you redeem bring theirs (only the decal data, the paint masks and a random key of this install are sent).");

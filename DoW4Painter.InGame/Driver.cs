@@ -431,6 +431,7 @@ internal class Driver : MonoBehaviour
     {
       using var late = Perf.Measure(Perf.LateWork);
       Guard(Studio.FollowStage);
+      Guard(WideScreen.Tick);
       Guard(Studio.Pose.Tick);
       Guard(Studio.TPose.Hold);
       Guard(Units.HoldCentre);

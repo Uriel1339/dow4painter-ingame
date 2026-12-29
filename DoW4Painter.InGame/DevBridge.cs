@@ -231,7 +231,7 @@ internal static class DevBridge
       case "window":
       {
         var wh = arg.Split(' ');
-        Screen.SetResolution(int.Parse(wh[0]), int.Parse(wh[1]), FullScreenMode.Windowed);
+        Screen.SetResolution(int.Parse(wh[0]), int.Parse(wh[1]), wh.Length > 2 && wh[2] == "full" ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed);
         return "window " + arg;
       }
       case "free": Studio.FreeCam.Toggle(); return "free " + Studio.FreeCam.On;
@@ -1628,7 +1628,7 @@ internal static class DevBridge
       }
       case "styletip":
         Studio.StyleTools.Tick(Native.CursorInGame());
-        return $"cursor {Native.CursorInGame()} " + StudioPanel.TipState();
+        return $"cursor {Native.CursorInGame()}, the game's mouse {UnityEngine.InputSystem.Mouse.current?.position.ReadValue()}, window {Native.ClientSize(Native.GameWindow())}, screen {Screen.width}x{Screen.height} {Screen.fullScreenMode} " + StudioPanel.TipState();
       case "history": return Studio.History.State();
       case "historycopy": return Studio.History.CopyDiff();
       case "historylook": return Studio.History.LookNow();
@@ -2141,7 +2141,7 @@ internal static class DevBridge
       case "cam":
       {
         var c = Studio.Cam;
-        return c == null ? "no camera" : $"{c.name} at {c.transform.position} looking {c.transform.eulerAngles} fov {c.fieldOfView}";
+        return c == null ? "no camera" : $"{c.name} at {c.transform.position} looking {c.transform.eulerAngles} fov {c.fieldOfView} {WideScreen.State()}";
       }
     }
     return "unknown studio action";

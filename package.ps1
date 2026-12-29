@@ -73,7 +73,15 @@ Copy-Item (Join-Path $root "DoW4Painter.Freehand\fonts\FONT-CREDITS.txt") $targe
 
 $zip = Join-Path $dist "DoW4Painter-InGame-$version.zip"
 Remove-Item $zip -Force -ErrorAction SilentlyContinue
-Compress-Archive -Path (Join-Path $stage "BepInEx") -DestinationPath $zip
+# Entry by entry: Compress-Archive of Windows PowerShell 5 writes backslashes into the zip, which some unpackers take for file names.
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$archive = [IO.Compression.ZipFile]::Open($zip, "Create")
+try {
+  foreach ($file in Get-ChildItem $stage -Recurse -File) {
+    $name = $file.FullName.Substring($stage.Length + 1).Replace("\", "/")
+    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $name, "Optimal")
+  }
+} finally { $archive.Dispose() }
 # The zip holds the plugin's folder only (no patchers: no updater).
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $check = [IO.Compression.ZipFile]::OpenRead($zip)

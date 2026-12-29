@@ -1969,7 +1969,7 @@ internal static class StudioPanel
     {
       FillGrid();
     }
-    _decalPlaceLabel!.text = Studio.DecalPlace.Armed == "add" ? "Click the model…" : "+ New decal";
+    _decalPlaceLabel!.text = Studio.DecalPlace.Armed == "add" ? "Now click the model" : "+ New decal";
     _decalHint!.text = Studio.Decals.Hint;
     _armyTypeLabel!.text = Studio.Decals.ArmyTypeName;
     _symbolArmyLabel!.text = Studio.Decals.SymbolArmyText;
@@ -1998,7 +1998,7 @@ internal static class StudioPanel
     _decalSizeLabel!.text = Studio.Decals.SizeText;
     _decalLayerLabel!.text = Studio.Decals.LayerText;
     _decalUndoLabel.color = undos > 0 ? TextColor : Muted;
-    _decalMoveLabel!.text = Studio.DecalPlace.Armed == "move" ? "Click the model…" : "Move to click";
+    _decalMoveLabel!.text = Studio.DecalPlace.Armed == "move" ? "Now click the model" : "Move to click";
     _decalMoveLabel.color = Studio.DecalPlace.Armed == "move" ? Gold : TextColor;
     PatternSize.Tick();
     _patternSizeLabel!.text = PatternSize.Text;

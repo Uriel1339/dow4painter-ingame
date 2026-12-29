@@ -92,6 +92,10 @@ internal static class Native
     GetCursorPos(out var p);
     ScreenToClient(g, ref p);
     GetClientRect(g, out var r);
-    return new UnityEngine.Vector2(p.X, r.Bottom - r.Top - p.Y);
+    // The game can draw at another size than its window (a lower resolution in full screen): its own coordinates count.
+    float w = r.Right - r.Left, h = r.Bottom - r.Top;
+    var kx = w > 0 ? UnityEngine.Screen.width / w : 1f;
+    var ky = h > 0 ? UnityEngine.Screen.height / h : 1f;
+    return new UnityEngine.Vector2(p.X * kx, (h - p.Y) * ky);
   }
 }
