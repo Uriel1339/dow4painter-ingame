@@ -1154,6 +1154,12 @@ internal static class DevBridge
       case "gizmo":
         // gizmo: where the picked decal's handles are (from the top left); gizmo <handle> <right> <up>: that one dragged by pixels
         return DecalGizmo.Dev(arg);
+      case "decaltwins":
+      {
+        // decaltwins <x> <y>: the meshes under a screen point (from the top left), and who shares the hit's texel
+        var txy = arg.Split(' ');
+        return Studio.DecalPlace.Twins(new Vector2(float.Parse(txy[0]), Screen.height - float.Parse(txy[1])));
+      }
       case "decalfree":
       {
         // decalfree <x> <y> [move]: place a decal (or move the picked one) where the screen point (from the top left, as

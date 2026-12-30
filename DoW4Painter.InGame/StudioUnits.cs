@@ -132,7 +132,7 @@ internal static class Units
       var mesh = new Mesh();
       try
       {
-        smr.BakeMesh(mesh, true);
+        smr.BakeMesh(mesh, false);
         // The copy holds the scale already: only its place and turn are left.
         var at = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
         var toModel = model.worldToLocalMatrix * at;

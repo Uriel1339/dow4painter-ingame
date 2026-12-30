@@ -2721,6 +2721,12 @@ internal static partial class Studio
         var side = Mathf.Min(Mathf.Abs(size.x), Mathf.Abs(size.y));
         size = new Vector3(side, side, side);
       }
+      // Another unit's size on a Titan is a speck (God Machines, Dec 30: 40 cm on the Reaver's 35 m, and the Ork walkers
+      // carry the Gorkanaut's places): at least a twelfth of its length, unless the player's own decal gave the size.
+      if (!template.TargetIdentifier.StartsWith(DecalPlace.FreePrefix) && DecalPlace.ModelLength() is var tall && tall > 12f && tall / 12f is var least && Mathf.Min(size.x, size.y) < least)
+      {
+        size *= least / Mathf.Max(0.01f, Mathf.Min(size.x, size.y));
+      }
       return new ArmyPainterSerializedDecalTarget
       {
         TargetIdentifier = id,

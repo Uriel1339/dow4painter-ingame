@@ -353,6 +353,7 @@ internal static partial class Studio
         }
         Mesh? mesh = null;
         var kept = false;
+        var scale = r.transform.lossyScale;
         var smr = r.TryCast<SkinnedMeshRenderer>();
         if (smr != null)
         {
@@ -361,7 +362,8 @@ internal static partial class Studio
             continue;
           }
           mesh = new Mesh();
-          smr.BakeMesh(mesh, true);
+          smr.BakeMesh(mesh, false);   // as large as it's drawn (a Titan stands here smaller than modelled)
+          scale = Vector3.one;
         }
         else if (r.TryCast<MeshRenderer>() != null)
         {
@@ -392,7 +394,7 @@ internal static partial class Studio
         part.layer = r.gameObject.layer;
         part.transform.SetParent(s.Root.transform, false);
         part.transform.SetPositionAndRotation(r.transform.position, r.transform.rotation);
-        part.transform.localScale = smr != null ? Vector3.one : r.transform.lossyScale;
+        part.transform.localScale = scale;
         part.AddComponent(Il2CppType.Of<MeshFilter>()).Cast<MeshFilter>().sharedMesh = mesh;
         var pr = part.AddComponent(Il2CppType.Of<MeshRenderer>()).Cast<MeshRenderer>();
         var mats = r.sharedMaterials;

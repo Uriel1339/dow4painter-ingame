@@ -465,7 +465,9 @@ internal static class Mesh3D
         {
           triFrom = shown;
         }
-        smr.BakeMesh(mesh, true);
+        // As large as it's drawn (false: the scale isn't taken out). Only a way set by hand (dev) works on the unscaled copy.
+        var asDrawn = ScaleMode == "auto";
+        smr.BakeMesh(mesh, !asDrawn);
         source = triFrom != null ? HashCode.Combine(smr.sharedMesh.GetInstanceID(), triFrom.GetInstanceID(), IndexCount(triFrom)) : smr.sharedMesh.GetInstanceID();
         var p = r.transform.position;
         var q = r.transform.rotation;
@@ -476,7 +478,7 @@ internal static class Mesh3D
         // (lossy over local) goes on before the rotation.
         var ls = r.transform.lossyScale;
         var lo = r.transform.localScale;
-        var sc = ScaleFor(r, mesh, pos, rot, new V3(Ratio(ls.x, lo.x), Ratio(ls.y, lo.y), Ratio(ls.z, lo.z)), new V3(ls.x, ls.y, ls.z));
+        var sc = asDrawn ? V3.One : ScaleFor(r, mesh, pos, rot, new V3(Ratio(ls.x, lo.x), Ratio(ls.y, lo.y), Ratio(ls.z, lo.z)), new V3(ls.x, ls.y, ls.z));
         toWorld = (sc - V3.One).LengthSquared() < 1e-6f
           ? v => V3.Transform(new V3(v.x, v.y, v.z), rot) + pos
           : v => V3.Transform(new V3(v.x * sc.X, v.y * sc.Y, v.z * sc.Z), rot) + pos;

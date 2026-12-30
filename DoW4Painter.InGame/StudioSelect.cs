@@ -787,7 +787,7 @@ internal static partial class Studio
         var posed = new Mesh();
         try
         {
-          smr.BakeMesh(posed, true);
+          smr.BakeMesh(posed, false);
           var tr = smr.transform;
           var q = tr.rotation;
           var rot = new System.Numerics.Quaternion(q.x, q.y, q.z, q.w);

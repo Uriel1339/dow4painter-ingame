@@ -349,12 +349,8 @@ internal static partial class Studio
           }
           var posed = new Mesh();
           meshes.Add(posed);
-          smr.BakeMesh(posed, true);
-          var p = smr.transform.position;
-          var q = smr.transform.rotation;
-          var rot = new System.Numerics.Quaternion(q.x, q.y, q.z, q.w);
-          var origin = new V3(p.x, p.y, p.z);
-          var verts = Copy(posed.vertices, v => V3.Transform(v, rot) + origin);
+          smr.BakeMesh(posed, false);
+          var verts = Placed(smr, posed);
           var tris = posed.triangles;
           var uvs = posed.uv;
           // Shadow casters only (Rem-Forge's fallback hides the original body this way) are not on screen.
@@ -461,6 +457,93 @@ internal static partial class Studio
       }
     }
 
+    /// <summary>Dev bridge "decaltwins x y": which meshes the ray through a screen point meets, and which triangles of the
+    /// nearest one share the hit's place in the texture. The game bakes decals through a texture of positions (one point
+    /// of the model per texel, the last triangle drawn there): on the others a decal can't show.</summary>
+    internal static string Twins(Vector2 screen)
+    {
+      if (Cam is not { } cam || Model is not { } model)
+      {
+        return "no model";
+      }
+      var ray = cam.ScreenPointToRay(new Vector3(screen.x, screen.y, 0));
+      var o = new V3(ray.origin.x, ray.origin.y, ray.origin.z);
+      var d = V3.Normalize(new V3(ray.direction.x, ray.direction.y, ray.direction.z));
+      var lines = new List<string> { $"ray from {ray.origin} along {ray.direction}" };
+      (SkinnedMeshRenderer R, int Tri, float U, float V, float T)? best = null;
+      foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
+      {
+        var smr = c.Cast<SkinnedMeshRenderer>();
+        if (!smr.enabled || !smr.gameObject.activeInHierarchy || smr.sharedMesh == null)
+        {
+          continue;
+        }
+        var posed = new Mesh();
+        smr.BakeMesh(posed, false);
+        var verts = Placed(smr, posed);
+        var tris = posed.triangles;
+        V3 lo = new(float.MaxValue), hi = new(float.MinValue);
+        foreach (var v in verts)
+        {
+          lo = V3.Min(lo, v);
+          hi = V3.Max(hi, v);
+        }
+        var hits = 0;
+        var near = float.MaxValue;
+        for (var i = 0; i + 2 < tris.Length; i += 3)
+        {
+          if (!Ray3(o, d, verts[tris[i]], verts[tris[i + 1]], verts[tris[i + 2]], out var t, out var u, out var v))
+          {
+            continue;
+          }
+          hits++;
+          near = Math.Min(near, t);
+          if (best is not { } b || t < b.T)
+          {
+            best = (smr, i, u, v, t);
+          }
+        }
+        lines.Add($"{smr.name} {smr.sharedMesh.name}: {verts.Length} verts, {tris.Length / 3} triangles, submeshes {smr.sharedMesh.subMeshCount}, posed {lo} .. {hi}, renderer {smr.bounds.min} .. {smr.bounds.max}, {hits} hits{(hits > 0 ? $", nearest {near:0.00}" : "")}, shadows {smr.shadowCastingMode}");
+        UnityEngine.Object.Destroy(posed);
+      }
+      if (best is not { } on)
+      {
+        return string.Join("\n", lines);
+      }
+      var bind = BakeBindPose(on.R);
+      var bv = Copy(bind.vertices, v => v);
+      var bt = bind.triangles;
+      var uvs = bind.uv;
+      Vector2 Uv(int i, float u, float v) => uvs[bt[i]] * (1 - u - v) + uvs[bt[i + 1]] * u + uvs[bt[i + 2]] * v;
+      V3 At(int i, float u, float v) => bv[bt[i]] * (1 - u - v) + bv[bt[i + 1]] * u + bv[bt[i + 2]] * v;
+      var hit = Uv(on.Tri, on.U, on.V);
+      var texel = new Vector2(hit.x - Mathf.Floor(hit.x), hit.y - Mathf.Floor(hit.y));
+      lines.Add($"hit {on.R.name} triangle {on.Tri / 3} uv {hit.x:0.0000},{hit.y:0.0000} at {At(on.Tri, on.U, on.V)}");
+      var twins = 0;
+      for (var i = 0; i + 2 < bt.Length; i += 3)
+      {
+        Vector2 a = uvs[bt[i]], e1 = uvs[bt[i + 1]] - a, e2 = uvs[bt[i + 2]] - a, w = texel - a;
+        var det = e1.x * e2.y - e1.y * e2.x;
+        if (Mathf.Abs(det) < 1e-14f)
+        {
+          continue;
+        }
+        float u = (w.x * e2.y - w.y * e2.x) / det, v = (e1.x * w.y - e1.y * w.x) / det;
+        if (u < 0 || v < 0 || u + v > 1)
+        {
+          continue;
+        }
+        twins++;
+        if (twins <= 12)
+        {
+          lines.Add($"  triangle {i / 3} covers it: {At(i, u, v)}, {(det > 0 ? "same way" : "mirrored")}{(i == on.Tri ? " (the hit)" : "")}");
+        }
+      }
+      lines.Add($"{twins} triangle(s) on that texel (the last one gets the decal)");
+      UnityEngine.Object.Destroy(bind);
+      return string.Join("\n", lines);
+    }
+
     /// <summary>The nearest distance along the ray to the posed unit's skinned meshes (shadow-only ones left out);
     /// infinity when the ray misses.</summary>
     internal static float BodyDistance(V3 o, V3 d)
@@ -482,12 +565,8 @@ internal static partial class Studio
         var posed = new Mesh();
         try
         {
-          smr.BakeMesh(posed, true);
-          var p = smr.transform.position;
-          var q = smr.transform.rotation;
-          var rot = new System.Numerics.Quaternion(q.x, q.y, q.z, q.w);
-          var origin = new V3(p.x, p.y, p.z);
-          var verts = Copy(posed.vertices, v => V3.Transform(v, rot) + origin);
+          smr.BakeMesh(posed, false);
+          var verts = Placed(smr, posed);
           var tris = posed.triangles;
           for (var i = 0; i + 2 < tris.Length; i += 3)
           {
@@ -671,7 +750,7 @@ internal static partial class Studio
         // The game drops it with everything else it doesn't know when a battle ends.
         _posed = new Mesh { hideFlags = HideFlags.HideAndDontSave };
       }
-      _spotOn.BakeMesh(_posed, true);
+      _spotOn.BakeMesh(_posed, false);
       var verts = _posed.vertices;
       var tris = _posed.triangles;
       if (_spotTri + 2 >= tris.Length)
@@ -681,13 +760,24 @@ internal static partial class Studio
       var local = verts[tris[_spotTri]] * (1 - _spotU - _spotV) + verts[tris[_spotTri + 1]] * _spotU + verts[tris[_spotTri + 2]] * _spotV;
       var tr = _spotOn.transform;
       var world = tr.rotation * local + tr.position;
+      var drawn = tr.lossyScale.x;
       if (Binds.TryGetValue(_spotOn.Pointer, out var bind) && _spotTri + 2 < bind.Tris.Length)
       {
+        // How large the model's metre is drawn: the unit's scale, and on God Machines' Mega Stompa and Gargant their
+        // bones' too (modelled larger than they stand). From the triangle under the decal.
+        V3 ba = bind.Verts[bind.Tris[_spotTri]], bb = bind.Verts[bind.Tris[_spotTri + 1]], bc = bind.Verts[bind.Tris[_spotTri + 2]];
+        var made = V3.Distance(ba, bb) + V3.Distance(bb, bc) + V3.Distance(bc, ba);
+        Vector3 pa = verts[tris[_spotTri]], pb = verts[tris[_spotTri + 1]], pc = verts[tris[_spotTri + 2]];
+        var now = Vector3.Distance(pa, pb) + Vector3.Distance(pb, pc) + Vector3.Distance(pc, pa);
+        if (made > 1e-5f && now > 1e-5f && Mathf.Abs(now / made / Mathf.Max(1e-4f, drawn) - 1f) > 0.1f)
+        {
+          drawn = now / made;
+        }
         var pose = Posed(verts[tris[_spotTri]], verts[tris[_spotTri + 1]], verts[tris[_spotTri + 2]],
           bind.Verts[bind.Tris[_spotTri]], bind.Verts[bind.Tris[_spotTri + 1]], bind.Verts[bind.Tris[_spotTri + 2]]);
-        Frame = (world, tr.rotation * pose * t.Rotation, Mathf.Max(1e-4f, tr.lossyScale.x));
+        Frame = (world, tr.rotation * pose * t.Rotation, Mathf.Max(1e-4f, drawn));
       }
-      var radius = 0.5f * Mathf.Max(Mathf.Abs(t.Scale.x), Mathf.Abs(t.Scale.y), 0.02f) * tr.lossyScale.x;
+      var radius = 0.5f * Mathf.Max(Mathf.Abs(t.Scale.x), Mathf.Abs(t.Scale.y), 0.02f) * drawn;
       var a = cam.WorldToScreenPoint(world);
       if (a.z <= 0)
       {
@@ -1287,7 +1377,7 @@ internal static partial class Studio
       }
       var bones = smr.bones;
       var binds = smr.sharedMesh.bindposes;
-      var saved = new List<(Transform T, Vector3 P, Quaternion R)>();
+      var saved = new List<(Transform T, Vector3 P, Quaternion R, Vector3 S)>();
       var order = new List<(Transform T, Matrix4x4 W, int Depth)>();
       var root = smr.transform.localToWorldMatrix;
       for (var i = 0; bones != null && i < bones.Length && i < binds.Length; i++)
@@ -1302,7 +1392,7 @@ internal static partial class Studio
         {
           depth++;
         }
-        saved.Add((b, b.localPosition, b.localRotation));
+        saved.Add((b, b.localPosition, b.localRotation, b.localScale));
         order.Add((b, root * binds[i].inverse, depth));
       }
       order.Sort((x, y) => x.Depth.CompareTo(y.Depth));
@@ -1310,19 +1400,31 @@ internal static partial class Studio
       {
         var at = w.GetColumn(3);
         t.SetPositionAndRotation(new Vector3(at.x, at.y, at.z), w.rotation);
+        // Bones with a scale of their own (Mega Stompa, Gargant): the bind pose's.
+        var want = w.lossyScale;
+        var has = t.lossyScale;
+        if (Mathf.Abs(want.x - has.x) > 1e-3f * Mathf.Abs(has.x) || Mathf.Abs(want.y - has.y) > 1e-3f * Mathf.Abs(has.y) || Mathf.Abs(want.z - has.z) > 1e-3f * Mathf.Abs(has.z))
+        {
+          var l = t.localScale;
+          static float To(float l, float want, float has) => Mathf.Abs(has) > 1e-6f ? l * want / has : l;
+          t.localScale = new Vector3(To(l.x, want.x, has.x), To(l.y, want.y, has.y), To(l.z, want.z, has.z));
+        }
       }
       var mesh = new Mesh();
       smr.BakeMesh(mesh, true);
-      foreach (var (t, p, r) in saved)
+      foreach (var (t, p, r, k) in saved)
       {
         t.localPosition = p;
         t.localRotation = r;
+        if (t.localScale != k)
+        {
+          t.localScale = k;
+        }
       }
-      // The bake carries the renderer's scale; the mesh as modelled has none. A shrunk unit (God Machines' Titans in the
-      // Painter: Warlord a quarter, Reaver 38 %, Warhound 70 %) put new decals that much nearer the model's origin, below
-      // the click (Dec 16 test).
+      // The mesh as modelled has no scale. God Machines shrinks its Titans in the Painter (Warlord a quarter, Reaver 38 %,
+      // Warhound 70 %): the bake carried that on Dec 16 and doesn't on Dec 30 (their 0.2.2), so it is measured.
       var s = smr.transform.lossyScale;
-      if (Mathf.Abs(s.x - 1f) > 1e-4f || Mathf.Abs(s.y - 1f) > 1e-4f || Mathf.Abs(s.z - 1f) > 1e-4f)
+      if (!Unit(s) && Nearest(Size(mesh.vertices, Quaternion.identity), smr.sharedMesh.bounds.size.magnitude, new[] { Vector3.one, s }) != Vector3.one)
       {
         var inv = new Vector3(Mathf.Abs(s.x) > 1e-6f ? 1f / s.x : 1f, Mathf.Abs(s.y) > 1e-6f ? 1f / s.y : 1f, Mathf.Abs(s.z) > 1e-6f ? 1f / s.z : 1f);
         var verts = mesh.vertices;
@@ -1333,6 +1435,69 @@ internal static partial class Studio
         mesh.vertices = verts;
       }
       return mesh;
+    }
+
+    static bool Unit(Vector3 s) => Mathf.Abs(s.x - 1f) < 1e-4f && Mathf.Abs(s.y - 1f) < 1e-4f && Mathf.Abs(s.z - 1f) < 1e-4f;
+
+    static Vector3 Size(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3> verts, Quaternion turn)
+    {
+      var rot = new System.Numerics.Quaternion(turn.x, turn.y, turn.z, turn.w);
+      V3 lo = new(float.MaxValue), hi = new(float.MinValue);
+      foreach (var v in Copy(verts, v => V3.Transform(v, rot)))
+      {
+        lo = V3.Min(lo, v);
+        hi = V3.Max(hi, v);
+      }
+      return verts.Length == 0 ? Vector3.zero : new Vector3(hi.X - lo.X, hi.Y - lo.Y, hi.Z - lo.Z);
+    }
+
+    /// <summary>Which of the scales a bake of this size holds already, next to the model's own length.</summary>
+    static Vector3 Nearest(Vector3 size, float wanted, Vector3[] ways)
+    {
+      var best = ways[0];
+      var off = float.MaxValue;
+      foreach (var w in ways)
+      {
+        var len = Vector3.Scale(size, new Vector3(1f / Mathf.Max(1e-6f, Mathf.Abs(w.x)), 1f / Mathf.Max(1e-6f, Mathf.Abs(w.y)), 1f / Mathf.Max(1e-6f, Mathf.Abs(w.z)))).magnitude;
+        var d = Mathf.Abs(Mathf.Log(Mathf.Max(1e-6f, len) / Mathf.Max(1e-6f, wanted)));
+        if (d < off - 1e-3f)
+        {
+          off = d;
+          best = w;
+        }
+      }
+      return best;
+    }
+
+    /// <summary>The longest side of the unit on show as modelled, the space decals are sized in; 0 when there is none.</summary>
+    internal static float ModelLength()
+    {
+      Vector3 lo = Vector3.one * float.MaxValue, hi = Vector3.one * float.MinValue;
+      if (Model is { } model)
+      {
+        foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
+        {
+          var smr = c.Cast<SkinnedMeshRenderer>();
+          if (smr.enabled && smr.sharedMesh is { } mesh)
+          {
+            lo = Vector3.Min(lo, mesh.bounds.min);
+            hi = Vector3.Max(hi, mesh.bounds.max);
+          }
+        }
+      }
+      return hi.x > lo.x ? Mathf.Max(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z) : 0f;
+    }
+
+    /// <summary>A posed copy's vertices where they are drawn. The copy is made without taking the scale out (BakeMesh with
+    /// false): with true it comes as large as modelled, and a shrunk unit (God Machines' Titans) was hit somewhere else
+    /// than it's drawn (Dec 30).</summary>
+    static V3[] Placed(SkinnedMeshRenderer smr, Mesh posed)
+    {
+      var p = smr.transform.position;
+      var q = smr.transform.rotation;
+      var rot = new System.Numerics.Quaternion(q.x, q.y, q.z, q.w);
+      var origin = new V3(p.x, p.y, p.z);
+      return Copy(posed.vertices, v => V3.Transform(v, rot) + origin);
     }
 
     /// <summary>Möller-Trumbore: the ray's distance to the triangle and the hit's barycentric u, v (weights of b and c).</summary>
