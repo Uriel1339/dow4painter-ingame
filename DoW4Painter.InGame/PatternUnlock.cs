@@ -1,3 +1,4 @@
+using Assets.Code.ArmyPainter.Serialization;
 using Assets.Code.UI.com.kingart.dow.ui.ViewModels;
 using Assets.Code.UI.Ingame.Config;
 using HarmonyLib;
@@ -41,6 +42,30 @@ internal static class PatternUnlock
     }
     Plugin.Logger.LogInfo($"Pattern surface: {_patterns} pattern textures in the game ({string.Join(", ", names.Distinct().Take(20))})");
     return _patterns;
+  }
+
+  /// <summary>Before the picker lists its tiles: the mod's patterns in the library it reads (SW.RC, Dec 29: "where are my
+  /// other patterns?"). A library loaded since the last surface type list had only the game's four when the first style
+  /// opened was a Pattern style already.</summary>
+  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterPatternPickerProperty), nameof(ArmyPainterPatternPickerProperty.SetArmyPainterMaterial))]
+  static void BeforePicker(ArmyPainterMaterial material, ArmyPainterResourceLibrary resourceLibrary)
+  {
+    if (!Plugin.Cfg.PatternSurface.Value)
+    {
+      return;
+    }
+    try
+    {
+      if (resourceLibrary != null)
+      {
+        PatternLibrary.Add(resourceLibrary);
+      }
+      PatternLibrary.Ensure(material?.PatternData?.Pattern);
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning("Pattern list: " + e.Message);
+    }
   }
 
   /// <summary>The pattern picker, for PatternTiles to label its tiles.</summary>

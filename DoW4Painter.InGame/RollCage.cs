@@ -352,6 +352,12 @@ internal static class RollCage
     {
       return;
     }
+    if (Driver.BattleLoads)
+    {
+      Tracked[ctrl.Pointer] = ctrl;
+      _nextBattle = 0f;
+      return;
+    }
     string? scheme = null;
     var known = false;
     string? SchemeOnce()
@@ -403,12 +409,15 @@ internal static class RollCage
     _swaps++;
   }
 
-  /// <summary>One renderer: true when it shows a Warsuit or Sentinel mesh (the game's or a copy).</summary>
+  internal static bool IsCopy(Mesh m) => ByCopy.ContainsKey(m.GetInstanceID());
+
+  /// <summary>One renderer: true when it shows a Warsuit or Sentinel mesh (the game's or a copy). With see-through parts
+  /// (SeeThrough) the mesh behind that copy counts; it is split again after a swap here.</summary>
   static bool Swap(Renderer r, Func<string?> scheme)
   {
     try
     {
-      var mesh = MeshOf(r);
+      var mesh = SeeThrough.SourceOf(MeshOf(r));
       if (mesh == null)
       {
         return false;
@@ -443,7 +452,7 @@ internal static class RollCage
   /// <summary>The game mesh's original back on a renderer showing a copy.</summary>
   static void Restore(Renderer? r)
   {
-    if (r == null || r.WasCollected || MeshOf(r) is not { } mesh)
+    if (r == null || r.WasCollected || SeeThrough.SourceOf(MeshOf(r)) is not { } mesh)
     {
       return;
     }

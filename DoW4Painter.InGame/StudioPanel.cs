@@ -90,13 +90,17 @@ internal static class StudioPanel
   static TextMeshProUGUI? _sceneLabel;
   static TextMeshProUGUI? _decalLabel;
   static Slider? _patternSizeSlider;
+  static Slider? _seeSlider;
+  static TextMeshProUGUI? _seeLabel, _seeScopeLabel;
+  static int _seeWanted = -1;
+  static float _seeAt;
   static TextMeshProUGUI? _patternSizeLabel;
   static TextMeshProUGUI? _decalToggleLabel;
   static TextMeshProUGUI? _decalResetLabel, _decalMoveLabel, _decalPlaceLabel, _decalSymbolLabel, _decalHint;
   static Image? _decalSymbol;
   static readonly TextMeshProUGUI?[] _decalHideLabels = new TextMeshProUGUI?[4];
   static TextMeshProUGUI? _baseArmyLabel;
-  static TextMeshProUGUI? _decalUndoLabel, _decalRingLabel, _decalTileLabel, _decalSizeLabel, _decalLayerLabel, _decalFinishLabel, _decalSeeLabel, _animeLabel, _animeComicLabel, _animeRimLabel, _animeScopeLabel;
+  static TextMeshProUGUI? _decalUndoLabel, _decalRingLabel, _decalArrowsLabel, _decalTileLabel, _decalSizeLabel, _decalLayerLabel, _decalFinishLabel, _decalSeeLabel, _animeLabel, _animeComicLabel, _animeRimLabel, _animeScopeLabel;
   static TextMeshProUGUI? _backgroundLabel, _lampLabel, _lampColourLabel, _painterLightsLabel;
   static TextMeshProUGUI? _armyTypeLabel;
   static TextMeshProUGUI? _symbolArmyLabel, _decalCopyLabel, _pasteModeLabel;
@@ -354,6 +358,7 @@ internal static class StudioPanel
     _ringImage.sprite = RingSprite();
     _ringImage.raycastTarget = false;
     _ring.gameObject.SetActive(false);
+    DecalGizmo.Build(_root.transform.Cast<RectTransform>());
     // The style label at the cursor (StyleTools): a swatch and the style's name, surface, source and part count.
     _tip = Node("StyleTip", _root.transform);
     _tip.anchorMin = Vector2.zero;
@@ -864,7 +869,11 @@ internal static class StudioPanel
     var newRow = Row(decals, 30);
     _decalPlaceLabel = Btn(newRow, "+ New decal", () => Studio.DecalPlace.Arm("add"), 0, Look.Primary).label;
     // Andreas, Dec 10: "we also need a disable decal ring button ... it is unclear how to make it go away".
-    _decalRingLabel = Btn(newRow, "Ring: on", () => Plugin.Cfg.DecalRing.Value = !Plugin.Cfg.DecalRing.Value, 104, Look.Normal).label;
+    _decalRingLabel = Btn(newRow, "Ring: on", () => Plugin.Cfg.DecalRing.Value = !Plugin.Cfg.DecalRing.Value, 74, Look.Normal).label;
+    // The handles to move, tilt and stretch the decal on the model (DblArchangel and Dan, Dec 28).
+    var arrows = Btn(newRow, "Arrows: on", () => Plugin.Cfg.DecalArrows.Value = !Plugin.Cfg.DecalArrows.Value, 88, Look.Normal);
+    _decalArrowsLabel = arrows.label;
+    Tip(arrows.img, "Handles on the picked decal: drag a square to move it,\na bar to tilt it, a tip to stretch it, and the dot on the ring to turn it.");
     // What the last click on a decal button or the model did: the panel's own line is far below, off screen (DblArchangel,
     // Dec 27: "nothing happens").
     _decalSaid = Label(decals, "", 13, TextColor, TextAlignmentOptions.Center);
@@ -913,21 +922,50 @@ internal static class StudioPanel
     Flex(_armyTypeLabel.gameObject, true);
     Btn(armyRow, ">", () => Studio.Decals.ArmyPickBy(1), 30, Look.Normal);
     var armyAdd = Row(decals, 26);
-    Btn(armyAdd, "Add this army decal type to all units", () => Say(Studio.Decals.AddArmyType()), 0, Look.Normal);
+    Btn(armyAdd, "Add to every unit with a place for it", () => SayDecal(Studio.Decals.AddArmyType()), 0, Look.Normal);
     var copyAll = Row(decals, 28);
-    Btn(copyAll, "Copy the picked decal to all units", () => Say(Studio.Decals.CopyToAllUnits()), 0, Look.Normal);
-    var decalMove = Row(decals, 26);
+    Btn(copyAll, "Copy the picked decal to all units", () => SayDecal(Studio.Decals.CopyToAllUnits()), 0, Look.Normal);
+    // The arrows and the ring do all of this with the mouse; the buttons, for exact steps, sit in a closed group (Dan's notes,
+    // Andreas, Dec 29). Hide stays out: it shows the unit with and without the decal.
+    var fineRow = Row(decals, 26);
+    _decalToggleLabel = Btn(fineRow, "Hide", () => Studio.Decals.Act(Studio.Decals.Toggle), 90, Look.Normal).label;
+    const string FineTuning = "Fine tuning";
+    var fineOpen = Names(Plugin.Cfg.StudioOpenSections.Value).Contains(FineTuning);
+    TextMeshProUGUI? fineLabel = null;
+    RectTransform? fine = null;
+    var fineBtn = Btn(fineRow, FineTuning + (fineOpen ? " –" : " +"), () =>
+    {
+      var now = !fine!.gameObject.activeSelf;
+      fine.gameObject.SetActive(now);
+      fineLabel!.text = FineTuning + (now ? " –" : " +");
+      var open = Names(Plugin.Cfg.StudioOpenSections.Value);
+      if (now)
+      {
+        open.Add(FineTuning);
+      }
+      else
+      {
+        open.Remove(FineTuning);
+      }
+      Plugin.Cfg.StudioOpenSections.Value = string.Join(",", open);
+      FitScroll();
+    }, 0, Look.Normal);
+    fineLabel = fineBtn.label;
+    Tip(fineBtn.img, "Move, size, turn, flip, in and out in exact steps.\nThe arrows and the ring on the decal do the same with the mouse.");
+    fine = Column(decals, FineTuning);
+    fine.gameObject.SetActive(fineOpen);
+    var decalMove = Row(fine, 26);
     Btn(decalMove, "Left", () => Studio.Decals.Nudge(Vector2.left), 0, Look.Normal);
     Btn(decalMove, "Up", () => Studio.Decals.Nudge(Vector2.up), 0, Look.Normal);
     Btn(decalMove, "Down", () => Studio.Decals.Nudge(Vector2.down), 0, Look.Normal);
     Btn(decalMove, "Right", () => Studio.Decals.Nudge(Vector2.right), 0, Look.Normal);
-    var decalSize = Row(decals, 26);
+    var decalSize = Row(fine, 26);
     Btn(decalSize, "Smaller", () => Studio.Decals.Act(i => Studio.Decals.Resize(i, 1 / Studio.Decals.SizeStep)), 0, Look.Normal);
     Btn(decalSize, "Bigger", () => Studio.Decals.Act(i => Studio.Decals.Resize(i, Studio.Decals.SizeStep)), 0, Look.Normal);
     Btn(decalSize, "-5°", () => Studio.Decals.Act(i => Studio.Decals.Turn(i, -Studio.Decals.TurnStep)), 40, Look.Normal);
     Btn(decalSize, "+5°", () => Studio.Decals.Act(i => Studio.Decals.Turn(i, Studio.Decals.TurnStep)), 40, Look.Normal);
     // Flip in place (Andreas, Dec 18): one click mirrors the symbol where it is.
-    var decalFlip = Row(decals, 26);
+    var decalFlip = Row(fine, 26);
     var flipX = Btn(decalFlip, "Flip left-right", () => Say(Studio.Decals.Flip(true)), 0, Look.Normal);
     Tip(flipX.img, "Mirror the picked decal where it is:\nleft and right swap. Click again to undo.");
     var flipY = Btn(decalFlip, "Flip upside down", () => Say(Studio.Decals.Flip(false)), 0, Look.Normal);
@@ -947,10 +985,9 @@ internal static class StudioPanel
     Tip(linkedAdd.img, "Click the model to add a copy of the picked decal\nthat shares its symbol and colours (recolour one, both change).");
     var copyAdd = Btn(decalCopyAdd, "Add a copy", () => Studio.DecalPlace.Arm("copy"), 0, Look.Normal);
     Tip(copyAdd.img, "Click the model to add a copy of the picked decal\nwith colours of its own.");
-    var decalShow = Row(decals, 26);
-    Btn(decalShow, "In", () => Studio.Decals.Sink(1), 0, Look.Normal);
-    Btn(decalShow, "Out", () => Studio.Decals.Sink(-1), 0, Look.Normal);
-    _decalToggleLabel = Btn(decalShow, "Hide", () => Studio.Decals.Act(Studio.Decals.Toggle), 0, Look.Normal).label;
+    var decalDeep = Row(fine, 26);
+    Btn(decalDeep, "In", () => Studio.Decals.Sink(1), 0, Look.Normal);
+    Btn(decalDeep, "Out", () => Studio.Decals.Sink(-1), 0, Look.Normal);
     // Width and height alone (a square into a long stripe).
     var decalStretch = Row(decals, 26);
     Btn(decalStretch, "-", () => Studio.Decals.StretchBy(-1, 0), 26, Look.Normal);
@@ -1029,6 +1066,33 @@ internal static class StudioPanel
     _decalHint = Label(decals, "", 12, Muted);
     _decalHint.enableWordWrapping = true;
     Height(_decalHint.gameObject, 74);
+
+    // See-through parts (Andreas, Dec 29: "bake in the per piece opacity select"; SeeThrough).
+    Line(body);
+    var see = Section(body, "See-through", false);
+    var seeScope = Row(see, 26);
+    _seeScopeLabel = Btn(seeScope, SeeThrough.ScopeText, SeeThrough.NextScope, 0, Look.Normal).label;
+    var seeRow = Row(see, 20);
+    _seeSlider = Slide(seeRow, f =>
+    {
+      if (!_settingTuners)
+      {
+        _seeWanted = Mathf.RoundToInt(f * 20f) * 5;
+        _seeAt = Time.unscaledTime + 0.15f;
+      }
+    });
+    _seeLabel = Label(see, "", 12, TextColor, TextAlignmentOptions.Center);
+    Height(_seeLabel.gameObject, 18);
+    var seeButtons = Row(see, 24);
+    foreach (var (label, percent) in new[] { ("Gone", 0), ("25 %", 25), ("50 %", 50), ("75 %", 75), ("Solid", 100) })
+    {
+      Btn(seeButtons, label, () => Say(SeeThrough.Set(percent)), 0, Look.Normal);
+    }
+    var seeClear = Row(see, 24);
+    Btn(seeClear, "Everything in this scheme solid", () => Say(SeeThrough.Clear()), 0, Look.Normal);
+    var seeHint = Label(see, "Pick parts on the model, then an opacity. Saved with the scheme, also in battles on your screen.", 11, Muted);
+    seeHint.enableWordWrapping = true;
+    Height(seeHint.gameObject, 34);
 
     // Adjust all styles (StyleTools.SchemeAdjust, Dec 11): dirt, gloss, metallic and glow on every style at once.
     Line(body);
@@ -1216,6 +1280,8 @@ internal static class StudioPanel
 
   static (Vector2 At, float Radius)? _mark;
 
+  internal static float UnitsPerPixel => Tall / Mathf.Max(1, Screen.height);
+
   /// <summary>Every frame: a gold ring over the picked decal while the Decals section is open (the model is re-read every
   /// third frame).</summary>
   internal static void Mark()
@@ -1228,13 +1294,14 @@ internal static class StudioPanel
     // While the Decals section is open, and a moment after a slot is picked in the Painter's own decal list. Not while
     // it's switched off, nor while the freehand brush is on (a stroke starting on the ring would drag the decal).
     var on = _open && _root != null && _root.activeSelf && _decalsSection != null && t != null
-      && Plugin.Cfg.DecalRing.Value && !Studio.DecalShare.Freehand.BrushOn
+      && (Plugin.Cfg.DecalRing.Value || Plugin.Cfg.DecalArrows.Value) && !Studio.DecalShare.Freehand.BrushOn
       && (_decalsSection.activeInHierarchy || Time.unscaledTime - Studio.DecalStore.SlotPickedAt < 3f)
       && Studio.Decals.Blocked == "";
     if (!on)
     {
       _mark = null;
       _ring.gameObject.SetActive(false);
+      DecalGizmo.Hide();
       return;
     }
     if (_mark == null || Time.frameCount % 3 == 0)
@@ -1244,13 +1311,23 @@ internal static class StudioPanel
     if (_mark is not { } m)
     {
       _ring.gameObject.SetActive(false);
+      DecalGizmo.Hide();
       return;
     }
-    var k = Tall / Mathf.Max(1, Screen.height);
+    var k = UnitsPerPixel;
+    if (Plugin.Cfg.DecalArrows.Value && Studio.DecalPlace.Armed == "")
+    {
+      DecalGizmo.Show(m.At, m.Radius, k);
+    }
+    else
+    {
+      DecalGizmo.Hide();
+    }
     _ring.anchoredPosition = m.At * k;
     var size = Mathf.Max(28f, (m.Radius * 2f + 12f) * k);
     _ring.sizeDelta = new Vector2(size, size);
-    _ringImage.color = Studio.DecalPlace.Hovering ? Color.white : new Color(Gold.r, Gold.g, Gold.b, 0.7f + 0.3f * Mathf.Sin(Time.unscaledTime * 4f));
+    // With the ring off and the arrows on it's a faint circle under the arrows' turning dot.
+    _ringImage.color = !Plugin.Cfg.DecalRing.Value ? new Color(1f, 1f, 1f, 0.3f) : Studio.DecalPlace.Hovering ? Color.white : new Color(Gold.r, Gold.g, Gold.b, 0.7f + 0.3f * Mathf.Sin(Time.unscaledTime * 4f));
     _ring.gameObject.SetActive(true);
   }
 
@@ -1977,6 +2054,7 @@ internal static class StudioPanel
     _decalCopyLabel!.text = Studio.Decals.CopyText;
     var undos = Studio.History.On ? Studio.History.UndoCount : Studio.Decals.UndoCount;
     _decalUndoLabel!.text = undos > 0 ? $"Undo {undos}" : "Undo";
+    _decalArrowsLabel!.text = Plugin.Cfg.DecalArrows.Value ? "Arrows: on" : "Arrows: off";
     _decalRingLabel!.text = Plugin.Cfg.DecalRing.Value ? "Ring: on" : "Ring: off";
     _decalTileLabel!.text = Studio.Decals.TilingText;
     _decalFinishLabel!.text = Studio.DecalFinish.Text;
@@ -2002,6 +2080,21 @@ internal static class StudioPanel
     _decalMoveLabel.color = Studio.DecalPlace.Armed == "move" ? Gold : TextColor;
     PatternSize.Tick();
     _patternSizeLabel!.text = PatternSize.Text;
+    if (_seeWanted >= 0 && Time.unscaledTime >= _seeAt)
+    {
+      // The slider's last place, once it rests for a moment: each opacity splits the unit's mesh again.
+      var wanted = _seeWanted;
+      _seeWanted = -1;
+      Say(SeeThrough.Set(wanted));
+    }
+    _seeScopeLabel!.text = SeeThrough.ScopeText;
+    _seeLabel!.text = _seeWanted >= 0 ? $"Opacity {_seeWanted} %" : SeeThrough.Line;
+    if (_seeWanted < 0)
+    {
+      _settingTuners = true;
+      _seeSlider!.SetValueWithoutNotify((SeeThrough.Percent ?? 50) / 100f);
+      _settingTuners = false;
+    }
     _settingTuners = true;
     _patternSizeSlider!.SetValueWithoutNotify(PatternSize.Position);
     _settingTuners = false;

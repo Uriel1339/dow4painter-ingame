@@ -190,6 +190,13 @@ internal static partial class Studio
 
     static void Drag(bool left, Vector2 at)
     {
+      // The arrows' handles come before the ring (DecalGizmo).
+      if (!_dragging && DecalGizmo.Pointer(left, left && !_down, at))
+      {
+        Hovering = false;
+        StudioPanel.ShowDecalBlocker(true);
+        return;
+      }
       var can = Decals.Blocked == "" && StudioPanel.OverPickedDecal(at);
       if (_dragging)
       {
@@ -566,12 +573,77 @@ internal static partial class Studio
     static readonly Dictionary<IntPtr, (V3[] Verts, int[] Tris)> Binds = new();
     static Mesh? _posed;
 
+    /// <summary>The picked decal on the posed model, for the arrows: the point of the surface under it, its rotation in the world
+    /// and the model's scale. Set with the marker.</summary>
+    internal static (Vector3 At, Quaternion Facing, float Scale)? Frame { get; private set; }
+
+    internal static Camera? Eye => Cam;
+
+    /// <summary>The camera sees the decal from behind.</summary>
+    internal static bool Behind => Frame is { } f && Cam is { } cam && Vector3.Dot(f.Facing * Vector3.forward, f.At - cam.transform.position) < 0;
+
+    /// <summary>Which way on screen the side facing the camera goes when the decal turns round one of its own axes.</summary>
+    internal static Vector2 Roll(Vector3 axis)
+    {
+      if (Frame is not { } f || Cam is not { } cam)
+      {
+        return Vector2.zero;
+      }
+      var q = (cam.transform.position - f.At).normalized;
+      var by = Quaternion.AngleAxis(1f, f.Facing * axis) * q - q;
+      return new Vector2(Vector3.Dot(by, cam.transform.right), Vector3.Dot(by, cam.transform.up)) * 57.3f;
+    }
+
+    /// <summary>How the triangle under the decal lies in the pose against the mesh as modelled.</summary>
+    static Quaternion Posed(Vector3 a, Vector3 b, Vector3 c, V3 a0, V3 b0, V3 c0)
+    {
+      static Quaternion Of(Vector3 along, Vector3 other) => Vector3.Cross(along, other) is { sqrMagnitude: > 1e-16f } n ? Quaternion.LookRotation(n.normalized, along.normalized) : Quaternion.identity;
+      static Vector3 U(V3 v) => new(v.X, v.Y, v.Z);
+      return Of((b - a) * 100f, (c - a) * 100f) * Quaternion.Inverse(Of(U(b0 - a0) * 100f, U(c0 - a0) * 100f));
+    }
+
+    /// <summary>The body part under the picked decal, from the mesh's own mask; null when unknown. The outermost surface that faces
+    /// the decal counts, not the nearest: over a knee the nearest is the inside of the greave behind it.</summary>
+    internal static Vector2Int? PartUnder(ArmyPainterSerializedDecalTarget t)
+    {
+      if (Model is not { } model)
+      {
+        return null;
+      }
+      var fw = t.Rotation * Vector3.forward;
+      var dir = V3.Normalize(new V3(fw.x, fw.y, fw.z));
+      var back = 0.1f + 0.25f * Mathf.Max(Mathf.Abs(t.Scale.x), Mathf.Abs(t.Scale.y));
+      var origin = new V3(t.Position.x, t.Position.y, t.Position.z) - dir * back;
+      var best = back * 2f;
+      Vector2Int? part = null;
+      foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
+      {
+        var smr = c.Cast<SkinnedMeshRenderer>();
+        if (!smr.enabled || !smr.gameObject.activeInHierarchy || !Shapes.TryGetValue(smr.Pointer, out var s) || s.Uv.Length != s.V.Length || s.N.Length != s.V.Length)
+        {
+          continue;
+        }
+        for (var i = 0; i + 2 < s.T.Length; i += 3)
+        {
+          int a = s.T[i], b = s.T[i + 1], e = s.T[i + 2];
+          if (Ray3(origin, dir, s.V[a], s.V[b], s.V[e], out var d, out var u, out var v) && d >= 0 && d < best && V3.Dot(s.N[a] + s.N[b] + s.N[e], dir) < 0
+            && Parts.PartAt(s.Uv[a] * (1 - u - v) + s.Uv[b] * u + s.Uv[e] * v, smr.sharedMesh?.name?.Replace(" Instance", "")) is { } hit)
+          {
+            best = d;
+            part = hit;
+          }
+        }
+      }
+      return part;
+    }
+
     /// <summary>The picked decal on screen: centre (screen pixels from the bottom left) and radius in pixels; null when it
     /// can't be found or is behind the camera.</summary>
     internal static (Vector2 At, float Radius)? Marker(ArmyPainterSerializedDecalTarget t)
     {
       var cam = Cam;
       var model = Model;
+      Frame = null;
       if (cam == null || model == null)
       {
         return null;
@@ -594,7 +666,11 @@ internal static partial class Studio
       {
         return null;
       }
-      _posed ??= new Mesh();
+      if (_posed == null || _posed.WasCollected)
+      {
+        // The game drops it with everything else it doesn't know when a battle ends.
+        _posed = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+      }
       _spotOn.BakeMesh(_posed, true);
       var verts = _posed.vertices;
       var tris = _posed.triangles;
@@ -605,6 +681,12 @@ internal static partial class Studio
       var local = verts[tris[_spotTri]] * (1 - _spotU - _spotV) + verts[tris[_spotTri + 1]] * _spotU + verts[tris[_spotTri + 2]] * _spotV;
       var tr = _spotOn.transform;
       var world = tr.rotation * local + tr.position;
+      if (Binds.TryGetValue(_spotOn.Pointer, out var bind) && _spotTri + 2 < bind.Tris.Length)
+      {
+        var pose = Posed(verts[tris[_spotTri]], verts[tris[_spotTri + 1]], verts[tris[_spotTri + 2]],
+          bind.Verts[bind.Tris[_spotTri]], bind.Verts[bind.Tris[_spotTri + 1]], bind.Verts[bind.Tris[_spotTri + 2]]);
+        Frame = (world, tr.rotation * pose * t.Rotation, Mathf.Max(1e-4f, tr.lossyScale.x));
+      }
       var radius = 0.5f * Mathf.Max(Mathf.Abs(t.Scale.x), Mathf.Abs(t.Scale.y), 0.02f) * tr.lossyScale.x;
       var a = cam.WorldToScreenPoint(world);
       if (a.z <= 0)

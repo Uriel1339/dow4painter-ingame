@@ -51,6 +51,7 @@ internal static class Perf
   internal static readonly int BattleAnimeTick = Id("Per frame (In-Game): battle anime look (Battle AnimeLook)");
   internal static readonly int StudioAnimeBattle = Id("Per frame (In-Game): Studio anime look in battles");
   internal static readonly int RollCageTick = Id("Per frame (In-Game): roll cages per scheme (Warsuit, Sentinel; the Painter's unit twice a second and tracked battle units every 2 s while a scheme has one off)");
+  internal static readonly int SeeThroughTick = Id("Per frame (In-Game): see-through parts (the Painter's unit four times a second, battle units once a second, only with a scheme that has some)");
   internal static readonly int Queued = Id("Per frame (In-Game): queued work (site answers, delayed steps)");
   internal static readonly int ScreenCheck = Id("Per frame (In-Game): screen check and Painter panels (twice a second)");
   internal static readonly int PainterTabScan = Id("Per frame (In-Game): Painter tab scan (twice a second, Painter screens only)");

@@ -25,7 +25,7 @@ namespace DoW4Painter.InGame;
 public partial class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.18.4";
+  public const string Version = "0.19.0";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -217,6 +217,15 @@ public partial class Plugin : BasePlugin
     {
       Logger.LogWarning("Roll cage hooks unavailable (the cage goes in the Painter only): " + e.Message);
     }
+    SeeThrough.Start();
+    try
+    {
+      harmony.PatchAll(typeof(SeeThrough));
+    }
+    catch (Exception e)
+    {
+      Logger.LogWarning("See-through hooks unavailable (see-through parts show in the Painter only): " + e.Message);
+    }
     if (Cfg.BuildingColours.Value)
     {
       try
@@ -336,6 +345,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> NoBlur;
   internal readonly ConfigEntry<bool> SharpPatterns;
   internal readonly ConfigEntry<bool> DecalRing;
+  internal readonly ConfigEntry<bool> DecalArrows;
   internal readonly ConfigEntry<bool> DeselectAfterPaint;
   internal readonly ConfigEntry<bool> StructuresOnBattlefield;
 #if DESK
@@ -444,6 +454,7 @@ internal sealed class Settings
     FeatureRiders = c.Bind("Studio features", "Riders", true, "Riders seated on their bikes and mounts in the Painter. Off: the game's own Painter pose.");
     FeatureDropPodDoors = c.Bind("Studio features", "DropPodDoors", true, "The Drop Pod's doors in the Painter (open or closed with the Studio). Off: the game's own model.");
     DeselectAfterPaint = c.Bind("Studio", "DeselectAfterPaint", true, "After a style paints the selected parts, the selection and its highlight clear, so the paint shows. Off: the parts stay selected for the next style.");
+    DecalArrows = c.Bind("Studio", "DecalArrows", true, "Handles on the picked decal while the Studio's Decals section is open: squares move it, bars tilt it, tips stretch it, the dot on the ring turns it (the Arrows button there switches them).");
     DecalRing = c.Bind("Studio", "DecalRing", true, "The gold ring on the picked decal while the Studio's Decals section is open (the Ring button there switches it).");
     CloseUpDetail = c.Bind("Studio", "CloseUpDetail", 1f, D("Texture size of the unit on show in the Painter, times the game's (1 = the game's 4096 x 2048). 2 is an experiment: it bakes at 8192 x 4096 but currently breaks the textures (faceted shading, blotches), so leave it at 1.", new AcceptableValueRange<float>(1f, 2f), Adv));
     // Pixel bleed fixes (research 2026-12-20_pixel-bleed): Painter only, battles and multiplayer keep the game's bake.

@@ -1149,6 +1149,11 @@ internal static class DevBridge
         }
         return Studio.DecalPlace.Marker(dt) is { } mk ? $"picked decal at {mk.At.x:0}, {Screen.height - mk.At.y:0} (radius {mk.Radius:0} px) on {Studio.DecalPlace.SpotInfo}; place {dt.Position} style {dt.DecalStyleIdentifier} mask {dt.BodyPartMask}" : "picked decal not on screen";
       }
+      case "see":
+        return SeeThrough.Dev(arg);
+      case "gizmo":
+        // gizmo: where the picked decal's handles are (from the top left); gizmo <handle> <right> <up>: that one dragged by pixels
+        return DecalGizmo.Dev(arg);
       case "decalfree":
       {
         // decalfree <x> <y> [move]: place a decal (or move the picked one) where the screen point (from the top left, as

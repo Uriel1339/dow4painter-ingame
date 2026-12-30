@@ -35,6 +35,25 @@ internal class Driver : MonoBehaviour
 
   /// <summary>The Army Painter is open (for code outside the driver).</summary>
   internal static bool PainterOpen => Instance != null && Instance._painterOpen;
+
+  static int _loadFrame = -1;
+  static bool _loads;
+
+  /// <summary>A battle is loading. Reading a mesh back from the graphics card then can wait forever (Dec 29: a skirmish with
+  /// see-through parts hung in GraphicsBuffer.GetData), so battle meshes are only changed once it runs.</summary>
+  internal static bool BattleLoads
+  {
+    get
+    {
+      if (_loadFrame != Time.frameCount)
+      {
+        _loadFrame = Time.frameCount;
+        _loads = SchemeExtras.BattleHook.Manager?.IsLoading == true;
+      }
+      return _loads;
+    }
+  }
+
   string _lastCode = "";
   bool _hotkeyHeld;
   bool _saveHeld;
@@ -108,6 +127,7 @@ internal class Driver : MonoBehaviour
     Timed(Perf.BattleAnimeTick, BattleAnime.Tick);
     Timed(Perf.StudioAnimeBattle, Studio.Anime.BattleFrame);
     Timed(Perf.RollCageTick, RollCage.Tick);
+    Timed(Perf.SeeThroughTick, SeeThrough.Tick);
     var queued = Perf.Begin();
     while (MainQueue.TryDequeue(out var work))
     {

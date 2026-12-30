@@ -129,6 +129,8 @@ internal static class PatternLibrary
     }
   }
 
+  internal static void Add(ArmyPainterResourceLibrary lib) => AddTo(lib);
+
   static void AddTo(ArmyPainterResourceLibrary lib)
   {
     var old = lib._textures;

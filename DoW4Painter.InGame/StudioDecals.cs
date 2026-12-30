@@ -1713,6 +1713,53 @@ internal static partial class Studio
       }
     }
 
+    /// <summary>The arrows (DecalGizmo): the picked decal across (x) and up (y) its own plane, in metres. Over the edge of the part its
+    /// masks keep it goes on with the part under it, as a drag over the model does; a decal fitted to a selection keeps that.</summary>
+    internal static void Slide(float x, float y)
+    {
+      if (Blocked != "" || Changing(Picked) is not { } t)
+      {
+        return;
+      }
+      t.Position += t.Rotation * new Vector3(x, y, 0);
+      DecalPlace.FitDepth(t);
+      if (!KeepsMasks(t) && DecalPlace.PartUnder(t) is { } part && ((int)t.BodyPartMask & 1 << part.x) != 0)
+      {
+        t.BodyPartMask = (MaskFlag32)~(1 << part.x);
+        t.MaterialTypeMask = (MaskFlag32)LightsMask();
+        DecalPlace.FitDepth(t);
+      }
+      Rebake();
+    }
+
+    /// <summary>The arrows' tips: width and height by a factor.</summary>
+    internal static void Stretch(float x, float y)
+    {
+      if (Blocked != "" || Hidden(Picked) || Changing(Picked) is not { } t)
+      {
+        return;
+      }
+      static float To(float now, float by) => Mathf.Sign(now) * Mathf.Clamp(Mathf.Abs(now) * by, 0.01f, 20f);
+      t.Scale = new Vector3(To(t.Scale.x, x), To(t.Scale.y, y), t.Scale.z);
+      DecalPlace.FitDepth(t);
+      Rebake();
+    }
+
+    /// <summary>The arrows' bars and the ring's dot: turned round one of the decal's own axes, about the point of the surface under it.</summary>
+    internal static void TiltBy(Vector3 axis, float degrees)
+    {
+      if (Blocked != "" || Changing(Picked) is not { } t)
+      {
+        return;
+      }
+      var arm = new Vector3(0, 0, DecalPlace.SpotDepth);
+      var spot = t.Position + t.Rotation * arm;
+      t.Rotation = t.Rotation * Quaternion.AngleAxis(degrees, axis);
+      t.Position = spot - t.Rotation * arm;
+      DecalPlace.FitDepth(t);
+      Rebake();
+    }
+
     internal static void Resize(int index, float factor)
     {
       if (!Hidden(index) && Changing(index) is { } t)
@@ -1856,11 +1903,12 @@ internal static partial class Studio
     /// <summary>In and Out: the decal moves along its own facing, into or off the surface (Shift: bigger steps). The offset is
     /// kept per place, and moving, turning or resizing (which centre the projection on the surface again) adds it back
     /// (Dan [RC], Dec 13: "the in and out thing resets when moving").</summary>
-    internal static void Sink(int direction)
+    internal static void Sink(int direction) => SinkBy((Native.KeyHeld(0x10) ? 0.05f : 0.01f) * direction);
+
+    internal static void SinkBy(float step)
     {
       if (Blocked == "" && Changing(Picked) is { } t)
       {
-        var step = (Native.KeyHeld(0x10) ? 0.05f : 0.01f) * direction;
         t.Position += t.Rotation * Vector3.forward * step;
         var (scheme, archetype) = (Working?.Identifier, Scene?._archetype?.Identifier ?? "");
         SetSink(scheme, archetype, t.TargetIdentifier, t.DecalStyleIdentifier, SinkOf(scheme, archetype, t.TargetIdentifier, t.DecalStyleIdentifier) + step);
@@ -2445,8 +2493,9 @@ internal static partial class Studio
       {
         return "Pick a decal first";
       }
-      ArmyPainterSerializedDecalTarget? anchor = null;
-      var bestD = float.MaxValue;
+      // The unit's own places, nearest first: a unit without the first one is measured from the next (Dec 29: the chapter icon went to
+      // 5 of 22 units, because it was measured from the squad marking on the other shoulder and nothing else).
+      var near = new List<(ArmyPainterSerializedDecalTarget Place, float D)>();
       for (var i = 0; i < list.Count; i++)
       {
         var a = list[i];
@@ -2454,22 +2503,28 @@ internal static partial class Studio
         {
           continue;
         }
-        var d = (a.Position - t.Position).magnitude;
-        if (d < bestD)
+        near.Add((a, (a.Position - t.Position).magnitude));
+      }
+      near.Sort((x, y) => x.D.CompareTo(y.D));
+      // One of the game's own places: the other units have it too, so theirs takes this one's symbol, colours and size.
+      var gamePlace = !t.TargetIdentifier.StartsWith(DecalPlace.FreePrefix);
+      Vector3? stock = null;
+      if (gamePlace)
+      {
+        foreach (var (_, c) in ConfigTargets(archetype))
         {
-          bestD = d;
-          anchor = a;
+          if (c?.TargetIdentifier == t.TargetIdentifier)
+          {
+            stock = c.Scale;
+            break;
+          }
         }
       }
-      if (anchor == null)
+      if (near.Count == 0 && !gamePlace)
       {
         return "This unit has none of the game's decal places to measure from";
       }
-      var inv = Quaternion.Inverse(anchor.Rotation);
-      var relPos = inv * (t.Position - anchor.Position);
-      var relRot = inv * t.Rotation;
       static float Size(Vector3 s) => (Mathf.Abs(s.x) + Mathf.Abs(s.y)) / 2f;
-      var anchorSize = Mathf.Max(0.001f, Size(anchor.Scale));
       var done = new List<string>();
       var skipped = new List<string>();
       var dict = values._archetypeDecalTargets;
@@ -2489,30 +2544,42 @@ internal static partial class Studio
         {
           continue;
         }
-        // The place of the same name, else one of the same decal type on the same side.
+        if (gamePlace && Same(other, t) is { } its)
+        {
+          its.DecalStyleIdentifier = CopyOwnType(values, t.DecalStyleIdentifier, its.TargetIdentifier) ?? t.DecalStyleIdentifier;
+          if (stock is { } normal)
+          {
+            its.Scale *= Mathf.Clamp(Size(t.Scale) / Mathf.Max(0.001f, Size(normal)), 0.1f, 10f);
+          }
+          its.BendX = t.BendX;
+          its.BendY = t.BendY;
+          its.Tiling = t.Tiling;
+          its.CustomStencilPattern = t.CustomStencilPattern;
+          its.UseInvertedColors = t.UseInvertedColors;
+          DecalFinish.CopyTo(archetype, t.TargetIdentifier, t.DecalStyleIdentifier, key, its.TargetIdentifier, its.DecalStyleIdentifier);
+          DecalStore.Touch(w, key);
+          done.Add(key);
+          continue;
+        }
         ArmyPainterSerializedDecalTarget? match = null;
-        for (var i = 0; i < other.Count && match == null; i++)
+        ArmyPainterSerializedDecalTarget? anchor = null;
+        foreach (var (place, _) in near)
         {
-          if (other[i]?.TargetIdentifier == anchor.TargetIdentifier)
+          if (Same(other, place) is { } found)
           {
-            match = other[i];
+            (match, anchor) = (found, place);
+            break;
           }
         }
-        var side = Side(anchor.TargetIdentifier);
-        for (var i = 0; i < other.Count && match == null; i++)
-        {
-          var o = other[i];
-          if (o != null && !o.TargetIdentifier.StartsWith(DecalPlace.FreePrefix) && o.DecalStyleIdentifier == anchor.DecalStyleIdentifier && Side(o.TargetIdentifier) == side)
-          {
-            match = o;
-          }
-        }
-        if (match == null)
+        if (match == null || anchor == null)
         {
           skipped.Add(key);
           continue;
         }
-        var k = Mathf.Clamp(Size(match.Scale) / anchorSize, 0.5f, 2.5f);
+        var inv = Quaternion.Inverse(anchor.Rotation);
+        var relPos = inv * (t.Position - anchor.Position);
+        var relRot = inv * t.Rotation;
+        var k = Mathf.Clamp(Size(match.Scale) / Mathf.Max(0.001f, Size(anchor.Scale)), 0.5f, 2.5f);
         var made = Free(values, other, key, t.DecalStyleIdentifier);
         if (made == null)
         {
@@ -2537,13 +2604,34 @@ internal static partial class Studio
       DecalStore.Touch(w, archetype);
       Rebake();
       DecalStore.RefreshSlots();
-      var where = Words(anchor.TargetIdentifier);
       if (done.Count == 0)
       {
-        return $"No other unit has a {where} place to copy it to";
+        return "No other unit has a place like it to copy it to";
       }
-      return $"Copied to {done.Count} units ({UnitNames(done)}), measured from the {where}"
-        + (skipped.Count > 0 ? $"; not on {UnitNames(skipped)} (no {where} there)" : "") + ". Save the scheme to keep them.";
+      return $"Copied to {done.Count} units ({UnitNames(done)})"
+        + (skipped.Count > 0 ? $"; not on {UnitNames(skipped)} (no place like it there)" : "") + ". Save the scheme to keep them.";
+    }
+
+    /// <summary>A unit's place of the same name, else one of the same decal type on the same side.</summary>
+    static ArmyPainterSerializedDecalTarget? Same(Il2CppSystem.Collections.Generic.List<ArmyPainterSerializedDecalTarget> other, ArmyPainterSerializedDecalTarget place)
+    {
+      for (var i = 0; i < other.Count; i++)
+      {
+        if (other[i]?.TargetIdentifier == place.TargetIdentifier)
+        {
+          return other[i];
+        }
+      }
+      var side = Side(place.TargetIdentifier);
+      for (var i = 0; i < other.Count; i++)
+      {
+        var o = other[i];
+        if (o != null && !o.TargetIdentifier.StartsWith(DecalPlace.FreePrefix) && o.DecalStyleIdentifier == place.DecalStyleIdentifier && Side(o.TargetIdentifier) == side)
+        {
+          return o;
+        }
+      }
+      return null;
     }
 
     static string Side(string id) =>
@@ -2830,7 +2918,7 @@ internal static partial class Studio
       }
       Rebake();
       DecalStore.RefreshSlots();
-      return $"{Words(t.Style)} of {ArmyName(t.Army)} added on {UnitNames(ArmyTypeUnits(t))} ({added} here); set its symbol and colours in the Army-wide decals tab";
+      return $"{Words(t.Style)} of {ArmyName(t.Army)} added on {UnitNames(ArmyTypeUnits(t))}{(added == 0 ? " (this unit has no place for it)" : "")}; set its symbol and colours in the Army-wide decals tab";
     }
 
     internal static string AddName => AddBlocked != "" ? "" : Adding() is { } a ? $"Add: {Words(a.Target.DecalStyle)} ({ArmyName(a.Army)})" : "No other decals for this unit";

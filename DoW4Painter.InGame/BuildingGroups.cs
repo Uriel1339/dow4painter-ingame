@@ -70,7 +70,7 @@ internal static class BuildingGroups
     internal Texture Alb = null!;
     internal Texture? Met, Pst, Emi;
     internal Color?[] C = new Color?[Count];
-    internal int Waits;
+    internal float Since = -1f;
   }
 
   // Copies by job key (textures and colours).
@@ -266,7 +266,8 @@ internal static class BuildingGroups
       Finish(work);
       return;
     }
-    if (Jobs.Count == 0)
+    // Dec 29: reading a texture back while a battle loads can wait on a busy graphics card for good.
+    if (Jobs.Count == 0 || Driver.BattleLoads)
     {
       return;
     }
@@ -276,13 +277,34 @@ internal static class BuildingGroups
     {
       return;
     }
-    // Streamed textures: their full size first (up to two seconds), so the copy isn't made from a low mip.
-    if (job.Alb.TryCast<Texture2D>() is { } streamed && streamed.streamingMipmaps && streamed.loadedMipmapLevel > 0 && job.Waits < 120)
+    // Streamed textures: the size the copy needs first. Dec 29 (Nexus: buildings blurry for good, even zoomed in): after 120 frames the copy
+    // was made from whatever was loaded, on a card short of memory a tiny level. Now it waits 30 seconds, then takes one level less at most;
+    // a building that never loads sharp enough keeps the game's own texture.
+    if (job.Alb.TryCast<Texture2D>() is { } streamed && streamed.streamingMipmaps)
     {
-      streamed.requestedMipmapLevel = 0;
-      job.Waits++;
-      Jobs.Add(job);
-      return;
+      if (job.Since < 0f)
+      {
+        job.Since = Time.unscaledTime;
+      }
+      var need = 0;
+      for (var side = Math.Max(streamed.width, streamed.height); side > MaxSize; side /= 2)
+      {
+        need++;
+      }
+      var late = Time.unscaledTime - job.Since > 30f;
+      if (streamed.loadedMipmapLevel > need + (late ? 1 : 0))
+      {
+        if (late)
+        {
+          Tell($"{streamed.name}: only level {streamed.loadedMipmapLevel} of it is loaded, it keeps the game's own texture");
+          streamed.ClearRequestedMipmapLevel();
+          Done[job.Key] = new Made();
+          return;
+        }
+        streamed.requestedMipmapLevel = need;
+        Jobs.Add(job);
+        return;
+      }
     }
     Work w;
     try
@@ -503,9 +525,8 @@ internal static class BuildingGroups
   static Work Prepare(Job job)
   {
     int w = job.Alb.width, h = job.Alb.height;
-    // Battles: 1024 is plenty at the battle camera's distance and four times quicker; the Painter's close-ups 2048.
-    var max = Driver.PainterOpen ? MaxSize : MaxSize / 2;
-    while (w > max || h > max)
+    // (Battles had 1024 until Dec 29: blurry with the camera close.)
+    while (w > MaxSize || h > MaxSize)
     {
       w = Math.Max(4, w / 2);
       h = Math.Max(4, h / 2);
