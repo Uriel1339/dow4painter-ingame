@@ -92,11 +92,16 @@ internal static partial class Studio
     /// also takes the hash without all that, so those players aren't told "Your paint changed" for paint they never
     /// touched. The cost: colours of what an update added, set after a code made before it, don't count as a paint change.
     /// </summary>
-    internal enum GodMachines { Keep, Without020, Without0195, WithoutAll }
+    internal enum GodMachines { Keep, Without022, Without020, Without0195, WithoutAll }
 
     static readonly string[] GmMaterials = { "TitanPrimary", "TitanSecondary", "TitanHelmet", "TitanTrim", "Ctan" };
     static readonly string[] GmMaterials020 = { "TitanEyes", "WarhoundEyes" };
+    // 0.2.2 (Dec 29): a frame colour a Titan (its base metal moved there), the Knights' and the Ork walkers' own colours.
+    static readonly string[] GmFrames = { "ReaverFrame", "WarlordFrame", "WarhoundFrame" };
+    static readonly string[] GmMaterials022 = GmFrames.Concat(new[] { "KnightPrimary", "KnightSecondary", "KnightHelmet", "KnightTrim", "KnightFrame", "KnightEyes",
+      "OrkTitanPrimary", "OrkTitanSecondary", "OrkTitanMetal", "OrkTitanCopper" }).ToArray();
     static readonly string[] GmUnits020 = { "knight_asterius", "knight_porphyrion", "knight_armiger", "knight_partisan", "questoris_knight" };
+    static readonly string[] GmUnits022 = { "knight_cerastus" };
     // Its Imperial units from before 0.2.0, whose lenses 0.2.0 moved from Eyes to TitanEyes (the Warhound's to WarhoundEyes).
     static readonly string[] GmImperial = { "warlord", "reaver", "warhound" };
     static readonly string[] GmUnits0195 = { "ork_stompa", "ork_mega_stompa", "megalith", "astraeus" };
@@ -110,7 +115,7 @@ internal static partial class Studio
       {
         return false;
       }
-      return PaintHash(scheme, GodMachines.Without020) != made && PaintHash(scheme, GodMachines.Without0195) != made && PaintHash(scheme, GodMachines.WithoutAll) != made;
+      return PaintHash(scheme, GodMachines.Without022) != made && PaintHash(scheme, GodMachines.Without020) != made && PaintHash(scheme, GodMachines.Without0195) != made && PaintHash(scheme, GodMachines.WithoutAll) != made;
     }
 
     static void Strip(ArmyPainterSchemeData copy, GodMachines strip)
@@ -122,7 +127,7 @@ internal static partial class Studio
       var materials = copy.BaseValues?._baseMaterialMapping;
       if (materials != null)
       {
-        foreach (var id in strip == GodMachines.Without020 ? GmMaterials020 : GmMaterials020.Concat(GmMaterials))
+        foreach (var id in strip == GodMachines.Without022 ? GmMaterials022 : strip == GodMachines.Without020 ? GmMaterials022.Concat(GmMaterials020) : GmMaterials022.Concat(GmMaterials020).Concat(GmMaterials))
         {
           if (materials.ContainsKey(id))
           {
@@ -135,8 +140,8 @@ internal static partial class Studio
       {
         return;
       }
-      var gone = GmUnits020.AsEnumerable();
-      if (strip != GodMachines.Without020)
+      var gone = strip == GodMachines.Without022 ? GmUnits022 : GmUnits022.Concat(GmUnits020);
+      if (strip is not (GodMachines.Without022 or GodMachines.Without020))
       {
         gone = gone.Concat(GmUnits0195);
       }
@@ -156,9 +161,13 @@ internal static partial class Studio
         var targets = units.ContainsKey(id) ? units[id]?.BaseMaterialTargets : null;
         for (var i = 0; targets != null && i < targets.Count; i++)
         {
-          if (targets[i] is { } t && GmMaterials020.Contains(t.AssignedMaterialIdentifier))
+          if (targets[i] is { } t && GmFrames.Contains(t.AssignedMaterialIdentifier))
           {
-            t.AssignedMaterialIdentifier = "Eyes";
+            t.AssignedMaterialIdentifier = "BaseMetal";
+          }
+          else if (targets[i] is { } e && strip != GodMachines.Without022 && GmMaterials020.Contains(e.AssignedMaterialIdentifier))
+          {
+            e.AssignedMaterialIdentifier = "Eyes";
           }
         }
       }

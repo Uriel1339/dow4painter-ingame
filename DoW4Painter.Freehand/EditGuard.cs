@@ -11,6 +11,8 @@ namespace DoW4Painter.Freehand;
 /// the copy: the paint as it is then belongs to the scheme. The edit ending without a Save (Discard Changes, the Painter
 /// closed and its changes dropped) puts the copy back, with the paint in memory and its undo steps. A copy found at start-up
 /// is from a game that crashed or closed mid-edit: it goes back too, so unsaved paint never stays with the scheme.
+/// A save that makes a new scheme (a copy of one of the game's schemes, an advanced scheme made from a basic one) moves
+/// the paint to the new one, and the old one gets its copy back: until Dec 30 the paint stayed with the old scheme.
 /// </summary>
 internal static class EditGuard
 {
@@ -27,6 +29,13 @@ internal static class EditGuard
   static readonly HashSet<string> Pending = new();
   static bool _was;
   static float _endedAt = -1f;
+  // Your schemes when the edit opened; the scheme just saved, and until when a new scheme can turn up for it.
+  static HashSet<string> _known = new();
+  static string _savedFrom = "";
+  static float _savedUntil;
+  // Copies of saved schemes (true: it had paint), kept until it's clear the save made no new scheme.
+  static readonly Dictionary<string, bool> Held = new();
+  const float CopyWait = 5f;
 
   // A Save may reach the game a moment after it leaves edit mode: an edit that ended waits this long for one.
   const float SaveGrace = 1f;
@@ -67,6 +76,22 @@ internal static class EditGuard
   internal static void Tick()
   {
     var editing = Game.Editing;
+    if (_savedFrom != "" && Store.Saving == 0)
+    {
+      if (Game.YourSchemes().FirstOrDefault(id => id.StartsWith(_savedFrom + "_", StringComparison.OrdinalIgnoreCase) && !_known.Contains(id)) is { } copy)
+      {
+        Carry(_savedFrom, copy);
+        LetGo();
+      }
+      else if (Time.unscaledTime > _savedUntil || (editing && !_was))
+      {
+        LetGo();
+      }
+    }
+    if (editing && !_was)
+    {
+      _known = Game.YourSchemes();
+    }
     if (_was && !editing && Kept.Count > 0)
     {
       Pending.UnionWith(Kept);
@@ -89,6 +114,11 @@ internal static class EditGuard
   /// this (still editing) take a new one.</summary>
   internal static void Saved()
   {
+    if (Game.Editing && Game.SchemeId is { Length: > 0 } from)
+    {
+      _savedFrom = from;
+      _savedUntil = Time.unscaledTime + CopyWait;
+    }
     if (Kept.Count == 0 && Pending.Count == 0)
     {
       return;
@@ -99,17 +129,77 @@ internal static class EditGuard
     {
       try
       {
-        Drop(Backup(scheme));
+        // Without its marker a copy is never put back at a start: from here on the paint is saved.
+        var marker = Path.Combine(Backup(scheme), Marker);
+        Held[scheme] = File.ReadAllLines(marker) is { Length: > 1 } lines && lines[1] == "paint";
+        File.Delete(marker);
       }
       catch (Exception e)
       {
-        // Its marker goes first, so a copy left behind is never put back.
-        Plugin.Logger.LogWarning($"Freehand: {scheme}'s edit copy not deleted ({e.Message}); it isn't used");
+        Held.Remove(scheme);
+        Plugin.Logger.LogWarning($"Freehand: {scheme}'s edit copy not kept for a new scheme: {e.Message}");
       }
       Plugin.Logger.LogInfo($"Freehand: {scheme} saved: its Freehand paint is kept as it is now");
     }
     Kept.Clear();
     Pending.Clear();
+  }
+
+  /// <summary>The save made a new scheme: the paint goes to it, and the scheme it came from is as the edit found it.</summary>
+  static void Carry(string from, string to)
+  {
+    try
+    {
+      var live = Live(from);
+      if (!Usable(from) || !Usable(to) || Directory.Exists(Live(to)))
+      {
+        return;
+      }
+      var files = 0;
+      if (Directory.Exists(live))
+      {
+        var incoming = Live(to) + ".tmp";
+        if (Directory.Exists(incoming))
+        {
+          Directory.Delete(incoming, true);
+        }
+        files = Copy(live, incoming);
+        Directory.Move(incoming, Live(to));
+      }
+      if (Held.Remove(from, out var had))
+      {
+        File.WriteAllText(Path.Combine(Backup(from), Marker), $"{from}\n{(had ? "paint" : "none")}\n");
+        PutBack(from);
+      }
+      Store.Forget(to);
+      Brush.RequestBake();
+      if (files > 0)
+      {
+        Plugin.Logger.LogInfo($"Freehand: {from} was saved as the new scheme {to}: its Freehand paint ({files} file(s)) is there now");
+      }
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning($"Freehand: the paint of {from} didn't move to the new scheme {to}: {e.Message}");
+    }
+  }
+
+  /// <summary>The save is over: its copies aren't needed any more.</summary>
+  static void LetGo()
+  {
+    _savedFrom = "";
+    foreach (var scheme in Held.Keys)
+    {
+      try
+      {
+        Drop(Backup(scheme));
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogWarning($"Freehand: {scheme}'s edit copy not deleted ({e.Message}); it isn't used");
+      }
+    }
+    Held.Clear();
   }
 
   /// <summary>The paint folder of a scheme as last saved, for scheme codes: its copy while an edit changes it, else the
@@ -183,6 +273,7 @@ internal static class EditGuard
     }
     var to = Backup(scheme);
     var temp = to + ".tmp";
+    Held.Remove(scheme);
     try
     {
       Drop(temp);

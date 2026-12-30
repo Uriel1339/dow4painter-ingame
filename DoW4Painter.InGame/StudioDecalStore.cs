@@ -696,6 +696,17 @@ internal static partial class Studio
       // the base's id until then). The one on show alone could be another scheme by the time the save is seen.
       var edited = _editingId != null ? p.ArmyPainterSchemeService?.GetCustomScheme(_editingId) : null;
       var shown = p.SelectedPreset?.SchemeData;
+      // An advanced scheme made from a basic one: the save made a new scheme, so the record is the new one's (it starts
+      // as a copy of the old one's, which stays as it was).
+      if (edited != null && EditWatch.CopyOf(_editingId) is { } copyId && p.ArmyPainterSchemeService?.GetCustomScheme(copyId) is { } made)
+      {
+        if (RecordOf(_editingId!) is { } before0 && !All.ContainsKey(copyId))
+        {
+          All[copyId] = JsonSerializer.Deserialize<Dictionary<string, List<Place>>>(before0)!;
+        }
+        Plugin.Logger.LogInfo($"Decals: {_editingId} was saved as the new scheme {copyId}: its decals are kept there");
+        edited = made;
+      }
       if (edited != null && shown != null && edited.Identifier != shown.Identifier)
       {
         Plugin.Logger.LogInfo($"Decals: the save is kept for the edited '{edited.Title}' ({edited.Identifier}), not '{shown.Title}' on show");

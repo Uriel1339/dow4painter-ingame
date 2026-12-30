@@ -117,6 +117,28 @@ internal static class Game
     }
   }
 
+  /// <summary>The ids of the player's own schemes.</summary>
+  internal static HashSet<string> YourSchemes()
+  {
+    var ids = new HashSet<string>();
+    try
+    {
+      var list = Painter?.ArmyPainterSchemeService?._customSchemes;
+      for (var i = 0; list != null && i < list.Count; i++)
+      {
+        if (list[i]?.Identifier is { Length: > 0 } id)
+        {
+          ids.Add(id);
+        }
+      }
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning("Freehand: your schemes not listed: " + e.Message);
+    }
+    return ids;
+  }
+
   /// <summary>The scheme on show: its identifier (the key of the paint on disk).</summary>
   internal static string SchemeId
   {

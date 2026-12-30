@@ -61,6 +61,8 @@ internal static class BuildingGroups
   sealed class Made
   {
     internal Texture2D? Albedo, Emission;
+    /// <summary>The mip level of the game's texture this copy was made from (0: full size).</summary>
+    internal int Level;
     internal readonly HashSet<IntPtr> Holders = new();
   }
 
@@ -71,6 +73,9 @@ internal static class BuildingGroups
     internal Texture? Met, Pst, Emi;
     internal Color?[] C = new Color?[Count];
     internal float Since = -1f;
+    /// <summary>A copy is on already, made from a small level: this one takes its place once a larger level is loaded.</summary>
+    internal bool Again;
+    internal int Level, Need;
   }
 
   // Copies by job key (textures and colours).
@@ -217,6 +222,12 @@ internal static class BuildingGroups
 
   static void Free(string key, Made d)
   {
+    Drop(d);
+    Done.Remove(key);
+  }
+
+  static void Drop(Made d)
+  {
     foreach (var t in new[] { d.Albedo, d.Emission })
     {
       if (t != null && !t.WasCollected)
@@ -225,8 +236,12 @@ internal static class BuildingGroups
         UnityEngine.Object.Destroy(t);
       }
     }
-    Done.Remove(key);
   }
+
+  /// <summary>Dev bridge: pretend no more than this level is loaded (a graphics card short of memory); -1 off.</summary>
+  internal static int TestLevel = -1;
+
+  static int Loaded(Texture2D t) => Math.Max(t.loadedMipmapLevel, TestLevel);
 
   static bool Gone(Material? m, Renderer? r) => m == null || m.WasCollected || r is not null && (r.WasCollected || r == null);
 
@@ -273,38 +288,44 @@ internal static class BuildingGroups
     }
     var job = Jobs[0];
     Jobs.RemoveAt(0);
-    if (job.Alb == null || job.Alb.WasCollected || Done.ContainsKey(job.Key) || !Given.Values.Any(v => v.Key == job.Key))
+    if (job.Alb == null || job.Alb.WasCollected)
     {
       return;
     }
-    // Streamed textures: the size the copy needs first. Dec 29 (Nexus: buildings blurry for good, even zoomed in): after 120 frames the copy
-    // was made from whatever was loaded, on a card short of memory a tiny level. Now it waits 30 seconds, then takes one level less at most;
-    // a building that never loads sharp enough keeps the game's own texture.
+    if (Done.ContainsKey(job.Key) != job.Again || !Given.Values.Any(v => v.Key == job.Key))
+    {
+      job.Alb.TryCast<Texture2D>()?.ClearRequestedMipmapLevel();
+      return;
+    }
+    // Streamed textures. Until Dec 29 the copy was made from whatever was loaded after 2 seconds and stayed (blurry for good); 0.19.0 waited 30
+    // seconds for the full size and then left the game's colours (Dec 30, Shez1904: "structure colours don't work since update"). Now the
+    // colour comes at once from what is loaded, and a sharper copy takes its place as soon as the game has a larger level.
     if (job.Alb.TryCast<Texture2D>() is { } streamed && streamed.streamingMipmaps)
     {
       if (job.Since < 0f)
       {
         job.Since = Time.unscaledTime;
       }
-      var need = 0;
-      for (var side = Math.Max(streamed.width, streamed.height); side > MaxSize; side /= 2)
+      // The player's texture quality caps what can ever be loaded.
+      var need = Math.Max(0, streamed.activeMipmapLimit);
+      for (var side = Math.Max(streamed.width, streamed.height); side >> need > MaxSize;)
       {
         need++;
       }
-      var late = Time.unscaledTime - job.Since > 30f;
-      if (streamed.loadedMipmapLevel > need + (late ? 1 : 0))
+      var loaded = Loaded(streamed);
+      if (loaded > need)
       {
-        if (late)
+        streamed.requestedMipmapLevel = need;
+        // The first copy waits a second at most; a sharper one for the full size, or 10 seconds for any larger level.
+        var waited = Time.unscaledTime - job.Since;
+        if (job.Again ? loaded >= Done[job.Key].Level || waited < 10f : waited < 1f)
         {
-          Tell($"{streamed.name}: only level {streamed.loadedMipmapLevel} of it is loaded, it keeps the game's own texture");
-          streamed.ClearRequestedMipmapLevel();
-          Done[job.Key] = new Made();
+          Jobs.Add(job);
           return;
         }
-        streamed.requestedMipmapLevel = need;
-        Jobs.Add(job);
-        return;
       }
+      job.Level = loaded;
+      job.Need = need;
     }
     Work w;
     try
@@ -314,12 +335,15 @@ internal static class BuildingGroups
     catch (Exception e)
     {
       Tell($"{job.Alb.name}: couldn't read its textures: {e.Message}");
-      Done[job.Key] = new Made();
+      Done.TryAdd(job.Key, new Made());
       return;
     }
     finally
     {
-      job.Alb.TryCast<Texture2D>()?.ClearRequestedMipmapLevel();
+      if (job.Level <= job.Need)
+      {
+        job.Alb.TryCast<Texture2D>()?.ClearRequestedMipmapLevel();
+      }
     }
     w.Task = System.Threading.Tasks.Task.Run(() => Compute(w));
     _work = w;
@@ -329,8 +353,9 @@ internal static class BuildingGroups
   static void Finish(Work w)
   {
     var job = w.Job;
-    var made = new Made();
+    var made = new Made { Level = job.Level };
     var line = w.Line;
+    Done.TryGetValue(job.Key, out var before);
     try
     {
       if (w.Task!.IsFaulted)
@@ -353,6 +378,11 @@ internal static class BuildingGroups
     {
       line = "failed: " + e.Message;
     }
+    if (before != null && made.Albedo == null && made.Emission == null)
+    {
+      Tell($"{w.Name}: {line}, the copy it has stays");
+      return;
+    }
     Done[job.Key] = made;
     foreach (var (ptr, (m, key, r)) in Given.ToList())
     {
@@ -368,9 +398,17 @@ internal static class BuildingGroups
       made.Holders.Add(ptr);
       Put(m, made, job.Alb!, m.HasProperty(_emi) ? Original(m.GetTexture(_emi)) : null);
     }
+    if (before != null)
+    {
+      Drop(before);
+    }
     if (made.Holders.Count == 0)
     {
       Free(job.Key, made);
+    }
+    else if (job.Level > job.Need)
+    {
+      Jobs.Add(new Job { Key = job.Key, Alb = job.Alb!, Met = job.Met, Pst = job.Pst, Emi = job.Emi, C = job.C, Again = true });
     }
     var ms = (int)((Time.realtimeSinceStartup - w.Started) * 1000);
     Tell($"{w.Name}: {line} ({ms} ms, {made.Holders.Count} materials)");
@@ -526,7 +564,7 @@ internal static class BuildingGroups
   {
     int w = job.Alb.width, h = job.Alb.height;
     // (Battles had 1024 until Dec 29: blurry with the camera close.)
-    while (w > MaxSize || h > MaxSize)
+    for (var k = 0; k < job.Level || w > MaxSize || h > MaxSize; k++)
     {
       w = Math.Max(4, w / 2);
       h = Math.Max(4, h / 2);
@@ -602,7 +640,7 @@ internal static class BuildingGroups
       on[k] = true;
       refL[k] = (float)Math.Max(sumL[k] / sumW[k], 0.01);
     }
-    work.Line = $"{w}x{h}, {string.Join(", ", parts)}";
+    work.Line = $"{w}x{h} (level {work.Job.Level}, best {work.Job.Need}), {string.Join(", ", parts)}";
     if (on.Any(x => x))
     {
       var outA = new byte[n * 4];

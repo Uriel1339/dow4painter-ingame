@@ -25,7 +25,7 @@ namespace DoW4Painter.InGame;
 public partial class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.19.1";
+  public const string Version = "0.19.2";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -67,6 +67,7 @@ public partial class Plugin : BasePlugin
       return;
     }
     harmony.PatchAll(typeof(SharingHooks));
+    harmony.PatchAll(typeof(SchemeIds));
     try
     {
       harmony.PatchAll(typeof(Palette));

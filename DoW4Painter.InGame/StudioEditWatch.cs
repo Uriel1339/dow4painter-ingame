@@ -21,7 +21,8 @@ internal static partial class Studio
   ///   EditRestore (ApiVersion 2; looked up by name, so without the Armoury this part does nothing).
   /// Freehand paint has its own guard (DoW4Painter.Freehand.EditGuard). unit-palette.json and palette.json are libraries
   /// filled by explicit "+" clicks, not scheme data, so they stay. Other mods hear "open", "save" and "discard" through
-  /// SchemeExtras.OnEdit. While an edit is open, what can't be rebuilt after a crash (extras, the Armoury's snapshot) is
+  /// SchemeExtras.OnEdit. A first save that makes a new scheme (Create Advanced User Scheme) moves what the edit changed
+  /// to the new one (Carry). While an edit is open, what can't be rebuilt after a crash (extras, the Armoury's snapshot) is
   /// also in edit-backup.json: a game that closed mid-edit puts it back at the next start.
   /// </summary>
   [HarmonyPatch]
@@ -47,6 +48,8 @@ internal static partial class Studio
     static string? _record;
     static string _armoury = "";
     static float _savedAt = -1f, _endedAt = -1f;
+    // Your schemes when the edit opened: one that isn't in here came with the save.
+    static HashSet<string> _known = new();
     static bool _recovered, _onDisk;
 
     internal static string Last { get; private set; } = "no edit yet";
@@ -116,6 +119,7 @@ internal static partial class Studio
       _savedAt = -1f;
       _endedAt = -1f;
       _onDisk = DecalStore.SchemeFileExists(scheme);
+      _known = YourSchemes().ToHashSet();
       _extras = SchemeExtras.TextsOf(scheme);
       _sinks = Decals.SinksOf(scheme);
       _marks = DecalStore.MarksOf(scheme);
@@ -132,20 +136,29 @@ internal static partial class Studio
     static void Close(bool saved)
     {
       var scheme = _scheme!;
+      var copy = saved ? CopyOf(scheme) : null;
       _scheme = null;
       if (saved)
       {
-        Last = $"edit of {scheme} saved";
-        Plugin.Logger.LogInfo("Edit: " + Last);
-        SchemeExtras.FireEdit("save", scheme);
-        BaseArmy.Saved(scheme);
-        try
+        if (copy != null)
         {
-          SiteUpdate.AfterSave(scheme);
+          Carry(scheme, copy);
         }
-        catch (Exception e)
+        Last = $"edit of {scheme} saved{(copy == null ? "" : " as " + copy)}";
+        Plugin.Logger.LogInfo("Edit: " + Last);
+        SchemeExtras.FireEdit("save", copy ?? scheme);
+        BaseArmy.Saved(copy ?? scheme);
+        // A new scheme has no code on the site yet, and the one it came from didn't change.
+        if (copy == null)
         {
-          Plugin.Logger.LogInfo("Site update on save: " + e.Message);
+          try
+          {
+            SiteUpdate.AfterSave(scheme);
+          }
+          catch (Exception e)
+          {
+            Plugin.Logger.LogInfo("Site update on save: " + e.Message);
+          }
         }
       }
       // Only a scheme that was saved can be deleted: an unsaved copy of a stock scheme has the stock scheme's id and no
@@ -207,6 +220,61 @@ internal static partial class Studio
       _sinks = new();
       _fitted = new();
       DropBackup();
+    }
+
+    static IEnumerable<string> YourSchemes()
+    {
+      var list = Painter?.ArmyPainterSchemeService?._customSchemes;
+      for (var i = 0; list != null && i < list.Count; i++)
+      {
+        if (list[i]?.Identifier is { Length: > 0 } id)
+        {
+          yield return id;
+        }
+      }
+    }
+
+    /// <summary>The new scheme the save of this edit made, or null. The game saves a copy of one of its schemes, and an
+    /// advanced scheme made from a basic one, as "&lt;old id in lower case&gt;_&lt;new&gt;" (Dec 30 release test).</summary>
+    internal static string? CopyOf(string? scheme) =>
+      string.IsNullOrEmpty(scheme) || scheme != _scheme ? null
+        : YourSchemes().FirstOrDefault(id => id.StartsWith(scheme + "_", StringComparison.OrdinalIgnoreCase) && !_known.Contains(id));
+
+    /// <summary>During the edit the mods filed everything under the old id. It goes to the new scheme, and the old one is
+    /// as the edit found it. Until Dec 30 it stayed with the old scheme: see-through parts, building colours and In/Out
+    /// were gone from the advanced scheme and sat on the basic one instead. The Armoury moves its pieces itself (0.5.7).</summary>
+    static void Carry(string from, string to)
+    {
+      const string armoury = "com.dow4painter.armoury";
+      var now = SchemeExtras.TextsOf(from) ?? new();
+      var moved = 0;
+      foreach (var (mod, text) in now)
+      {
+        if ((mod != armoury || !Armoury.Has) && SchemeExtras.Get(mod, to) == null && SchemeExtras.Set(mod, to, text))
+        {
+          moved++;
+        }
+      }
+      var kept = _extras == null ? new Dictionary<string, string>() : new Dictionary<string, string>(_extras);
+      if (Armoury.Has)
+      {
+        kept.Remove(armoury);
+        if (now.TryGetValue(armoury, out var pieces))
+        {
+          kept[armoury] = pieces;
+        }
+      }
+      SchemeExtras.PutBack(from, kept);
+      string Key(string key) => to + key[from.Length..];
+      var sinks = Decals.SinksOf(from);
+      Decals.PutSinksBack(to, sinks.ToDictionary(kv => Key(kv.Key), kv => kv.Value));
+      Decals.PutSinksBack(from, _sinks);
+      var marks = DecalStore.MarksOf(from);
+      DecalStore.PutMarksBack(to, (marks.Own.Select(Key).ToList(), marks.Army.Select(Key).ToList()));
+      DecalStore.PutMarksBack(from, _marks);
+      DecalStore.PutRecordBack(from, _record);
+      Painter?.SetPreviewDirty();
+      Plugin.Logger.LogInfo($"Edit: {from} was saved as the new scheme {to}: {moved} mod text(s), {sinks.Count} In/Out, {marks.Own.Count + marks.Army.Count} colour mark(s) moved to it");
     }
 
     /// <summary>What the mods keep beside a scheme, as one undo step holds it (History).</summary>

@@ -659,6 +659,14 @@ internal static class AutoParts
       // Dec 20 (a 4-player skirmish spent 46 s of its loading screen in this hook, Build logged under 2 s): the steps
       // timed, logged when slow.
       var watch = System.Diagnostics.Stopwatch.StartNew();
+      var key = $"1|{md.name}|{mask.width}x{mask.height}|{colour.name} {colour.width}x{colour.height}|{Application.version}";
+      if (battleLod && FromDisk(md.name, key, mask) is { } saved)
+      {
+        Made[md.name] = saved;
+        Give(md, saved);
+        Plugin.Logger.LogInfo($"Auto parts: {md.name} read from the cache in {watch.ElapsedMilliseconds} ms");
+        return;
+      }
       var uvs = UvSources(MeshOf(__instance), md.name);
       var uvMs = watch.ElapsedMilliseconds;
       var made = Build(md, md.name, mask, colour, uvs);
@@ -685,12 +693,97 @@ internal static class AutoParts
       {
         Made[md.name] = made;
         Give(md, made);
+        if (battleLod && uvs.Count > 0)
+        {
+          ToDisk(md.name, key, made);
+        }
       }
     }
     catch (Exception e)
     {
       Plugin.Logger.LogInfo("Auto parts: " + e.Message);
     }
+  }
+
+  // A battle model's parts, kept between sessions: working them out reads the mesh and two textures back from the graphics
+  // card inside the loading screen (Dec 30: 12.7 s for The Lion, 8 s of it waiting for the card).
+  static string DiskFile(string name) => System.IO.Path.Combine(BepInEx.Paths.CachePath, "DoW4Painter", "parts", name + ".bin");
+
+  static Texture2D? FromDisk(string name, string key, Texture2D mask)
+  {
+    try
+    {
+      var file = DiskFile(name);
+      if (!System.IO.File.Exists(file))
+      {
+        return null;
+      }
+      using var r = new System.IO.BinaryReader(new System.IO.Compression.GZipStream(System.IO.File.OpenRead(file), System.IO.Compression.CompressionMode.Decompress));
+      if (r.ReadString() != key)
+      {
+        return null;
+      }
+      var lookup = new int[32];
+      for (var i = 0; i < lookup.Length; i++)
+      {
+        lookup[i] = r.ReadInt32();
+      }
+      var size = mask.width * mask.height * 4;
+      using var all = new System.IO.MemoryStream(size);
+      r.BaseStream.CopyTo(all);
+      if (all.Length != size)
+      {
+        return null;
+      }
+      var made = new Texture2D(mask.width, mask.height, TextureFormat.RGBA32, false, true)
+      {
+        name = mask.name + "_parts",
+        filterMode = FilterMode.Point,
+        wrapMode = mask.wrapMode,
+        hideFlags = HideFlags.DontUnloadUnusedAsset,
+      };
+      made.LoadRawTextureData((Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>)all.ToArray());
+      made.Apply(false, false);
+      Lookups[name] = lookup;
+      return made;
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogInfo($"Auto parts: the cache of {name} can't be read ({e.Message}), worked out again");
+      return null;
+    }
+  }
+
+  static void ToDisk(string name, string key, Texture2D made)
+  {
+    if (!Lookups.TryGetValue(name, out var lookup))
+    {
+      return;
+    }
+    var bytes = MaskClean.Bytes(made.GetRawTextureData());
+    System.Threading.Tasks.Task.Run(() =>
+    {
+      try
+      {
+        var file = DiskFile(name);
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);
+        // Written next to it first: a game closed halfway leaves no broken file.
+        using (var w = new System.IO.BinaryWriter(new System.IO.Compression.GZipStream(System.IO.File.Create(file + ".tmp"), System.IO.Compression.CompressionLevel.Fastest)))
+        {
+          w.Write(key);
+          foreach (var v in lookup)
+          {
+            w.Write(v);
+          }
+          w.Write(bytes);
+        }
+        System.IO.File.Move(file + ".tmp", file, true);
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogInfo($"Auto parts: {name} not kept: {e.Message}");
+      }
+    });
   }
 
   static byte[] Read(Texture tex, int w, int h, bool srgb)

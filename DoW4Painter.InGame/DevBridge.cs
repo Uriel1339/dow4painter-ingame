@@ -1255,6 +1255,12 @@ internal static class DevBridge
         return Studio.DecalFinish.Set(f.Length > 0 ? f[0] : -1, f.Length > 1 ? f[1] : 0.5f) + " | " + Studio.DecalFinish.Text;
       }
       case "bgroups":
+        // bgroups level <n>: pretend only that mip level is loaded (-1 off)
+        if (arg.StartsWith("level "))
+        {
+          BuildingGroups.TestLevel = int.Parse(arg[6..]);
+          return "test level " + BuildingGroups.TestLevel;
+        }
         // bgroups: the building colour group copies made (set one: modextras set dow4.buildingcolours.gold #RRGGBB)
         return BuildingGroups.Report();
       case "terrainprobe":
@@ -1517,6 +1523,42 @@ internal static class DevBridge
         for (var i = 0; styles != null && i < styles.Count; i++)
         {
           lines.Add($"  {styles[i]?.DisplayName} id {styles[i]?.Identifier} built-in {styles[i]?.IsBuiltIn}");
+        }
+        return string.Join("\n", lines);
+      }
+      case "basecolours":
+      {
+        // basecolours [part of an id]: the shown scheme's base colours (type, colour, H/S/L, glow) and, for God Machines'
+        // units, which base colour holds how many parts and how many advanced styles sit on them
+        var d = Studio.Painter?.InEditMode == true ? Studio.Painter._workingScheme : Studio.Painter?.SelectedPreset?.SchemeData;
+        if (d?.BaseValues?._baseMaterialMapping is not { } map)
+        {
+          return "no scheme shown";
+        }
+        var lines = new List<string> { $"'{d.Title}' {d.Identifier} {d.Faction} based on {d.BasedOnScheme} edit {Studio.Painter?.InEditMode}" };
+        foreach (var kv in map)
+        {
+          if (kv.Key.Contains(arg, StringComparison.OrdinalIgnoreCase) && kv.Value is { } bm)
+          {
+            lines.Add($"{kv.Key}: {bm.MaterialType} #{ColorUtility.ToHtmlStringRGB(bm.Color)} hsl {bm.HueValue:0.00}/{bm.SaturationValue:0.00}/{bm.LightnessValue:0.00} glow {bm.EmissionValue:0.00}");
+          }
+        }
+        foreach (var t in Studio.Titans.All)
+        {
+          if (d.ArchetypeDataDictionary?.ContainsKey(t.Id) == true && d.ArchetypeDataDictionary[t.Id] is { } u)
+          {
+            var bases = new List<string>();
+            for (var i = 0; u.BaseMaterialTargets != null && i < u.BaseMaterialTargets.Count; i++)
+            {
+              bases.Add($"{u.BaseMaterialTargets[i].AssignedMaterialIdentifier} {u.BaseMaterialTargets[i].MaterialTargets?.Count}");
+            }
+            var styles = new List<string>();
+            for (var i = 0; u.AdvancedTargets != null && i < u.AdvancedTargets.Count; i++)
+            {
+              styles.Add($"{u.AdvancedTargets[i].MaterialIdentifier} {u.AdvancedTargets[i].TargetList?.Count}");
+            }
+            lines.Add($"{t.Id}: {string.Join(", ", bases)} | styles: {string.Join(", ", styles)}");
+          }
         }
         return string.Join("\n", lines);
       }
