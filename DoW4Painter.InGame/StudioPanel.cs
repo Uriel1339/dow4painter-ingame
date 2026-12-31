@@ -308,7 +308,7 @@ internal static class StudioPanel
 
   static void Build()
   {
-    Font ??= NativeFont();
+    Font ??= MostUsedFont();
     Sections.Clear();
     ModRows.Clear();
     ModColours.Clear();
@@ -1036,6 +1036,8 @@ internal static class StudioPanel
     Btn(skipRow, "Leave out a part (click it on the model)", () => Studio.DecalPlace.Arm("skip"), 0, Look.Normal);
     var onlyRow = Row(decals, 26);
     Btn(onlyRow, "Only on the part I click (knee pads, shields)", () => Studio.DecalPlace.Arm("only"), 0, Look.Normal);
+    var allRow = Row(decals, 26);
+    Btn(allRow, "On all parts", () => Say(Studio.Decals.AllParts()), 0, Look.Normal);
     var ownRow = Row(decals, 26);
     Btn(ownRow, "Give this decal its own colours", () => Say(Studio.Decals.OwnColours()), 0, Look.Normal);
     var armyColoursRow = Row(decals, 26);
@@ -2410,19 +2412,5 @@ internal static class StudioPanel
     }
     _battleIndex = ((_battleIndex + by) % list.Count + list.Count) % list.Count;
     Studio.Lighting.Apply(Studio.BattleLight.Prefix + list[_battleIndex].Name);
-  }
-
-  /// <summary>The game's font, from any label on screen.</summary>
-  static TMP_FontAsset? NativeFont()
-  {
-    foreach (var obj in Object.FindObjectsByType(Il2CppInterop.Runtime.Il2CppType.Of<TMP_Text>(), FindObjectsSortMode.None))
-    {
-      var t = obj.Cast<TMP_Text>();
-      if (t.isActiveAndEnabled && t.font != null)
-      {
-        return t.font;
-      }
-    }
-    return null;
   }
 }

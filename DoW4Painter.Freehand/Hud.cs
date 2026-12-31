@@ -390,16 +390,17 @@ internal static class Hud
 
   static void Build()
   {
-    _font = null;
-    foreach (var o in Object.FindObjectsByType(Il2CppType.Of<TMP_Text>(), FindObjectsSortMode.None))
+    // The font most labels on screen have, not TextMesh Pro's stock font (as DoW4 Painter's Ui.MostUsedFont).
+    var seen = new Dictionary<IntPtr, (TMP_FontAsset Font, int Count)>();
+    foreach (var obj in Object.FindObjectsByType(Il2CppType.Of<TMP_Text>(), FindObjectsSortMode.None))
     {
-      var t = o.Cast<TMP_Text>();
-      if (t.isActiveAndEnabled && t.font != null)
+      var t = obj.Cast<TMP_Text>();
+      if (t.isActiveAndEnabled && t.font is { } f && !f.name.StartsWith("Liberation", StringComparison.Ordinal))
       {
-        _font = t.font;
-        break;
+        seen[f.Pointer] = (f, seen.TryGetValue(f.Pointer, out var had) ? had.Count + 1 : 1);
       }
     }
+    _font = seen.Count == 0 ? null : seen.Values.OrderByDescending(x => x.Count).First().Font;
     Labels.Clear();
     Lit.Clear();
     RecentImgs.Clear();

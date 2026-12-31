@@ -1900,6 +1900,26 @@ internal static partial class Studio
       return $"The decal now shows only on {Parts.PartName(part)}; Undo brings the rest back";
     }
 
+    /// <summary>Takes "Only on the part I click" and "Leave out a part" back (Dan [RC], Dec 31: "add a button 'on all
+    /// parts' to undo that"): every part the decal reaches shows it, lenses and lights stay left out as on a new one.</summary>
+    internal static string AllParts()
+    {
+      if (Blocked != "" || Changing(Picked) is not { } t)
+      {
+        return Blocked != "" ? Blocked : "Pick a decal first";
+      }
+      var lights = LightsMask();
+      if ((int)t.BodyPartMask == 0 && (int)t.MaterialTypeMask == lights)
+      {
+        return "The decal shows on all parts already";
+      }
+      t.BodyPartMask = (MaskFlag32)0;
+      t.MaterialTypeMask = (MaskFlag32)lights;
+      Fitted[FitKey(t)] = 0; // (moves keep it, KeepsMasks)
+      Rebake();
+      return "The decal shows on all parts again";
+    }
+
     /// <summary>In and Out: the decal moves along its own facing, into or off the surface (Shift: bigger steps). The offset is
     /// kept per place, and moving, turning or resizing (which centre the projection on the surface again) adds it back
     /// (Dan [RC], Dec 13: "the in and out thing resets when moving").</summary>

@@ -36,19 +36,28 @@ internal static class Ui
   {
     var tab = GameObject.Find("DoW4PainterTab");
     var label = tab == null ? null : tab.GetComponentInChildren(Il2CppType.Of<TMP_Text>(), true)?.Cast<TMP_Text>();
-    if (label != null && label.font != null)
+    if (label != null && label.font is { } own && !own.name.StartsWith("Liberation", StringComparison.Ordinal))
     {
-      return label.font;
+      return own;
     }
+    return MostUsedFont();
+  }
+
+  /// <summary>The font most labels on screen have. Not TextMesh Pro's stock font (Liberation Sans), which a label without a font of its
+  /// own gets: the first label found was sometimes one of those (Dec 31), and the panels came up in it. Null while there are only
+  /// those: asked again later.</summary>
+  internal static TMP_FontAsset? MostUsedFont()
+  {
+    var seen = new Dictionary<IntPtr, (TMP_FontAsset Font, int Count)>();
     foreach (var obj in Object.FindObjectsByType(Il2CppType.Of<TMP_Text>(), FindObjectsSortMode.None))
     {
       var t = obj.Cast<TMP_Text>();
-      if (t.isActiveAndEnabled && t.font != null)
+      if (t.isActiveAndEnabled && t.font is { } f && !f.name.StartsWith("Liberation", StringComparison.Ordinal))
       {
-        return t.font;
+        seen[f.Pointer] = (f, seen.TryGetValue(f.Pointer, out var had) ? had.Count + 1 : 1);
       }
     }
-    return null;
+    return seen.Count == 0 ? null : seen.Values.OrderByDescending(x => x.Count).First().Font;
   }
 
   /// <summary>The panels' height in their own units: 1080 at menu size 100 %, more when the player wants them smaller
