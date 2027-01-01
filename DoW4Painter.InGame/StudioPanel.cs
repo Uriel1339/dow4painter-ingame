@@ -69,6 +69,7 @@ internal static class StudioPanel
   static GameObject? _blocker;
   static TextMeshProUGUI? _partLabel;
   static TextMeshProUGUI? _clickAddsLabel;
+  static TextMeshProUGUI? _undoKeyLabel;
   static TextMeshProUGUI? _quickBodyLabel;
   static TextMeshProUGUI? _quickKindLabel;
   static TextMeshProUGUI? _boxLabel;
@@ -542,6 +543,15 @@ internal static class StudioPanel
     Btn(listRow2, "Clear", () => Say(Studio.Parts.ClearKept()), 64, Look.Normal);
     var listRow3 = Row(poseSection, 26);
     _clickAddsLabel = Btn(listRow3, "Click adds: off", Studio.Parts.ToggleClickAdds, 0, Look.Normal).label;
+    // Undo on the selected parts alone (Andreas, Dec 31), and what a plain Ctrl+Z means while parts are selected.
+    var partUndoRow = Row(poseSection, 26);
+    Btn(partUndoRow, "Undo on this part (Ctrl+Alt+Z)", () => Say(Studio.History.UndoParts()), 0, Look.Normal);
+    var undoKeyRow = Row(poseSection, 26);
+    _undoKeyLabel = Btn(undoKeyRow, "Ctrl+Z: whole scheme", () =>
+    {
+      Plugin.Cfg.UndoSelectedPart.Value = !Plugin.Cfg.UndoSelectedPart.Value;
+      Say(Plugin.Cfg.UndoSelectedPart.Value ? "Ctrl+Z now undoes only the selected part, or the whole scheme with nothing selected" : "Ctrl+Z now undoes the whole scheme");
+    }, 0, Look.Normal).label;
     // Quick select: a body part and a kind of material (Andreas, Dec 11).
     var quickBody = Row(poseSection, 26);
     Btn(quickBody, "<", () => Studio.Parts.PickBody(-1), 30, Look.Normal);
@@ -1491,7 +1501,7 @@ internal static class StudioPanel
     for (int i = 0, seen = 0; i < hits.Count && seen < 4; i++)
     {
       var root = hits[i].gameObject?.transform.root;
-      if (root != null && (root.name.StartsWith("DoW4Painter_") || root.name.StartsWith("DoW4Freehand_") || root.name.StartsWith("DoW4Armoury_")))
+      if (root != null && PanelClicks.IsPanel(root.name))
       {
         continue;
       }
@@ -2005,6 +2015,8 @@ internal static class StudioPanel
     _partLabel!.text = Studio.Parts.ListText;
     _clickAddsLabel!.text = Studio.Parts.ClickAdds ? "Click adds: on" : "Click adds: off";
     _clickAddsLabel.color = Studio.Parts.ClickAdds ? Gold : TextColor;
+    _undoKeyLabel!.text = Plugin.Cfg.UndoSelectedPart.Value ? "Ctrl+Z: selected part" : "Ctrl+Z: whole scheme";
+    _undoKeyLabel.color = Plugin.Cfg.UndoSelectedPart.Value ? Gold : TextColor;
     _quickBodyLabel!.text = Studio.Parts.BodyText;
     _quickKindLabel!.text = Studio.Parts.KindText;
     _boxLabel!.text = Studio.Parts.BoxArmed ? "Box: drag on the model" : "Box select";

@@ -24,7 +24,7 @@ internal static partial class Studio
   /// it reads the keys itself and hands them here (SharedUndo.Owner).
   /// </summary>
   [HarmonyPatch]
-  internal static class History
+  internal static partial class History
   {
     const int MaxSteps = 60;
     const float Settle = 0.2f, Late = 0.9f;
@@ -40,8 +40,14 @@ internal static partial class Studio
       // same ones, so what the mod keeps by place still finds them.
       public Dictionary<string, List<Place>> Places = null!;
       public List<(string? Link, StructureMaterialLinkSource Source, bool On, Color Color)> Colours = null!;
+      // It leaves out each unit's size too, which a gradient is laid over: without it a two-tone style is one colour
+      // (found Jan 1 on a half blue, half white scheme).
+      public Dictionary<string, (Vector3 Box, SerializedCorpseRegions? Corpse)> Boxes = null!;
       // A freehand stroke, stamp, text or fill: its number in Freehand's own list (the scheme is as in the step before).
       public long Paint;
+      // An undo on single parts (StudioPartUndo): the step each of them went back to. Paints: what each part has here, read once.
+      public Dictionary<(string Unit, Vector2Int Part), Step>? Backs;
+      public Dictionary<string, Dictionary<Vector2Int, (string Style, int Source)>>? Paints;
     }
 
     sealed record Place(ArmyPainterSerializedDecalTarget T, string Target, string Style, string Stencil, Vector3 P, Vector3 S, Quaternion R, float BendX, float BendY,
@@ -140,7 +146,7 @@ internal static partial class Studio
       {
         if (z && !_z)
         {
-          PaletteSection.Flash(Native.KeyHeld(0x10) ? Redo() : Undo());
+          PaletteSection.Flash(Pressed(Native.KeyHeld(0x10)));
         }
         else if (y && !_y)
         {
@@ -182,8 +188,55 @@ internal static partial class Studio
       new()
       {
         Copy = new ArmyPainterSchemeData(w), Side = EditWatch.TakeSide(w.Identifier), Hash = hash, What = what, Places = PlacesOf(w),
-        Colours = ColoursOf(w).Select(c => ((string?)c.MaterialLink, c.Source, c.OverrideActive, c.OverrideColor)).ToList(),
+        Colours = ColoursOf(w).Select(c => ((string?)c.MaterialLink, c.Source, c.OverrideActive, c.OverrideColor)).ToList(), Boxes = BoxesOf(w),
       };
+
+    static Dictionary<string, (Vector3 Box, SerializedCorpseRegions? Corpse)> BoxesOf(ArmyPainterSchemeData w)
+    {
+      var all = new Dictionary<string, (Vector3, SerializedCorpseRegions?)>();
+      if (w.ArchetypeDataDictionary is { } units)
+      {
+        foreach (var kv in units)
+        {
+          if (kv.Value is { } u)
+          {
+            all[kv.Key] = (u.GradientBounds, u.CorpseData);
+          }
+        }
+      }
+      return all;
+    }
+
+    /// <summary>The units' sizes back into a scheme just copied: the ones it had a moment ago, else the step's.</summary>
+    static void PutBoxes(ArmyPainterSchemeData w, Dictionary<string, (Vector3 Box, SerializedCorpseRegions? Corpse)> had, Step to)
+    {
+      if (w.ArchetypeDataDictionary is not { } units)
+      {
+        return;
+      }
+      foreach (var kv in units)
+      {
+        if (kv.Value is not { } u)
+        {
+          continue;
+        }
+        foreach (var from in new[] { had, to.Boxes })
+        {
+          if (!from.TryGetValue(kv.Key, out var b))
+          {
+            continue;
+          }
+          if (u.GradientBounds == Vector3.zero)
+          {
+            u.GradientBounds = b.Box;
+          }
+          if (u.CorpseData == null && b.Corpse != null)
+          {
+            u._CorpseData_k__BackingField = b.Corpse;
+          }
+        }
+      }
+    }
 
     static IEnumerable<StructureColorData> ColoursOf(ArmyPainterSchemeData w) =>
       w.BaseValues is { } b ? new[] { b.PrimaryColor, b.SecondaryColor, b.TertiaryColor }.Where(c => c != null) : Array.Empty<StructureColorData>();
@@ -320,7 +373,7 @@ internal static partial class Studio
           _topRedo = Number("TopRedo");
           _step = type.GetMethod("Step")?.CreateDelegate<Func<bool, string>>();
           _dropRedo = type.GetMethod("DropRedo")?.CreateDelegate<Action>();
-          type.GetProperty("Owner")?.SetValue(null, new Func<bool, string?>(redo => On && _at >= 0 ? redo ? Redo() : Undo() : null));
+          type.GetProperty("Owner")?.SetValue(null, new Func<bool, string?>(redo => On && _at >= 0 ? Pressed(redo) : null));
           _pushed = Number("Pushed");
           Plugin.Logger.LogInfo("Undo: freehand strokes are part of the scheme's history");
         }
@@ -420,6 +473,17 @@ internal static partial class Studio
       }
       if (_at >= Steps.Count - 1)
       {
+        // The last thing done was an undo on single parts: taking that step back is its redo.
+        if (_at > 0 && Steps[_at].Backs != null)
+        {
+          var what = Steps[_at].What;
+          if (!Go(_at - 1))
+          {
+            return "Redo failed (see the log)";
+          }
+          Steps.RemoveRange(_at + 1, Steps.Count - _at - 1);
+          return $"Redone: {(what.StartsWith("undo on ", StringComparison.Ordinal) ? what["undo on ".Length..] : what)}";
+        }
         return "Nothing to redo";
       }
       if (Steps[_at + 1].Paint != 0)
@@ -447,11 +511,13 @@ internal static partial class Studio
         var step = Steps[to];
         // The name is no step: it stays as typed.
         var (title, id, shortId) = (w.Title, w.Identifier, w.ShortId);
+        var boxes = BoxesOf(w);
         w.CopyScheme(new ArmyPainterSchemeData(step.Copy));
         // The game's own refresh after a revert, then the style tiles from the scheme as it is now.
         p.OnRevert(new ArmyPainterRevertedMessage(p, new ArmyPainterSchemeData(step.Copy)));
         w.CopyScheme(new ArmyPainterSchemeData(step.Copy));
         PutPlaces(w, step);
+        PutBoxes(w, boxes, step);
         (w.Title, w.Identifier, w.ShortId) = (title, id, shortId);
         EditWatch.PutSide(id, step.Side);
         if (p.AdvancedModule?.SlotsModule is { } slots && slots._rootSchemeData is { } root)

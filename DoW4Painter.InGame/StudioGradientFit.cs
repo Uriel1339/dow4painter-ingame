@@ -184,7 +184,7 @@ internal static partial class Studio
       return plain;
     }
 
-    static ArmyPainterMaterial? ById(ArmyPainterSchemeData scheme, string? id)
+    internal static ArmyPainterMaterial? ById(ArmyPainterSchemeData scheme, string? id)
     {
       if (string.IsNullOrEmpty(id))
       {

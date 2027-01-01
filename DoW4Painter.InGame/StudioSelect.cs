@@ -383,8 +383,10 @@ internal static partial class Studio
     /// <summary>A part as words: its body part and material type ("shoulder left, painted metal 1").</summary>
     internal static string PartName(Vector2Int p)
     {
+      var bodies = Scene?._archetype?.BodyPartMapping;
+      var named = bodies != null && p.x < bodies.Length && !string.IsNullOrEmpty(bodies[p.x]) && bodies[p.x] != "_none";
       // An Armoury piece's part by the piece's name ("Wax seal A, wax"), unless the unit's own masks have that part too.
-      if (ArmouryPieces.NameOf(p) is { Length: > 0 } piece && !NativeHas(p))
+      if (ArmouryPieces.NameOf(p) is { Length: > 0 } piece && (!named || !NativeHas(p)))
       {
         return piece;
       }
@@ -392,8 +394,7 @@ internal static partial class Studio
       {
         return detail;
       }
-      var bodies = Scene?._archetype?.BodyPartMapping;
-      var body = bodies != null && p.x < bodies.Length && !string.IsNullOrEmpty(bodies[p.x]) && bodies[p.x] != "_none" ? bodies[p.x] : "part " + p.x;
+      var body = named ? bodies![p.x] : "part " + p.x;
       var bakers = Scene?._bakers;
       var names = bakers != null && bakers.Count > 0 ? bakers[0]?.Library?._materialTypeMapping : null;
       var material = names != null && p.y < names.Length && !string.IsNullOrEmpty(names[p.y]) ? names[p.y] : "material " + p.y;

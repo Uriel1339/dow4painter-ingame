@@ -746,6 +746,17 @@ internal static class DevBridge
       case "filecheck":
         // filecheck: schemes whose .scheme file has other decal places than the mod's record (read so far)
         return Studio.DecalStore.FileReport();
+      case "loadsteps":
+      {
+        // loadsteps seq|all|game [limit]: how the next battle load bakes the units' paint (LoadSteps)
+        var how = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (how.Length > 0)
+        {
+          LoadSteps.Sequential = how[0] switch { "seq" => true, "all" => false, _ => null };
+          LoadSteps.Limit = how.Length > 1 ? int.Parse(how[1]) : 0;
+        }
+        return $"one by one {LoadSteps.Sequential?.ToString() ?? "as the game has it"}, limit {LoadSteps.Limit}";
+      }
       case "selparts":
       {
         // selparts: the selected parts as body/material pairs
@@ -759,7 +770,7 @@ internal static class DevBridge
         var info = target == null ? null : HarmonyLib.Harmony.GetPatchInfo(target);
         var input = typeof(Assets.Code.ArmyPainter.Input.ArmyPainterPartSelectionInputMode).GetMethod("LeftMouseButton");
         var info2 = input == null ? null : HarmonyLib.Harmony.GetPatchInfo(input);
-        return $"{list.Count} selected: {string.Join(" ", list)} | last click: {Studio.ArmouryPieces.LastClick}"
+        return $"{list.Count} selected: {string.Join(" ", list)} | clicks kept by panels {PanelClicks.Kept} | last click: {Studio.ArmouryPieces.LastClick}"
           + $" | SelectBodyPart prefixes: {(info == null ? "none" : string.Join(",", info.Prefixes.Select(p => p.PatchMethod.DeclaringType?.Name + "." + p.PatchMethod.Name)))}"
           + $" | LeftMouseButton prefixes: {(info2 == null ? "none" : string.Join(",", info2.Prefixes.Select(p => p.PatchMethod.DeclaringType?.Name + "." + p.PatchMethod.Name)))}";
       }
@@ -1354,6 +1365,50 @@ internal static class DevBridge
         }
         return string.Join("\n", lines);
       }
+      case "parttable":
+      {
+        // parttable: the shown unit's parts with every base target and style that lists them (in order), and the layers
+        // the game makes from the scheme for the baker
+        var w = Palette.Scheme;
+        var unit = Studio.Scene?._archetype?.Identifier ?? "";
+        if (w == null || !w.TryGetArchetypeData(unit, out var data) || data == null)
+        {
+          return "no scheme being edited, or no data for " + unit;
+        }
+        var listed = new SortedDictionary<(int, int), List<string>>();
+        void Put(UnityEngine.Vector2Int v, string what)
+        {
+          if (!listed.TryGetValue((v.x, v.y), out var l)) { listed[(v.x, v.y)] = l = new(); }
+          l.Add(what);
+        }
+        for (var i = 0; data.BaseMaterialTargets != null && i < data.BaseMaterialTargets.Count; i++)
+        {
+          var b = data.BaseMaterialTargets[i];
+          for (var k = 0; b?.MaterialTargets != null && k < b.MaterialTargets.Count; k++) { Put(b.MaterialTargets[k], $"base{i}:{b.AssignedMaterialIdentifier}"); }
+        }
+        for (var i = 0; data.AdvancedTargets != null && i < data.AdvancedTargets.Count; i++)
+        {
+          var b = data.AdvancedTargets[i];
+          for (var k = 0; b?.TargetList != null && k < b.TargetList.Count; k++) { Put(b.TargetList[k], $"style{i}:{b.Source}:{b.MaterialIdentifier}"); }
+        }
+        var lines = new List<string> { $"'{w.Title}' {unit}: advanced mode {w.EditedInAdvancedMode}, based on {w.BasedOnScheme}, base targets {data.BaseMaterialTargets?.Count}, style targets {data.AdvancedTargets?.Count}, styles {w.AdvancedStyles?.Count}, gradient box {data.GradientBounds}, corpse {data.CorpseData != null}" };
+        lines.AddRange(listed.Select(kv => $"  {kv.Key.Item1}/{kv.Key.Item2} {string.Join(" + ", kv.Value)}{(kv.Value.Count > 1 ? "  <-- listed " + kv.Value.Count + " times" : "")}"));
+        if (arg == "layers")
+        {
+          var e = w.GetModifierList(unit)?.Cast<Il2CppSystem.Collections.IEnumerable>().GetEnumerator();
+          for (var i = 0; e != null && i < 400 && e.MoveNext(); i++)
+          {
+            var o = e.Current;
+            var layer = o?.TryCast<KingArt.Dow.ArmyPainter.ArmyPainterBrushLayer>();
+            var regs = new List<string>();
+            for (var k = 0; layer?._regions != null && k < layer._regions.Count; k++) { regs.Add($"{layer._regions[k].x}/{layer._regions[k].y}"); }
+            lines.Add(layer == null ? $"  layer {i}: {o?.GetIl2CppType().Name}" : $"  layer {i}: {layer.color} tint {layer.tint} ignore {layer.ignore} pattern '{layer.pattern}' gradient {layer.gradient?.start} {layer.gradient?.end} '{layer.gradient?.pattern}' {layer.gradient?.strength} {layer.gradient?.alpha} {layer.gradient?.shape} colours {layer.color0} {layer.color1} body {(int)layer.bodyPartMask:X8} material {(int)layer.materialTypeMask:X8} regions [{string.Join(" ", regs)}]");
+          }
+        }
+        var file = Path.Combine(BepInEx.Paths.ConfigPath, "DoW4Painter", "parttable.txt");
+        File.WriteAllText(file, string.Join("\n", lines));
+        return lines[0] + $" ({lines.Count} lines in parttable.txt)";
+      }
       case "blackscheme":
         // blackscheme make <army> <title> | share | code: a plain black scheme of an army, its scheme code
         return arg == "share" ? BlackScheme.Share() : arg == "code" ? BlackScheme.Code() : arg.StartsWith("show ") ? BlackScheme.Show(arg[5..])
@@ -1687,6 +1742,7 @@ internal static class DevBridge
       case "historycopy": return Studio.History.CopyDiff();
       case "historylook": return Studio.History.LookNow();
       case "undo": return Studio.History.Undo() + "\n" + Studio.History.State();
+      case "undopart": return Studio.History.UndoParts() + "\n" + Studio.History.State();
       case "redo": return Studio.History.Redo() + "\n" + Studio.History.State();
       case "snaptake":
         Studio.Undo.After();
@@ -1710,6 +1766,12 @@ internal static class DevBridge
         return Studio.StyleTools.Copy() ?? "nothing copied";
       case "stylepaste":
         return Studio.StyleTools.Paste(arg == "values") ?? "pasted";
+      case "layerlook":
+      {
+        // layerlook <1-4> <r> <g> <b> <opacity> <strength> <contrast>, each 0-1: that effect layer of every style in scope
+        var v = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        return v.Length == 7 ? Studio.SchemeAdjust.LayerLook((int)v[0], new Color(v[1], v[2], v[3]), v[4], v[5], v[6]) : "layerlook <1-4> r g b opacity strength contrast";
+      }
       case "adjust":
       {
         // adjust <dirt|gloss|metallic|glow> <offset -1..1> | adjust reset | adjust scope

@@ -643,6 +643,26 @@ internal static partial class Studio
       return list;
     }
 
+    /// <summary>Dev bridge "layerlook": one effect layer of every style in scope, set as a whole (test scheme only).</summary>
+    internal static string LayerLook(int layer, Color colour, float opacity, float amount, float contrast)
+    {
+      var module = Palette.Module;
+      if (module == null || Painter?._inEditMode != true)
+      {
+        return "edit a scheme first";
+      }
+      var styles = Styles();
+      foreach (var m in styles)
+      {
+        if (Layer(m, layer) is { } l)
+        {
+          (l.Color, l.Opacity, l.Amount, l.Contrast) = (colour, opacity, amount, contrast);
+        }
+      }
+      StyleTools.Redraw(module);
+      return $"{styles.Count} styles, layer {layer} ({LayerTitles()[layer - 1]})";
+    }
+
     /// <summary>Adjusting starts afresh: the styles' values now are the new 0.</summary>
     internal static void Restart()
     {

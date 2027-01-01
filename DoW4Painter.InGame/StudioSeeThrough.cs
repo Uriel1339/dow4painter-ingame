@@ -206,6 +206,40 @@ internal static class SeeThrough
 
   static string Write(Rules r) => r.Empty ? "" : "1;" + string.Join(";", r.Units.OrderBy(u => u.Key, StringComparer.Ordinal).Select(u => Write(u.Value, u.Key)));
 
+  /// <summary>A part's own opacity in a scheme's text, -1 when it has none (undo on single parts).</summary>
+  internal static int At(string text, string unit, Vector2Int part) =>
+    text != "" && Read(text).Units.TryGetValue(unit, out var u) && u.TryGetValue((part.x, part.y), out var v) ? v : -1;
+
+  /// <summary>The text with these opacities on parts of a unit, -1 takes the part's own away.</summary>
+  internal static string With(string text, string unit, IEnumerable<(Vector2Int Part, int Percent)> parts)
+  {
+    var r = Read(text);
+    foreach (var (p, percent) in parts)
+    {
+      if (!r.Units.TryGetValue(unit, out var u))
+      {
+        if (percent < 0)
+        {
+          continue;
+        }
+        r.Units[unit] = u = r.Units.TryGetValue(Any, out var all) ? new(all) : new();
+      }
+      if (percent < 0)
+      {
+        u.Remove((p.x, p.y));
+      }
+      else
+      {
+        u[(p.x, p.y)] = percent;
+      }
+      if (u.Count == 0)
+      {
+        r.Units.Remove(unit);
+      }
+    }
+    return Write(r);
+  }
+
   static Look? LookOf(string? scheme, string unit)
   {
     if (string.IsNullOrEmpty(scheme) || unit == "" || Of(scheme).Of(unit) is not { } parts || parts.Values.All(v => v >= 100))
@@ -223,6 +257,11 @@ internal static class SeeThrough
   // ---- the panel ----
 
   static string Unit => Studio.Scene?._archetype?.Identifier ?? "";
+
+  const string PiecesStay = "Armoury pieces stay solid: pick a part of the unit";
+
+  /// <summary>A part of the unit, not of an Armoury piece on it.</summary>
+  static bool Ours(Vector2Int p) => Studio.ArmouryPieces.NameOf(p) == null;
 
   static List<Vector2Int> Selected()
   {
@@ -278,9 +317,9 @@ internal static class SeeThrough
       {
         return "Works on your own saved schemes";
       }
-      if (Scope == For.Parts && Selected().Count is var n && n == 0)
+      if (Scope == For.Parts && Selected() is var now && !now.Any(Ours))
       {
-        return "Select parts on the model first";
+        return now.Count == 0 ? "Select parts on the model first" : PiecesStay;
       }
       return Percent switch { null => "Several opacities", 100 => "Solid", 0 => "Gone (0 %)", var p => $"Opacity {p} %" };
     }
@@ -321,10 +360,11 @@ internal static class SeeThrough
         break;
       default:
       {
-        var picked = Selected();
+        var chosen = Selected();
+        var picked = chosen.Where(Ours).ToList();
         if (unit == "" || picked.Count == 0)
         {
-          return "Select parts on the model first";
+          return chosen.Count == 0 ? "Select parts on the model first" : PiecesStay;
         }
         // A unit that so far follows the whole army's setting starts from it.
         var parts = r.Units.TryGetValue(unit, out var own) ? own : r.Units.TryGetValue(Any, out var army) ? new(army) : new();

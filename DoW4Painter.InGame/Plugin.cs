@@ -25,7 +25,7 @@ namespace DoW4Painter.InGame;
 public partial class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.19.3";
+  public const string Version = "0.19.4";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -218,6 +218,27 @@ public partial class Plugin : BasePlugin
     {
       Logger.LogWarning("Roll cage hooks unavailable (the cage goes in the Painter only): " + e.Message);
     }
+    try
+    {
+      // A click on a mod panel keeps the parts selected on the model.
+      harmony.PatchAll(typeof(PanelClicks));
+    }
+    catch (Exception e)
+    {
+      Logger.LogWarning("Panel click hook unavailable (a click on a panel clears the part selection): " + e.Message);
+    }
+    // The loading screen's diary is for testing: without the dev bridge nothing of it is hooked.
+    try
+    {
+      if (Cfg.DevBridge.Value)
+      {
+        harmony.PatchAll(typeof(LoadSteps));
+      }
+    }
+    catch (Exception e)
+    {
+      Logger.LogWarning("Load steps unavailable: " + e.Message);
+    }
     SeeThrough.Start();
     try
     {
@@ -343,6 +364,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> CleanGameMasks;
   internal readonly ConfigEntry<bool> SmoothPaintEdges;
   internal readonly ConfigEntry<bool> SharedUndo;
+  internal readonly ConfigEntry<bool> UndoSelectedPart;
   internal readonly ConfigEntry<bool> NoBlur;
   internal readonly ConfigEntry<bool> SharpPatterns;
   internal readonly ConfigEntry<bool> DecalRing;
@@ -465,6 +487,7 @@ internal sealed class Settings
     CleanGameMasks = c.Bind("Studio", "CleanGameMasks", true, D("The game's own part masks are cleaned in the Painter: stray texels, dithered bands and one-texel lines of other materials (the red pixels on a bolt rifle) take the part around them. Each model is cleaned once in the background (about a second, then cached in BepInEx/config/DoW4Painter/mask-cache) and the game's masks come back when the Painter closes. About 24 MB more graphics memory per model on show."));
     NoBlur = c.Bind("Studio", "NoBlur", true, "No blur in the Painter: the game softens everything a little further from the camera, big units included. Off: the game's look, sharp only with the free camera.");
     SharedUndo = c.Bind("Studio", "SharedUndo", true, D("Ctrl+Z steps back and Ctrl+Y (or Ctrl+Shift+Z) forward over every change to the scheme being edited: paint, styles, decals, freehand paint, text and stencils, and Armoury pieces. Off: the game's own Ctrl+Z, which doesn't know the mods' changes, and the freehand brush's own while it is on."));
+    UndoSelectedPart = c.Bind("Studio", "UndoSelectedPart", true, D("With parts selected, Ctrl+Z takes back only the last change on those parts, with nothing selected the last change in the whole scheme. Off: Ctrl+Z always steps back over the whole scheme and Ctrl+Alt+Z is for the selected parts."));
     SmoothPaintEdges = c.Bind("Studio", "SmoothPaintEdges", true, D("Smooths the one-texel stairs on the borders between colours of the unit on show in the Painter (needs dow4painter-shaders next to the mod's DLL). A few milliseconds of graphics card time per repaint, no extra memory kept. Works with or without SharpBake, looks best with it."));
     SharpPatterns = c.Bind("Studio", "SharpPatterns", false, D("The mod's patterns (checks, hazard, stripes, dots, diamonds, camo) drawn for the unit on show in the Painter at its texture's own detail, with smooth edges, like Freehand's stencils. Only the picture changes: schemes keep the same pattern names, and battles keep the usual textures. Up to 384 MB of graphics memory while the Painter is open (most units: 16 MB per pattern and size in use)."));
     ParadeMemoryMb = c.Bind("Studio", "ParadeMemoryMB", 0, D("Graphics memory the parade's copies may use, in MB (each copy has full-size textures, about 50 to 250 MB). 0: a quarter of the graphics card's memory.", new AcceptableValueRange<int>(0, 32768), Adv));
