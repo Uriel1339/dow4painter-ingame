@@ -25,7 +25,7 @@ namespace DoW4Painter.InGame;
 public partial class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.ingame";
-  public const string Version = "0.19.4";
+  public const string Version = "0.19.5";
 
   internal static ManualLogSource Logger = null!;
   /// <summary>The decal tools this session: the setting, unless safe mode after a crash in multiplayer (Session).</summary>
@@ -226,6 +226,15 @@ public partial class Plugin : BasePlugin
     catch (Exception e)
     {
       Logger.LogWarning("Panel click hook unavailable (a click on a panel clears the part selection): " + e.Message);
+    }
+    try
+    {
+      // Faction mods' copies of the game's units stay out of the Painter's model list.
+      harmony.PatchAll(typeof(PackCopies));
+    }
+    catch (Exception e)
+    {
+      Logger.LogWarning("Model list hook unavailable (units of faction mods can show up among the game's after a battle): " + e.Message);
     }
     // The loading screen's diary is for testing: without the dev bridge nothing of it is hooked.
     try
